@@ -529,6 +529,7 @@ const ALL_COMMANDS: &[CommandSpec] = &[
     c("optimize.batch", "Optimize multiple files…", FILE, None, Nothing, "files"),
     c("export.text", "Export to text…", FILE, None, Copying, "type"),
     c("export.docx", "Export to Word…", FILE, None, Copying, "file-text"),
+    c("export.xlsx", "Export to Excel…", FILE, None, Copying, "grid"),
     c("export.pptx", "Export to PowerPoint…", FILE, None, Copying, "presentation"),
     c("export.html", "Export to HTML…", FILE, None, Copying, "file-symlink"),
     c("export.rtf", "Export to RTF…", FILE, None, Copying, "file-text"),

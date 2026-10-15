@@ -24,13 +24,23 @@ impl Automation {
         let path = self.resolve(a.str("path")?, true)?;
         let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
         let format = pdfcraft_engine::compare::OfficeFormat::from_extension(&ext)
-            .ok_or_else(|| ToolError::InvalidArgs(format!("unsupported extension {ext:?} (docx, pptx, html, rtf, md or xml)")))?;
+            .ok_or_else(|| ToolError::InvalidArgs(format!("unsupported extension {ext:?} (docx, xlsx, pptx, html, rtf, md or xml)")))?;
         let html_mode = a.opt_str("html_mode")?.unwrap_or("rich");
         let format = match (format, html_mode) {
             (pdfcraft_engine::compare::OfficeFormat::Html, "rich") => pdfcraft_engine::compare::OfficeFormat::Html,
             (pdfcraft_engine::compare::OfficeFormat::Html, "simple") => pdfcraft_engine::compare::OfficeFormat::HtmlSimple,
             (_, "rich") => format,
             (_, _) => return Err(ToolError::InvalidArgs("html_mode is only available for HTML exports (rich or simple)".into())),
+        };
+        // Excel: one sheet for the whole document (the default) or a sheet per page.
+        let sheets = match (a.opt_str("sheets")?, format) {
+            (None, _) => pdfcraft_engine::compare::XlsxSheets::default(),
+            (Some("document"), pdfcraft_engine::compare::OfficeFormat::Xlsx) => pdfcraft_engine::compare::XlsxSheets::WholeDocument,
+            (Some("page"), pdfcraft_engine::compare::OfficeFormat::Xlsx) => pdfcraft_engine::compare::XlsxSheets::PerPage,
+            (Some(s), pdfcraft_engine::compare::OfficeFormat::Xlsx) => {
+                return Err(ToolError::InvalidArgs(format!("unknown sheets {s:?} (document or page)")));
+            }
+            (Some(_), _) => return Err(ToolError::InvalidArgs("sheets applies to .xlsx only".into())),
         };
         let recognize = a.opt_bool("recognize_scans")?.unwrap_or(true);
         let id = self.doc_to_copy(a)?.id;
@@ -47,7 +57,10 @@ impl Automation {
         let words = found.as_ref().map(|pages| pages.iter().map(|p| p.words.len()).sum::<usize>());
         let export = match &found {
             Some(found) => doc.export_office_with_ocr(format, found).map_err(failed)?,
-            None => doc.export_office_checked(format),
+            None => match format {
+                pdfcraft_engine::compare::OfficeFormat::Xlsx => doc.export_xlsx_checked(sheets, None),
+                _ => doc.export_office_checked(format),
+            },
         };
         write_atomic(&path, &export.bytes)?;
         // Text left out to keep a hostile page bounded is said, not silent (#3120).
