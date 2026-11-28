@@ -59,3 +59,21 @@ fn export_dialogs_write_images_and_text() {
     h.run_steps(4);
     h.get_by_label_contains("Exported 0 images");
 }
+
+/// The image export choices come back after a restart, the JPEG quality even when another
+/// format was used last.
+#[test]
+fn export_image_settings_are_remembered_between_runs() {
+    use pdfcraft_engine::export::ImageFormat;
+
+    let mut app = crate::control::new_app();
+    app.export_draft.dpi = 300.0;
+    app.export_draft.quality = 60;
+    app.export_draft.format = ImageFormat::Tiff;
+    app.export_draft.min_side = 64;
+    let saved = app.settings_snapshot();
+    let mut fresh = crate::control::new_app();
+    fresh.apply_settings(&saved);
+    let d = &fresh.export_draft;
+    assert_eq!((d.dpi as u32, d.quality, d.format, d.min_side), (300, 60, ImageFormat::Tiff, 64));
+}

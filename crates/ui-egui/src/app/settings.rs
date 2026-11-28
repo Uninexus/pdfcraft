@@ -130,6 +130,8 @@ pub struct Behavior {
     pub right_panel_closed: Option<bool>,
     /// JSON text: the Scan & OCR choices.
     pub ocr: Option<String>,
+    /// JSON text: the Export to Image choices.
+    pub export_images: Option<String>,
     pub default_zoom: Option<String>,
     pub language: Option<String>,
     pub flatten_fill_sign: Option<bool>,
@@ -674,6 +676,7 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
             comments_panel_closed: r.bool("comments_panel_closed"),
             right_panel_closed: r.bool("right_panel_closed"),
             ocr: r.text("ocr"),
+            export_images: r.text("export_images"),
             default_zoom: r.string("default_zoom"),
             language: r.string("language"),
             flatten_fill_sign: r.bool("flatten_fill_sign"),
