@@ -133,6 +133,7 @@ const PROTECT: &[&str] = &["protect.password", "protect.remove", "protect.unlock
 const EDIT: &[&str] = &[
     "edit.undo",
     "edit.redo",
+    "edit.history",
     SEP,
     CUT,
     "edit.copy",

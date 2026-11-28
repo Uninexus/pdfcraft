@@ -64,6 +64,7 @@ mod folders;
 mod fonts;
 mod forms;
 mod grid;
+mod history;
 mod identity;
 mod ink_manager;
 mod insert_clipboard;

@@ -17064,3 +17064,18 @@ fn a_selection_change_script_runs_through_the_tools() {
     let out = fields["fields"].as_array().unwrap().iter().find(|f| f["name"] == "out").unwrap().clone();
     assert!(out["value"].to_string().contains("Ham"), "{out}");
 }
+
+/// The undo history lists what Undo and Redo would do, the next step of each first.
+#[test]
+fn the_undo_history_follows_undo_and_redo() {
+    let dir = workdir("history");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    ok(&mut a, "form_add_field", json!({ "doc": doc, "page": 1, "type": "text", "name": "one", "rect": [20, 100, 180, 120] }));
+    ok(&mut a, "form_fill", json!({ "doc": doc, "values": { "one": "x" } }));
+    let before = ok(&mut a, "doc_history", json!({ "doc": doc }));
+    assert_eq!((before["undo"].as_array().unwrap().len(), before["redo"].as_array().unwrap().len()), (2, 0), "{before}");
+    ok(&mut a, "edit_undo", json!({ "doc": doc }));
+    let after = ok(&mut a, "doc_history", json!({ "doc": doc }));
+    assert_eq!((&after["redo"][0], &after["undo"][0]), (&before["undo"][0], &before["undo"][1]), "{after}");
+}

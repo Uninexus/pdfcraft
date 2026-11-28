@@ -818,6 +818,7 @@ impl PdfCraftApp {
             "attachment.associate" => crate::dialogs::associated_files::start(self),
             "edit.undo" => self.undo(ctx),
             "edit.redo" => self.redo(ctx),
+            "edit.history" => crate::history_ui::open(self),
             arrange if pdfcraft_engine::ArrangeOp::from_command(arrange).is_some() => {
                 if let Some(op) = pdfcraft_engine::ArrangeOp::from_command(arrange) {
                     return Some(self.arrange_selected_objects(ctx, op));

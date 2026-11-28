@@ -969,6 +969,12 @@ impl Document {
         self.editor.as_ref().and_then(|e| e.redo.last()).map(|(l, ..)| l)
     }
 
+    /// The steps Undo would take back and those Redo would put back, each with the next one first.
+    pub fn history(&self) -> (Vec<&Label>, Vec<&Label>) {
+        let Some(e) = self.editor.as_ref() else { return (Vec::new(), Vec::new()) };
+        (e.undo.iter().rev().map(|(l, ..)| l).collect(), e.redo.iter().rev().map(|(l, ..)| l).collect())
+    }
+
     pub fn editable(&self) -> bool {
         self.editor.is_some()
     }

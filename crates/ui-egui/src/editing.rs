@@ -395,7 +395,7 @@ impl PdfCraftApp {
         false
     }
 
-    fn history_step(&mut self, ctx: &egui::Context, undo: bool) {
+    pub(crate) fn history_step(&mut self, ctx: &egui::Context, undo: bool) {
         let Some((i, id)) = self.active_ids() else { return };
         if !self.close_text_editors(ctx, i, id) {
             return;

@@ -177,6 +177,11 @@ impl Automation {
                 let label = self.session.undo(id).map_err(failed)?.to_string();
                 json!({ "undone": label, "document": summary(self.doc(&a)?) })
             }
+            "doc_history" => {
+                let (undo, redo) = self.doc(&a)?.history();
+                let said = |steps: Vec<&pdfcraft_engine::Label>| steps.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+                json!({ "undo": said(undo), "redo": said(redo) })
+            }
             "edit_redo" => {
                 let id = self.doc(&a)?.id;
                 let label = self.session.redo(id).map_err(failed)?.to_string();
