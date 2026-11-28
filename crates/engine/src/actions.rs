@@ -32,6 +32,8 @@ pub enum Step {
     RunJavaScript(String),
     /// Convert to PDF/A-2b. The file fails if what is written does not pass PdfCraft's checks.
     SaveAsPdfA,
+    /// Text for the person running the action, shown before it starts; it changes no file.
+    Instruction(String),
 }
 
 /// The level [`Step::SaveAsPdfA`] converts to.
@@ -54,6 +56,7 @@ impl Step {
             Step::DetectFormFields,
             Step::RunJavaScript(String::new()),
             Step::SaveAsPdfA,
+            Step::Instruction(String::new()),
         ]
     }
 
@@ -73,6 +76,7 @@ impl Step {
             Step::DetectFormFields => "detect_form_fields",
             Step::RunJavaScript(_) => "run_javascript",
             Step::SaveAsPdfA => "save_as_pdfa",
+            Step::Instruction(_) => "instruction",
         }
     }
 
@@ -91,20 +95,25 @@ impl Step {
             Step::DetectFormFields => "Detect form fields",
             Step::RunJavaScript(_) => "Run a JavaScript",
             Step::SaveAsPdfA => "Save as PDF/A-2b",
+            Step::Instruction(_) => "Show instructions",
         }
     }
 
     /// The step's text argument, if it takes one.
     pub fn arg(&self) -> Option<&str> {
         match self {
-            Step::AddWatermark(s) | Step::AddHeader(s) | Step::AddFooter(s) | Step::SetTitle(s) | Step::RunJavaScript(s) => Some(s),
+            Step::AddWatermark(s) | Step::AddHeader(s) | Step::AddFooter(s) | Step::SetTitle(s) | Step::RunJavaScript(s) | Step::Instruction(s) => {
+                Some(s)
+            }
             _ => None,
         }
     }
 
     pub fn arg_mut(&mut self) -> Option<&mut String> {
         match self {
-            Step::AddWatermark(s) | Step::AddHeader(s) | Step::AddFooter(s) | Step::SetTitle(s) | Step::RunJavaScript(s) => Some(s),
+            Step::AddWatermark(s) | Step::AddHeader(s) | Step::AddFooter(s) | Step::SetTitle(s) | Step::RunJavaScript(s) | Step::Instruction(s) => {
+                Some(s)
+            }
             _ => None,
         }
     }
@@ -127,6 +136,29 @@ pub struct Action {
     pub steps: Vec<Step>,
     /// One of PdfCraft's own actions (can't be edited or deleted).
     pub builtin: bool,
+}
+
+impl Action {
+    /// The positions of the steps whose argument is left blank: it is asked for when the action
+    /// starts.
+    pub fn asks(&self) -> Vec<usize> {
+        let blank = |s: &Step| !matches!(s, Step::Instruction(_)) && s.arg().is_some_and(str::is_empty);
+        self.steps.iter().enumerate().filter(|(_, s)| blank(s)).map(|(i, _)| i).collect()
+    }
+
+    /// Give the blank arguments their values, in step order; there must be one for each.
+    pub fn fill(&mut self, values: &[String]) -> Result<(), String> {
+        let asks = self.asks();
+        if asks.len() != values.len() {
+            return Err(format!("the action asks for {} value(s), {} given", asks.len(), values.len()));
+        }
+        for (at, value) in asks.into_iter().zip(values) {
+            if let Some(arg) = self.steps.get_mut(at).and_then(Step::arg_mut) {
+                arg.clone_from(value);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The built-in actions.
@@ -256,6 +288,8 @@ fn apply_step(s: &mut Session, id: DocId, step: &Step, log: &mut Vec<String>) ->
         }
         Step::SetTitle(t) => Edit::SetInfo { key: "Title".into(), value: t.clone() },
         Step::SaveAsPdfA => Edit::ConvertPdfA { level: ARCHIVE_LEVEL },
+        // For the person, not the file.
+        Step::Instruction(_) => return Ok(None),
         Step::DetectFormFields => {
             let n = s.auto_detect_fields(id, &[])?.len();
             log.push(format!("Detect form fields: {n}"));

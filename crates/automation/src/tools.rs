@@ -1942,12 +1942,13 @@ fn all_tools() -> Vec<ToolDef> {
                 }),
                 &["path"],
             )),
-        t("action_run", "Run an action", "Action Wizard: run a built-in action (action: its name), an action from an action file (file, with action naming it when the file holds several) or a list of steps ([{step, arg}], ids from action_list) on each PDF in paths, writing the results into folder under the same names. Returns each file's step log or error. If the folder cannot be made, the error names it. If a result cannot be published, the files this call published are removed again, and the folders the call made (the folder and any parent that was missing, deepest first; best effort: a folder that something else put a file in stays, and what could not be removed is listed after the error as \"could not remove\").")
+        t("action_run", "Run an action", "Action Wizard: run a built-in action (action: its name), an action from an action file (file, with action naming it when the file holds several) or a list of steps ([{step, arg}], ids from action_list) on each PDF in paths, with values filling the arguments the action leaves blank (one for each, in step order; an instruction step changes nothing), writing the results into folder under the same names. Returns each file's step log or error. If the folder cannot be made, the error names it. If a result cannot be published, the files this call published are removed again, and the folders the call made (the folder and any parent that was missing, deepest first; best effort: a folder that something else put a file in stays, and what could not be removed is listed after the error as \"could not remove\").")
             .cmd("actions.wizard")
             .with(schema(
                 json!({
                     "action": { "type": "string" },
                     "file": { "type": "string", "description": "An action file, as action_export or the Action Wizard's Export writes it." },
+                    "values": { "type": "array", "items": { "type": "string" } },
                     "steps": { "type": "array", "items": { "type": "object", "properties": { "step": { "type": "string" }, "arg": { "type": "string" } }, "required": ["step"] } },
                     "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
                     "folder": { "type": "string" },

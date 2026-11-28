@@ -9,6 +9,7 @@ use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use pdfcraft_engine::Session;
+use pdfcraft_engine::actions::{Action, Step};
 use pdfcraft_ui_egui::PdfCraftApp;
 
 use crate::support;
@@ -186,4 +187,34 @@ fn importing_an_action_with_a_script_says_so() {
     assert!(support::shown_notice(&h).is_some_and(|n| n.contains("JavaScript step")), "{:?}", support::shown_notice(&h));
     // The wizard is modal over the notice, so its description of the action says it too.
     h.get_by_label_contains("Includes a JavaScript step");
+}
+
+#[test]
+fn an_action_shows_its_instructions_and_asks_for_blank_arguments() {
+    let src = Session::new().create_blank(200.0, 300.0, 1).unwrap();
+    let picks = [Picked::Paths(vec!["/in/r.pdf".into()]), Picked::Paths(vec!["/out".into()])];
+    let files = Arc::new(ScriptedFiles::answering(picks).with_file("/in/r.pdf", src.to_vec()));
+    let jobs = Arc::new(ManualJobs::new());
+    let mut h = harness(&files, &jobs);
+    let steps = vec![Step::Instruction("Have the contract number ready.".into()), Step::SetTitle(String::new())];
+    h.state_mut().custom_actions.push(Action { name: "Title it".into(), description: String::new(), steps, builtin: false });
+    assert!(h.execute("actions.wizard"));
+    h.run_steps(2);
+    h.get_by_label("Title it").click();
+    h.run_steps(2);
+    h.get_by_label_contains("(asked when the action starts)");
+    h.get_by_label("Start").click();
+    h.run_steps(3);
+    h.get_by_label_contains("Have the contract number ready.");
+    let title = h.get_by_role_and_label(Role::TextInput, "2. Set document title");
+    title.focus();
+    title.type_text("Contract 7");
+    h.run_steps(2);
+    h.get_by_label("Continue").click();
+    finish(&mut h, &jobs);
+    assert_eq!(support::shown_notice(&h).as_deref(), Some("Title it: 1 file done"));
+    let mut reopened = Session::new();
+    let bytes = files.file(Path::new("/out/r.pdf")).unwrap();
+    let id = reopened.open("r.pdf", None, Arc::new(bytes), None).unwrap();
+    assert_eq!(reopened.get(id).unwrap().info.title.as_deref(), Some("Contract 7"));
 }
