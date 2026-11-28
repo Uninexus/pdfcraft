@@ -7761,11 +7761,11 @@ title = "Per-format export settings"
 area = "J"
 tier = "P2"
 milestone = "M10"
-status = "planned"
-commands = []
+status = "partial"
+commands = ["export.image", "export.all_images"]
 tools = []
-evidence = []
-notes = ""
+evidence = ["crates/ui-egui/tests/it/export.rs::export_image_settings_are_remembered_between_runs"]
+notes = "Export to Image keeps its resolution, format and JPEG quality, and Export All Images its size limit, between runs. The tools take these as arguments. Missing: settings for the other export formats, a separate resolution per image format, colour and compression options."
 
 [[feature]]
 id = "create.text-extraction"

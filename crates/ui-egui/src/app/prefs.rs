@@ -234,6 +234,7 @@ impl PdfCraftApp {
             comments_panel_closed: Some(self.comments_panel_closed),
             right_panel_closed: Some(self.right_panel_closed),
             ocr: json_text(&self.ocr_draft.to_pref()),
+            export_images: json_text(&self.export_draft.to_pref()),
             default_zoom: Some(self.view_defaults.zoom_name().to_string()),
             language: Some(self.language.clone()),
             flatten_fill_sign: Some(self.flatten_fill_sign_on_save),
@@ -646,6 +647,7 @@ impl PdfCraftApp {
         // Scan & OCR choices (language, engine, strategy, output mode, preprocessing and skip
         // flags); unknown or malformed values keep the defaults.
         self.ocr_draft.apply_pref(&parsed(&b.ocr).unwrap_or(serde_json::Value::Null));
+        self.export_draft.apply_pref(&parsed(&b.export_images).unwrap_or(serde_json::Value::Null));
         if let Some(defaults) = b.default_zoom.as_deref().and_then(|zoom| self.view_defaults.with_zoom(zoom)) {
             self.view_defaults = defaults;
         }

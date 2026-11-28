@@ -50,13 +50,42 @@ pub struct ExportDraft {
     pub dpi: f64,
     pub range: PageRange,
     pub format: ImageFormat,
+    /// The JPEG quality last used, kept while another format is chosen.
+    pub quality: u8,
     /// Export all images ▸ skip images with fewer pixels than this on their shorter side.
     pub min_side: u32,
 }
 
 impl Default for ExportDraft {
     fn default() -> Self {
-        Self { dpi: 150.0, range: PageRange::default(), format: ImageFormat::Png, min_side: 0 }
+        Self { dpi: 150.0, range: PageRange::default(), format: ImageFormat::Png, quality: DEFAULT_QUALITY, min_side: 0 }
+    }
+}
+
+impl ExportDraft {
+    /// The image settings kept between runs (the page range belongs to one document).
+    pub(crate) fn to_pref(&self) -> serde_json::Value {
+        serde_json::json!({ "dpi": self.dpi as u32, "format": format_id(self.format), "quality": self.quality, "min_side": self.min_side })
+    }
+
+    /// Restore from [`Self::to_pref`]'s form; anything the dialog does not offer is left at its default.
+    pub(crate) fn apply_pref(&mut self, v: &serde_json::Value) {
+        let number = |key: &str| v[key].as_u64().and_then(|n| u32::try_from(n).ok());
+        if let Some(dpi) = number("dpi").filter(|n| DPIS.contains(n)) {
+            self.dpi = f64::from(dpi);
+        }
+        if let Some(quality) = number("quality").and_then(|n| u8::try_from(n).ok()).filter(|q| (10..=100).contains(q)) {
+            self.quality = quality;
+        }
+        if let Some(side) = number("min_side").filter(|n| MIN_SIDES.contains(n)) {
+            self.min_side = side;
+        }
+        match v["format"].as_str() {
+            Some("jpeg") => self.format = ImageFormat::Jpeg { quality: self.quality },
+            Some("tiff") => self.format = ImageFormat::Tiff,
+            Some("png") => self.format = ImageFormat::Png,
+            _ => {}
+        }
     }
 }
 
@@ -117,9 +146,7 @@ fn fields_of(d: &ExportDraft) -> DialogFields {
     let mut fields = DialogFields::new();
     fields.set("dpi", FieldValue::Text((d.dpi as u32).to_string()));
     fields.set("format", FieldValue::Text(format_id(d.format).into()));
-    if let ImageFormat::Jpeg { quality } = d.format {
-        fields.set("quality", FieldValue::Number(f64::from(quality)));
-    }
+    fields.set("quality", FieldValue::Number(f64::from(d.quality)));
     fields.set("min", FieldValue::Text(d.min_side.to_string()));
     fields.set("pages", PageRangeOptions::field_value(&d.range));
     fields
@@ -181,8 +208,8 @@ pub(crate) fn pass(ctx: &egui::Context, app: &mut PdfCraftApp) {
         }
         match f.text("format") {
             Some("jpeg") => {
-                let quality = f.number("quality").unwrap_or(f64::from(DEFAULT_QUALITY)).clamp(10.0, 100.0).round() as u8;
-                d.format = ImageFormat::Jpeg { quality };
+                d.quality = f.number("quality").unwrap_or(f64::from(d.quality)).clamp(10.0, 100.0).round() as u8;
+                d.format = ImageFormat::Jpeg { quality: d.quality };
             }
             Some("tiff") => d.format = ImageFormat::Tiff,
             Some(_) => d.format = ImageFormat::Png,
