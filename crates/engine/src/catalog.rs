@@ -420,6 +420,7 @@ const ALL_GROUPS: &[ToolGroup] = &[
                 item("Certify (invisible signature)", "badge-check", "sign.certify_invisible", Ready),
                 item("Signing plan", "signature", "sign.plan.show", Ready),
                 item("Signature audit report", "file-check", "sign.audit_report", Ready),
+                item("Check before signing", "file-check", "sign.preview", Ready),
                 item("Signer labels report", "list-checks", "form.signer_report", Ready),
             ],
         }],

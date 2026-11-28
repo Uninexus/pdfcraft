@@ -241,6 +241,7 @@ const SIGN: &[&str] = &[
     "sign.plan.handoff_import",
     "form.signer_report",
     "sign.audit_report",
+    "sign.preview",
 ];
 const WINDOW: &[&str] = &["view.next_tab", "view.previous_tab", SEP, "view.move_to_new_window"];
 const HELP: &[&str] =

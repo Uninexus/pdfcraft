@@ -17095,3 +17095,16 @@ fn action_values_fill_the_blank_arguments() {
     assert!(a.call("action_run", &two).is_err());
     assert!(!dir.join("no").exists());
 }
+
+/// The check before signing is empty for a plain page and names a scripted field.
+#[test]
+fn the_check_before_signing_through_tools() {
+    let dir = workdir("sign-preview");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    ok(&mut a, "form_add_field", json!({ "doc": doc, "page": 1, "type": "text", "name": "total", "rect": [20, 100, 180, 120] }));
+    ok(&mut a, "form_set_script", json!({ "doc": doc, "field": "total", "event": "calculate", "script": "event.value = 1;" }));
+    let found = ok(&mut a, "sign_preview", json!({ "doc": doc }));
+    let ids: Vec<&str> = found["findings"].as_array().unwrap().iter().filter_map(|f| f["id"].as_str()).collect();
+    assert!(ids.contains(&"javascript") && ids.contains(&"field_actions"), "{found}");
+}

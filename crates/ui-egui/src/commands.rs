@@ -498,6 +498,7 @@ impl PdfCraftApp {
             "tools.javascripts" => crate::javascripts_ui::open(self),
             "sign.plan.show" => self.show_signing_plan(),
             "sign.audit_report" => self.open_signature_audit(),
+            "sign.preview" => crate::sign_preview_ui::open(self),
             "form.signer_report" => self.open_signer_report(),
             "sign.plan.recipient.add" | "sign.plan.recipient.remove" | "sign.plan.message.set" | "sign.plan.record" | "sign.plan.decline" => {
                 self.change_signing_plan(id)

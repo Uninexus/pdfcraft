@@ -6921,11 +6921,11 @@ title = "Preview document mode before signing"
 area = "H"
 tier = "P2"
 milestone = "M9"
-status = "planned"
-commands = []
-tools = []
-evidence = []
-notes = ""
+status = "partial"
+commands = ["sign.preview"]
+tools = ["sign_preview"]
+evidence = ["crates/engine/src/tests.rs::the_check_before_signing_lists_what_can_change", "crates/automation/tests/it/automation.rs::the_check_before_signing_through_tools", "crates/ui-egui/tests/it/sign_preview.rs::the_check_before_signing_names_a_scripted_field"]
+notes = "Sign > Check before signing lists what could change what a signer sees: JavaScript, XFA, field and link actions, media, comments, layers, attachments and fonts that aren't embedded. Missing: showing the pages with that content switched off, and offering the check from inside the signing window."
 
 [[feature]]
 id = "sign.qualified-labels"
