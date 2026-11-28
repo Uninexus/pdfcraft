@@ -237,7 +237,11 @@ impl Automation {
     /// session's JavaScript preference.
     pub(crate) fn action_run(&mut self, a: &Args) -> Result<Value> {
         use pdfcraft_engine::actions::run_on;
-        let action = self.chosen_action(a)?;
+        let mut action = self.chosen_action(a)?;
+        if a.get("values").is_some() {
+            let values: Vec<String> = a.strs("values")?.into_iter().map(str::to_string).collect();
+            action.fill(&values).map_err(ToolError::InvalidArgs)?;
+        }
         let folder = self.resolve(a.str("folder")?, true)?;
         let paths = a.strs("paths")?;
         // Each file runs in its own session; it keeps this one's JavaScript preference.

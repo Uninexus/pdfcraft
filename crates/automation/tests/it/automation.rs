@@ -17079,3 +17079,19 @@ fn the_undo_history_follows_undo_and_redo() {
     let after = ok(&mut a, "doc_history", json!({ "doc": doc }));
     assert_eq!((&after["redo"][0], &after["undo"][0]), (&before["undo"][0], &before["undo"][1]), "{after}");
 }
+
+/// An argument an action leaves blank is filled from `values`; an instruction step changes
+/// nothing.
+#[test]
+fn action_values_fill_the_blank_arguments() {
+    let dir = workdir("action-values");
+    let mut a = auto(&dir);
+    let steps = json!([{ "step": "instruction", "arg": "Check the title" }, { "step": "set_title" }]);
+    let run = json!({ "steps": steps, "values": ["Asked for"], "paths": ["a.pdf"], "folder": "out" });
+    ok(&mut a, "action_run", run);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "out/a.pdf" }))["doc"].as_u64().unwrap();
+    assert_eq!(ok(&mut a, "doc_info", json!({ "doc": doc }))["title"], "Asked for");
+    let two = json!({ "steps": steps, "values": ["a", "b"], "paths": ["a.pdf"], "folder": "no" });
+    assert!(a.call("action_run", &two).is_err());
+    assert!(!dir.join("no").exists());
+}

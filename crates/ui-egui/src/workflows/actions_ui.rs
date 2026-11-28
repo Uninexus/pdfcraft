@@ -54,7 +54,11 @@ fn description_text(a: &Action) -> String {
         lines.push(if a.builtin { tl!(&a.description).to_string() } else { a.description.clone() });
     }
     for (i, s) in a.steps.iter().enumerate() {
-        let arg = s.arg().filter(|x| !x.is_empty()).map(|x| format!(": {x}")).unwrap_or_default();
+        let arg = if a.asks().contains(&i) {
+            format!(": {}", tl!("(asked when the action starts)"))
+        } else {
+            s.arg().filter(|x| !x.is_empty()).map(|x| format!(": {x}")).unwrap_or_default()
+        };
         lines.push(format!("{}. {}{arg}", i + 1, tl!(s.label())));
     }
     lines.join("\n")
@@ -287,6 +291,52 @@ fn import(app: &mut PdfCraftApp) {
     });
 }
 
+/// Shown before an action starts: its instructions and a box for each argument it left blank.
+pub(crate) struct ActionPromptDialog {
+    id: DialogId,
+    action: Action,
+    /// What is typed for each of [`Action::asks`], in order.
+    values: Vec<String>,
+}
+
+impl StackDialog for ActionPromptDialog {
+    type Result = Action;
+
+    fn id(&self) -> DialogId {
+        self.id
+    }
+
+    fn show(&mut self, ui: &mut Ui, _: &DialogStack) -> Option<DialogResult<Action>> {
+        let action = &self.action;
+        let asks = action.asks();
+        let title = shown_name(action);
+        let form = FormDialog::new(title, Bind::bound(&mut self.values)).ok_label(tl_ctx!("action wizard", "Continue"));
+        let shown = form.show(ui, |ui, _, values| {
+            for (i, step) in action.steps.iter().enumerate() {
+                if let Step::Instruction(text) = step {
+                    Text::new(text.clone()).show(ui);
+                } else if let Some(value) = asks.iter().position(|&at| at == i).and_then(|k| values.get_mut(k)) {
+                    let label = format!("{}. {}", i + 1, tl!(step.label()));
+                    Field::new(label.clone()).show(ui, |ui, _| {
+                        TextField::new(label.clone(), Bind::bound(value)).show(ui);
+                    });
+                }
+            }
+            true
+        });
+        match (shown.accepted, shown.closed) {
+            (Some(values), _) => {
+                let mut action = self.action.clone();
+                // One box was made for each blank argument.
+                action.fill(&values).ok()?;
+                Some(DialogResult::Ok(action))
+            }
+            (None, Some(_)) => Some(DialogResult::Cancel),
+            (None, None) => None,
+        }
+    }
+}
+
 /// Takes what the wizard and the editor answered this pass.
 pub(crate) fn pass(app: &mut PdfCraftApp) {
     if let Some(DialogResult::Ok(choice)) = app.dialogs.take::<ActionWizardDialog>() {
@@ -309,6 +359,9 @@ pub(crate) fn pass(app: &mut PdfCraftApp) {
             }
             _ => {}
         }
+    }
+    if let Some(DialogResult::Ok(action)) = app.dialogs.take::<ActionPromptDialog>() {
+        app.start_action(action);
     }
     match app.dialogs.take::<ActionEditorDialog>() {
         Some(DialogResult::Ok((original, action))) => {
@@ -422,9 +475,20 @@ impl PdfCraftApp {
         notices::set_progress(self, ProgressKey::Action, ProgressNotice { label, fraction, cancellable: false });
     }
 
-    /// Start: ask for the files, then run the action named `name` on them.
+    /// Start: show the action's instructions and ask for what it left blank, if it has either,
+    /// then [`Self::start_action`].
     pub(crate) fn start_selected_action(&mut self, name: &str) {
         let Some(action) = self.all_actions().into_iter().find(|a| a.name == name) else { return };
+        let asks = action.asks();
+        if asks.is_empty() && !action.steps.iter().any(|s| matches!(s, Step::Instruction(_))) {
+            return self.start_action(action);
+        }
+        let values = vec![String::new(); asks.len()];
+        crate::dialogs::host::open(self, ActionPromptDialog { id: dialog_id("action.prompt"), action, values });
+    }
+
+    /// Ask for the files, then run `action` on them.
+    fn start_action(&mut self, action: Action) {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let title = crate::i18n::fmt(tl!("Files for {name}"), &[("name", &action.name)]);

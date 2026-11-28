@@ -10038,11 +10038,11 @@ title = "Prompt-user and instruction steps"
 area = "N"
 tier = "P2"
 milestone = "M13"
-status = "planned"
-commands = []
-tools = []
-evidence = []
-notes = ""
+status = "shipped"
+commands = ["actions.wizard"]
+tools = ["action_run"]
+evidence = ["crates/ui-egui/tests/it/actions.rs::an_action_shows_its_instructions_and_asks_for_blank_arguments", "crates/automation/tests/it/automation.rs::action_values_fill_the_blank_arguments"]
+notes = "A step's argument left blank is asked for when the action starts (watermark, header, footer, title, JavaScript), and a Show instructions step shows its text then. One answer serves every file of the run. The action_run tool fills blank arguments from values."
 
 [[feature]]
 id = "misc.action-javascript-step"
