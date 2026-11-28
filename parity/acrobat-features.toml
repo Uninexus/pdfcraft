@@ -4059,11 +4059,11 @@ title = "Add an image as a comment"
 area = "E"
 tier = "P2"
 milestone = "M5"
-status = "planned"
-commands = []
-tools = []
-evidence = []
-notes = ""
+status = "partial"
+commands = ["comment.image", "comment.image_clipboard"]
+tools = ["stamp_custom"]
+evidence = ["crates/ui-egui/tests/it/stamps.rs::an_image_from_a_file_or_the_clipboard_becomes_a_selected_comment", "crates/automation/tests/it/automation.rs::stamps_through_tools"]
+notes = "Add comments > Image (a picture file) or Clipboard picture: the picture goes in the middle of the current page as a stamp comment, selected for moving and resizing, without joining the custom stamp library. Tools place a picture file with stamp_custom. Missing: choosing the place before adding it, pasting a picture with the paste key, and typing the comment's note while adding."
 
 [[feature]]
 id = "comment.line-endings"

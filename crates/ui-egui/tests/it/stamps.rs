@@ -250,3 +250,62 @@ fn tool_list_rows_for_working_tools_run_them() {
         assert!(h.query_by_role_and_label(egui::accesskit::Role::Dialog, shown).is_some(), "{row} opens {shown}");
     }
 }
+
+#[test]
+fn an_image_from_a_file_or_the_clipboard_becomes_a_selected_comment() {
+    use craft::host::{Picked, ScriptedFiles};
+    use craft::platform::clipboard::ClipboardImage;
+
+    let mut png = Vec::new();
+    image::RgbImage::from_pixel(60, 20, image::Rgb([20, 120, 220])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let picture = std::env::temp_dir().join(format!("pdfcraft-image-comment-{}.png", std::process::id()));
+    std::fs::write(&picture, png).unwrap();
+    let files = ScriptedFiles::answering([Picked::Paths(vec![picture.clone()])]);
+    let clipboard =
+        crate::support::RecordingClipboard::holding_image(ClipboardImage { width: 40, height: 20, rgba: [200u8, 30, 30, 255].repeat(40 * 20) });
+    let mut app = pdfcraft_ui_egui::PdfCraftApp::with_host(crate::support::host_with_files(files), crate::support::services(clipboard));
+    app.set_option(&egui::Context::default(), "language", "en").unwrap();
+    app.open_bytes(&egui::Context::default(), "form.pdf", None, include_bytes!("../data/form.pdf").to_vec()).unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        app
+    });
+    h.run_steps(6);
+    // The middle and the shape of every stamp, and the page's middle.
+    let stamps = |h: &Harness<'static, pdfcraft_ui_egui::PdfCraftApp>| {
+        let s = h.state();
+        let doc = s.session.get(s.views[0].id).unwrap();
+        let c = doc.info.pages[0].crop;
+        let all: Vec<_> = doc
+            .info
+            .annotations
+            .iter()
+            .filter(|a| a.subtype == "Stamp")
+            .map(|a| {
+                (
+                    (a.rect[0] + a.rect[2]) / 2.0 - (c[0] + c[2]) / 2.0,
+                    (a.rect[1] + a.rect[3]) / 2.0 - (c[1] + c[3]) / 2.0,
+                    (a.rect[2] - a.rect[0]) / (a.rect[3] - a.rect[1]),
+                )
+            })
+            .collect();
+        all
+    };
+    for (n, command) in ["comment.image_clipboard", "comment.image"].into_iter().enumerate() {
+        assert!(h.execute(command), "{command}");
+        h.run_steps(5);
+        let placed = stamps(&h);
+        assert_eq!(placed.len(), n + 1, "{command}");
+        let (dx, dy, shape) = placed[n];
+        assert!(dx.abs() < 2.0 && dy.abs() < 2.0, "{command}: in the middle of the page: {placed:?}");
+        assert!(shape > 1.5, "{command}: the picture keeps its shape: {placed:?}");
+        assert_eq!(h.state().quick_tool, QuickTool::Select);
+        assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Add stamp"));
+    }
+    assert!(h.state().custom_stamps.is_empty(), "the library is left alone");
+    // Delete removes the selected comment: the one just added.
+    h.key_press(egui::Key::Delete);
+    h.run_steps(4);
+    assert_eq!(stamps(&h).len(), 1, "the new comment was selected");
+    let _ = std::fs::remove_file(&picture);
+}
