@@ -512,6 +512,9 @@ fn write_value_impl(doc: &mut Document, f: &Field, value: &FieldValue, scripts: 
             // /I lists option indices in ascending order, each once; /V keeps the caller's order.
             picked.sort_unstable();
             picked.dedup();
+            if f.kind == FieldKind::List && !resetting {
+                scripting::selection_changed(doc, f, &picked, scripts)?;
+            }
             let indices: Vec<Object> = picked.iter().map(|&i| Object::Int(i64::try_from(i).unwrap_or(i64::MAX))).collect();
             // A list box scrolls (`/TI`) so the picked options are among the rows it draws, as
             // in other viewers: a pick below the last visible row would otherwise not show (#1524).

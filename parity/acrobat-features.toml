@@ -5308,11 +5308,11 @@ title = "Field properties: selection change"
 area = "F"
 tier = "P2"
 milestone = "M6"
-status = "planned"
-commands = []
-tools = []
-evidence = []
-notes = ""
+status = "partial"
+commands = ["form.field.properties"]
+tools = ["form_set_script"]
+evidence = ["crates/engine/src/tests.rs::a_list_boxs_selection_change_script_runs_and_can_refuse", "crates/ui-egui/tests/it/prepare.rs::a_list_boxs_selection_change_tab_stores_and_removes_its_script", "crates/automation/tests/it/automation.rs::a_selection_change_script_runs_through_the_tools"]
+notes = "List Box Properties > Selection Change: do nothing or execute a script (the field's /AA K action), also set with form_set_script event keystroke. With JavaScript on it runs when the selection changes, before it is stored: event.change and event.changeEx are the new item's text and export value, event.value the text selected before, willCommit false, and event.rc false keeps the old selection. Missing: the Set the value of other fields builder, a second run with willCommit true when the field is left, and for multiple selection only the first newly picked item is reported."
 
 [[feature]]
 id = "form.props-signed"

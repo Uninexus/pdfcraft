@@ -377,7 +377,7 @@ pub(super) fn calculate_tab(ui: &mut egui::Ui, d: &mut FieldDraft) {
             });
             note(ui, tl!("Field names with + - * / and parentheses; put \\ before spaces in names."));
         }
-        (Mode::Custom, Calculate::Custom(js)) => custom_script(ui, js, refused),
+        (Mode::Custom, Calculate::Custom(js)) => custom_script(ui, "calc-script", tl!("Custom calculation script:"), js, refused),
         _ => {}
     });
     if m != mode {
@@ -397,16 +397,28 @@ pub(super) fn calculate_tab(ui: &mut egui::Ui, d: &mut FieldDraft) {
 /// stopped at. Without it a long script would grow the box past what any layout can show.
 const SCRIPT_LINES: usize = 10;
 
-/// The custom calculation script's box, with the 256 KiB rule on what it edits.
-fn custom_script(ui: &mut egui::Ui, js: &mut String, refused: &mut bool) {
-    let label = tl!("Custom calculation script:");
+/// A list box's Selection Change tab: run nothing, or a script as the selection changes.
+pub(super) fn selection_change_tab(ui: &mut egui::Ui, d: &mut FieldDraft) {
+    let options = [(false, tl!("Do nothing")), (true, tl!("Execute this script:"))];
+    let (script, refused) = (&mut d.selection_script, &mut d.script_refused);
+    let mut runs = d.selection_runs;
+    radios(ui, tl!("When the selection changes"), &mut runs, &options, |ui, shown| {
+        if shown && d.selection_runs {
+            custom_script(ui, "selection-script", tl!("Selection change script:"), script, refused);
+        }
+    });
+    d.selection_runs = runs;
+}
+
+/// A script box, with the 256 KiB rule on what it edits.
+fn custom_script(ui: &mut egui::Ui, id: &'static str, label: &'static str, js: &mut String, refused: &mut bool) {
     if js.len() > MAX_EDITED_SCRIPT {
         // Too long to edit: its start is shown, read-only (selectable, so it can be copied).
         let kib = (js.len() / 1024).to_string();
         let note_text =
             crate::i18n::fmt(tl!("This script is too long to edit here ({kib} KiB); its start is shown. It is kept as it is."), &[("kib", &kib)]);
         let start = js.get(..js.floor_char_boundary(MAX_EDITED_SCRIPT)).unwrap_or_default().to_string();
-        Field::new(label).id_salt("calc-script").help(Help::Text(note_text.into())).show(ui, |ui, _| {
+        Field::new(label).id_salt(id).help(Help::Text(note_text.into())).show(ui, |ui, _| {
             TextField::new(label, Bind::given(start.clone())).lines(6).max_lines(SCRIPT_LINES).mono().read_only(true).show(ui);
         });
         return;
@@ -416,7 +428,7 @@ fn custom_script(ui: &mut egui::Ui, js: &mut String, refused: &mut bool) {
     // engine's is, so `TextField::limit`, which counts characters, is not used.
     // The refusal is the box's help line, under it and in its description, until an edit is taken.
     let mut draft = js.clone();
-    let mut field = Field::new(label).id_salt("calc-script");
+    let mut field = Field::new(label).id_salt(id);
     if *refused {
         field = field.help(Help::Status(Tone::Bad, tl!("A script edited here can be at most 256 KiB long; that change wasn't made.").into()));
     }

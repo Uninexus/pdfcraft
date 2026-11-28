@@ -758,6 +758,8 @@ impl Automation {
             appearance: a.get("appearance").map(look_arg).transpose()?.filter(|p| *p != pdfcraft_engine::FieldLookPatch::default()),
             format: a.get("format").map(format_arg).transpose()?,
             validate: a.get("validate").map(validate_arg).transpose()?,
+            // Set through form_set_script (event keystroke), which also removes it.
+            selection_change: None,
             calculate: a.get("calculate").map(calculate_arg).transpose()?,
             quadding: match a.opt_str("align")? {
                 None => None,

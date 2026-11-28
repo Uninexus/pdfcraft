@@ -2270,3 +2270,45 @@ fn create_multiple_copies_takes_every_selected_field() {
     h.run_steps(2);
     assert_eq!(names(&h).len(), 2, "one undo takes every copy back");
 }
+
+/// A list box's Selection Change tab stores the script that then runs on a pick, and removes it.
+#[test]
+fn a_list_boxs_selection_change_tab_stores_and_removes_its_script() {
+    use pdfcraft_engine::{Edit, NewField, Session};
+
+    let mut session = Session::new();
+    let bytes = session.create_blank(300.0, 400.0, 1).unwrap();
+    let id = session.open("list.pdf", None, bytes, None).unwrap();
+    let kind = NewField::List { options: vec!["Cheese".into(), "Ham".into()], multi: false };
+    session.apply(id, Edit::AddField { name: Some("pick".into()), page: 0, rect: [20.0, 200.0, 200.0, 300.0], kind }).unwrap();
+    let mut h = harness_with("list.pdf", session.save_bytes(id).unwrap().to_vec());
+    h.execute("form.prepare");
+    h.run_steps(3);
+    let script = |h: &Harness<'static, PdfCraftApp>| {
+        let s = h.state();
+        s.session.get(s.views[0].id).unwrap().form[0].actions.scripts.keystroke.clone()
+    };
+    open_props(&mut h, "pick");
+    h.get_by_label("Selection Change").click();
+    h.run_steps(3);
+    h.get_by_label("Execute this script:").click();
+    h.run_steps(3);
+    let area = h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Selection change script:");
+    area.click();
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Selection change script:").type_text("app.alert(event.change);");
+    h.run_steps(3);
+    h.get_by_label("OK").click();
+    h.run_steps(4);
+    assert!(!props_open(&h));
+    assert_eq!(script(&h).as_deref(), Some("app.alert(event.change);"));
+
+    open_props(&mut h, "pick");
+    h.get_by_label("Selection Change").click();
+    h.run_steps(3);
+    h.get_by_label("Do nothing").click();
+    h.run_steps(3);
+    h.get_by_label("OK").click();
+    h.run_steps(4);
+    assert_eq!(script(&h), None);
+}
