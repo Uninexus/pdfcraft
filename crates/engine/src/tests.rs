@@ -16618,3 +16618,31 @@ fn flattening_transparency_turns_only_transparent_pages_into_pictures() {
     let nothing = s.flatten_transparency(id, &[1], 144.0).unwrap();
     assert!(nothing.pages.is_empty() && !s.get(id).unwrap().dirty);
 }
+
+/// A picture placed at a point keeps its natural size only while it fits: on a page smaller than
+/// that it is scaled down, keeping its shape, instead of hanging off the page.
+#[test]
+fn a_stamp_placed_at_a_point_never_overhangs_a_narrow_page() {
+    let mut png = Vec::new();
+    image::RgbImage::from_pixel(800, 500, image::Rgb([20, 120, 220])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let mut session = Session::new().with_clock(|| 1_700_000_000);
+    let blank = session.create_blank(144.0, 792.0, 1).unwrap();
+    let id = session.open_new("narrow.pdf", blank).unwrap();
+    session
+        .apply(
+            id,
+            Edit::AddCustomStamp {
+                page: 0,
+                rect: [72.0, 396.0, 72.0, 396.0],
+                name: "Shot".into(),
+                file: MarkFile { name: "shot.png".into(), bytes: Arc::new(png), page: 0 },
+                author: "Test".into(),
+                line: None,
+            },
+        )
+        .unwrap();
+    let r = session.get(id).unwrap().info.annotations[0].rect;
+    assert!(r[0] >= 0.0 && r[2] <= 144.0, "inside the page: {r:?}");
+    let (w, h) = (r[2] - r[0], r[3] - r[1]);
+    assert!((w / h - 1.6).abs() < 0.05 && w > 100.0, "its shape, and as large as fits: {r:?}");
+}
