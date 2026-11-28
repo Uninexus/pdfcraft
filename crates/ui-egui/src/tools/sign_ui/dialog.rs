@@ -12,7 +12,7 @@ use craft::ui::buttons::Button;
 use craft::ui::choice::{Checkbox, Radio, RadioGroup};
 use craft::ui::contract::{Bind, CollectionEvent, Entry, Props as _, SelectMode, Show, ShowCollection as _, ShowContainer as _};
 use craft::ui::display::{Picture, PictureSize, Text};
-use craft::ui::form::Field;
+use craft::ui::form::{Field, FieldGroup};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::list::{List, ListRow, ThumbAspect, ThumbSize};
 use craft::ui::notices::{Notice, NoticeAction};
@@ -125,6 +125,15 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         (SignStep::SignAs, Some(doc)) => sign_preview(&doc.info),
         _ => Vec::new(),
     };
+    // The fields a lock can be narrowed to: every name once, signature fields apart.
+    let mut lockable: Vec<String> = match (step, app.active_ids().and_then(|(_, id)| app.session.get(id))) {
+        (SignStep::SignAs, Some(doc)) => {
+            doc.form.iter().filter(|f| f.kind != pdfcraft_engine::FormFieldKind::Signature).map(|f| f.name.clone()).collect()
+        }
+        _ => Vec::new(),
+    };
+    let mut seen = std::collections::HashSet::new();
+    lockable.retain(|name| seen.insert(name.clone()));
     let mut asked = Asked::default();
     let mut open = true;
     let out = {
@@ -145,9 +154,15 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 match d.step {
                     SignStep::Choose => choose(ui, d, ids, &mut asked),
                     SignStep::Configure => configure(ui, d, &mut asked),
-                    SignStep::SignAs => {
-                        sign_as(ui, d, ids, Kept { signature: signature.as_ref(), presets, warnings: &warnings }, &date, english_note, &mut asked)
-                    }
+                    SignStep::SignAs => sign_as(
+                        ui,
+                        d,
+                        ids,
+                        Kept { signature: signature.as_ref(), presets, warnings: &warnings, lockable: &lockable },
+                        &date,
+                        english_note,
+                        &mut asked,
+                    ),
                 }
                 true
             })
@@ -552,6 +567,30 @@ struct Kept<'a> {
     presets: &'a [SignPreset],
     /// What Check before signing found in the document.
     warnings: &'a [Finding],
+    /// The names of the fields a lock can be narrowed to.
+    lockable: &'a [String],
+}
+
+/// A check box for each field the lock can be narrowed to; none ticked locks them all.
+fn lock_choice(ui: &mut egui::Ui, d: &mut SignDraft, lockable: &[String]) {
+    if lockable.is_empty() {
+        return;
+    }
+    let title = tl!("Lock only these fields (none ticked: all of them)");
+    // A group's name is not drawn, so the same words are shown above the boxes.
+    caption(title).show(ui);
+    FieldGroup::new(title).show(ui, |ui, _| {
+        for name in lockable {
+            let was = d.lock_only.contains(name);
+            let mut ticked = was;
+            Checkbox::new(Bind::bound(&mut ticked)).label(name.clone()).show(ui);
+            if ticked && !was {
+                d.lock_only.push(name.clone());
+            } else if !ticked && was {
+                d.lock_only.retain(|chosen| chosen != name);
+            }
+        }
+    });
 }
 
 /// One notice naming what was found, if anything was.
@@ -565,7 +604,7 @@ fn warn_before_signing(ui: &mut egui::Ui, warnings: &[Finding]) {
 
 /// Sign as: appearance, graphic, permissions, reason, location and the ID's password.
 fn sign_as(ui: &mut egui::Ui, d: &mut SignDraft, ids: &[DigitalIdEntry], kept: Kept<'_>, date: &str, english_note: &str, asked: &mut Asked) {
-    let Kept { signature: saved, presets, warnings } = kept;
+    let Kept { signature: saved, presets, warnings, lockable } = kept;
     let Some(entry) = d.selected.and_then(|i| ids.get(i)) else {
         d.step = SignStep::Choose;
         return;
@@ -628,12 +667,9 @@ fn sign_as(ui: &mut egui::Ui, d: &mut SignDraft, ids: &[DigitalIdEntry], kept: K
         });
         d.certify = Some(permitted);
     } else {
-        Checkbox::new(Bind::bound(&mut d.lock_fields)).label(tl!("Lock all form fields after signing").to_owned()).show(ui);
+        Checkbox::new(Bind::bound(&mut d.lock_fields)).label(tl!("Lock form fields after signing").to_owned()).show(ui);
         if d.lock_fields {
-            let label = tl!("Only these fields, one name per line (empty: all):");
-            Field::new(label).show(ui, |ui, _| {
-                TextField::new(label, Bind::bound(&mut d.lock_names)).lines(3).show(ui);
-            });
+            lock_choice(ui, d, lockable);
             caption(tl!("After signing, PdfCraft refuses to change what the fields hold; a change made elsewhere makes this signature invalid. Empty signature fields stay open for other signers."))
                 .show(ui);
         }
