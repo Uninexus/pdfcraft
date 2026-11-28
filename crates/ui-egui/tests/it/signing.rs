@@ -305,6 +305,26 @@ fn assert_trust_and_id_persist(h: &Harness<'static, PdfCraftApp>) {
     assert_eq!((fresh.digital_ids.len(), fresh.session.trusted_certificates().len()), (1, 1));
 }
 
+/// The Sign as step says what in the document could change what is shown, and says nothing
+/// about what isn't there.
+#[test]
+fn the_signing_window_warns_about_content_that_can_change() {
+    use pdfcraft_engine::{Edit, NewField};
+
+    let mut h = harness(dir());
+    create_signing_id(&mut h);
+    assert!(h.query_by_label_contains("Form fields with actions").is_none());
+    let ctx = h.ctx.clone();
+    let text = NewField::Text { multiline: false };
+    assert!(h.state_mut().apply_edit(&ctx, Edit::AddField { name: Some("total".into()), page: 0, rect: [20.0, 100.0, 200.0, 120.0], kind: text }));
+    let script = Edit::SetFieldScript { name: "total".into(), event: "calculate".into(), script: Some("event.value = 1;".into()) };
+    assert!(h.state_mut().apply_edit(&ctx, script));
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::accesskit::Role::Heading, "Sign as \"Grace Hopper\"");
+    h.get_by_label_contains("Before you sign:");
+    h.get_by_label_contains("Form fields with actions: 1");
+}
+
 #[test]
 fn certifying_without_a_visible_signature() {
     let dir = dir().join("certify");

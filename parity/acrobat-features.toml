@@ -6924,8 +6924,8 @@ milestone = "M9"
 status = "partial"
 commands = ["sign.preview"]
 tools = ["sign_preview"]
-evidence = ["crates/engine/src/tests.rs::the_check_before_signing_lists_what_can_change", "crates/automation/tests/it/automation.rs::the_check_before_signing_through_tools", "crates/ui-egui/tests/it/sign_preview.rs::the_check_before_signing_names_a_scripted_field"]
-notes = "Sign > Check before signing lists what could change what a signer sees: JavaScript, XFA, field and link actions, media, comments, layers, attachments and fonts that aren't embedded. Missing: showing the pages with that content switched off, and offering the check from inside the signing window."
+evidence = ["crates/engine/src/tests.rs::the_check_before_signing_lists_what_can_change", "crates/automation/tests/it/automation.rs::the_check_before_signing_through_tools", "crates/ui-egui/tests/it/sign_preview.rs::the_check_before_signing_names_a_scripted_field", "crates/ui-egui/tests/it/signing.rs::the_signing_window_warns_about_content_that_can_change"]
+notes = "Sign > Check before signing lists what could change what a signer sees: JavaScript, XFA, field and link actions, media, comments, layers, attachments and fonts that aren't embedded. The signing window's Sign as step shows the same findings in one notice. Missing: showing the pages with that content switched off."
 
 [[feature]]
 id = "sign.qualified-labels"

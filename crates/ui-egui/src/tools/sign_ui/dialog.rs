@@ -28,6 +28,7 @@ use super::{
     SignGraphic, SignPreset, SignStep, StatusCaptions, sign,
 };
 use crate::FilePurpose;
+use pdfcraft_engine::sign_preview::{Finding, sign_preview};
 
 /// A line of explanatory text.
 fn caption(text: impl Into<String>) -> impl Show {
@@ -119,6 +120,11 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         SignStep::SignAs => tl!("Sign"),
     };
 
+    // What in the document could later look different from what the signer sees now.
+    let warnings = match (step, app.active_ids().and_then(|(_, id)| app.session.get(id))) {
+        (SignStep::SignAs, Some(doc)) => sign_preview(&doc.info),
+        _ => Vec::new(),
+    };
     let mut asked = Asked::default();
     let mut open = true;
     let out = {
@@ -139,7 +145,9 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 match d.step {
                     SignStep::Choose => choose(ui, d, ids, &mut asked),
                     SignStep::Configure => configure(ui, d, &mut asked),
-                    SignStep::SignAs => sign_as(ui, d, ids, Kept { signature: signature.as_ref(), presets }, &date, english_note, &mut asked),
+                    SignStep::SignAs => {
+                        sign_as(ui, d, ids, Kept { signature: signature.as_ref(), presets, warnings: &warnings }, &date, english_note, &mut asked)
+                    }
                 }
                 true
             })
@@ -542,11 +550,22 @@ fn saved_appearances(ui: &mut egui::Ui, d: &mut SignDraft, presets: &[SignPreset
 struct Kept<'a> {
     signature: Option<&'a SavedSignature>,
     presets: &'a [SignPreset],
+    /// What Check before signing found in the document.
+    warnings: &'a [Finding],
+}
+
+/// One notice naming what was found, if anything was.
+fn warn_before_signing(ui: &mut egui::Ui, warnings: &[Finding]) {
+    if warnings.is_empty() {
+        return;
+    }
+    let list: Vec<String> = warnings.iter().map(|f| crate::i18n::fmt(tl!(f.wording), &[("n", &f.count.to_string())])).collect();
+    Notice::new(Tone::Info, crate::i18n::fmt(tl!("Before you sign: {list}."), &[("list", &list.join("; "))])).show(ui);
 }
 
 /// Sign as: appearance, graphic, permissions, reason, location and the ID's password.
 fn sign_as(ui: &mut egui::Ui, d: &mut SignDraft, ids: &[DigitalIdEntry], kept: Kept<'_>, date: &str, english_note: &str, asked: &mut Asked) {
-    let Kept { signature: saved, presets } = kept;
+    let Kept { signature: saved, presets, warnings } = kept;
     let Some(entry) = d.selected.and_then(|i| ids.get(i)) else {
         d.step = SignStep::Choose;
         return;
@@ -615,6 +634,7 @@ fn sign_as(ui: &mut egui::Ui, d: &mut SignDraft, ids: &[DigitalIdEntry], kept: K
                 .show(ui);
         }
     }
+    warn_before_signing(ui, warnings);
     for (label, value) in [(tl!("Reason"), &mut d.reason), (tl!("Location"), &mut d.location)] {
         Field::new(label).show(ui, |ui, _| {
             TextField::new(label, Bind::bound(&mut *value)).placeholder(tl!("Optional")).show(ui);
