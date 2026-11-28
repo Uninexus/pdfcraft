@@ -69,6 +69,9 @@ pub struct DocInfo {
     /// The outline has bookmarks that `outline` leaves out (see `OUTLINE_WINDOW`, `OUTLINE_DEPTH`).
     pub outline_more: bool,
     pub annotations: Vec<Annotation>,
+    /// Annotations that play or run something and are not comments, so aren't in
+    /// `annotations`: Screen, Movie, RichMedia and 3D.
+    pub media: usize,
     pub fields: Vec<Field>,
     pub links: Vec<Link>,
     /// The catalog's `/URI /Base` (ISO 32000-2 Table 211), the base for relative URI actions, when

@@ -16732,4 +16732,37 @@ fn the_check_before_signing_lists_what_can_change() {
     assert!(of("javascript").is_some(), "{found:?}");
     assert_eq!(of("field_actions").map(|f| f.names.clone()), Some(vec!["total".to_string()]), "{found:?}");
     assert!(of("layers").is_none() && of("attachments").is_none(), "{found:?}");
+    // A form field is not a comment.
+    assert!(of("comments").is_none(), "{found:?}");
+}
+
+/// Links are not comments, and video or 3D content is reported although it is not listed among
+/// the comments.
+#[test]
+fn the_check_before_signing_finds_media_and_does_not_count_links_as_comments() {
+    let objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 300] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots [4 0 R 5 0 R 6 0 R] >>",
+        "<< /Type /Annot /Subtype /Screen /Rect [10 10 60 60] >>",
+        "<< /Type /Annot /Subtype /3D /Rect [70 10 120 60] >>",
+        "<< /Type /Annot /Subtype /Link /Rect [10 100 60 130] /A << /S /URI /URI (https://example.com/) >> >>",
+    ];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for o in offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
+    let mut s = Session::new();
+    let id = s.open("m.pdf", None, Arc::new(out), None).unwrap();
+    let found = crate::sign_preview::sign_preview(&s.get(id).unwrap().info);
+    let count = |id: &str| found.iter().find(|f| f.id == id).map_or(0, |f| f.count);
+    assert_eq!((count("media"), count("link_actions"), count("comments")), (2, 1, 0), "{found:?}");
 }

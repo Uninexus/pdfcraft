@@ -6,9 +6,6 @@ use pdfcraft_render::{DocInfo, LinkTarget};
 /// Most names listed for one finding.
 const MAX_NAMES: usize = 20;
 
-/// Annotation kinds that play or run something rather than show a fixed picture.
-const MEDIA: [&str; 5] = ["Screen", "Movie", "Sound", "RichMedia", "3D"];
-
 /// One thing found. `id` is stable (tools); `wording` is English with a `{n}` hole for `count`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Finding {
@@ -34,9 +31,11 @@ pub fn sign_preview(info: &DocInfo) -> Vec<Finding> {
     add("field_actions", "Form fields with actions: {n}", scripted.len(), scripted);
     let acting = info.links.iter().filter(|l| !matches!(l.target, LinkTarget::Page(..))).count();
     add("link_actions", "Links that do more than go to a page: {n}", acting, Vec::new());
-    let media = info.annotations.iter().filter(|a| MEDIA.contains(&a.subtype.as_str())).count();
-    add("media", "Sound, video or 3D content: {n}", media, Vec::new());
-    let comments = info.annotations.len().saturating_sub(media);
+    // A sound is a comment; screens, movies and 3D are not listed among them. Links, form
+    // widgets and pop-ups are in neither.
+    let sounds = info.annotations.iter().filter(|a| a.subtype == "Sound").count();
+    add("media", "Sound, video or 3D content: {n}", info.media.saturating_add(sounds), Vec::new());
+    let comments = info.annotations.len().saturating_sub(sounds);
     add("comments", "Comments, which others can still add to or hide: {n}", comments, Vec::new());
     let layers: Vec<String> = info.layers.iter().map(|l| l.name.clone()).collect();
     add("layers", "Layers, which can be shown or hidden: {n}", layers.len(), layers);

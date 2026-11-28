@@ -206,6 +206,9 @@ impl<'a> Inspector<'a> {
                 self.collect_link(info, (page, index), d, text_budget, &mut unfit_quads, &mut scripts);
                 continue;
             }
+            if matches!(subtype.as_str(), "Screen" | "Movie" | "RichMedia" | "3D") {
+                info.media = info.media.saturating_add(1);
+            }
             // Not comments: form widgets, pop-ups and non-markup annotations such as the
             // Screen annotation that drives a LaTeX `animate` player (keep in step with
             // `pdfcraft_annot::is_comment_subtype`).
