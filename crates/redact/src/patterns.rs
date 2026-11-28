@@ -1,7 +1,8 @@
 //! Search & Redact patterns (Acrobat's Find Text ▸ Patterns): phone numbers, email addresses,
 //! credit card numbers, US Social Security numbers, dates and IBANs, plus Canadian SINs and postal
 //! codes, UK National Insurance numbers and Australian Tax File Numbers, and US Individual
-//! Taxpayer Identification Numbers and Employer Identification Numbers. Each matcher works on a page's
+//! Taxpayer Identification Numbers and Employer Identification Numbers, French social security
+//! numbers and Spanish identity numbers. Each matcher works on a page's
 //! text as characters and returns character ranges; callers map them to glyphs and areas.
 
 use std::ops::Range;
@@ -26,9 +27,13 @@ pub enum Pattern {
     Itin,
     /// US Employer Identification Number ("12-3456789").
     Ein,
+    /// French social security number (NIR) with its check key ("2 55 08 14 168 025 38").
+    FrNir,
+    /// Spanish identity number, DNI or NIE, with its check letter ("12345678Z", "X1234567L").
+    EsId,
 }
 
-pub const PATTERNS: [Pattern; 12] = [
+pub const PATTERNS: [Pattern; 14] = [
     Pattern::Phone,
     Pattern::Email,
     Pattern::CreditCard,
@@ -41,6 +46,8 @@ pub const PATTERNS: [Pattern; 12] = [
     Pattern::Tfn,
     Pattern::Itin,
     Pattern::Ein,
+    Pattern::FrNir,
+    Pattern::EsId,
 ];
 
 impl Pattern {
@@ -58,6 +65,8 @@ impl Pattern {
             Pattern::Tfn => "Australian Tax File Numbers",
             Pattern::Itin => "US Individual Taxpayer Identification Numbers",
             Pattern::Ein => "US Employer Identification Numbers",
+            Pattern::FrNir => "French Social Security Numbers",
+            Pattern::EsId => "Spanish Identity Numbers (DNI, NIE)",
         }
     }
 
@@ -75,6 +84,8 @@ impl Pattern {
             Pattern::Tfn => "tfn",
             Pattern::Itin => "itin",
             Pattern::Ein => "ein",
+            Pattern::FrNir => "fr-nir",
+            Pattern::EsId => "es-id",
         }
     }
 
@@ -566,6 +577,112 @@ fn nino(s: &[char], i: usize) -> Option<usize> {
     Some(k + 1 - i)
 }
 
+/// A French social security number (NIR): a sex digit (1, 2, 3, 4, 7 or 8), year, month,
+/// département (two digits, or 2A or 2B), commune and order number, then the two-digit key, which
+/// must be 97 less the thirteen characters' remainder by 97 (2A counted as 19, 2B as 18). Written
+/// together, or in the groups 1-2-2-2-3-3-2 with one consistent space or no-break space. Neither
+/// end may touch a letter or digit.
+fn fr_nir(s: &[char], i: usize) -> Option<usize> {
+    if word(i.checked_sub(1).and_then(|p| s.get(p))) {
+        return None;
+    }
+    let gap = s.get(i + 1).copied().filter(|c| matches!(c, ' ' | '\u{a0}'));
+    let mut k = i;
+    let mut number: u64 = 0;
+    let mut key: u64 = 0;
+    let mut less: u64 = 0;
+    for at in 0..15usize {
+        if matches!(at, 1 | 3 | 5 | 7 | 10 | 13)
+            && let Some(gap) = gap
+        {
+            if s.get(k) != Some(&gap) {
+                return None;
+            }
+            k += 1;
+        }
+        let c = *s.get(k)?;
+        // Corsica's départements: the letter stands where the second digit of "2x" would.
+        let digit = match (at, c.to_ascii_uppercase()) {
+            (6, 'A') if number % 10 == 2 => {
+                less = 1;
+                0
+            }
+            (6, 'B') if number % 10 == 2 => {
+                less = 2;
+                0
+            }
+            (_, c) => u64::from(c.to_digit(10)?),
+        };
+        if at == 0 && !matches!(digit, 1..=4 | 7 | 8) {
+            return None;
+        }
+        if at < 13 {
+            number = number * 10 + digit;
+        } else {
+            key = key * 10 + digit;
+        }
+        k += 1;
+    }
+    if word(s.get(k)) {
+        return None;
+    }
+    // "2A" is 19 and "2B" 18: the letter counted as 0 above, so take off what remains.
+    let corsica = match less {
+        1 => 1_000_000,
+        2 => 2_000_000,
+        _ => 0,
+    };
+    (key == 97 - (number - corsica) % 97).then_some(k - i)
+}
+
+/// The check letters of Spanish identity numbers, by the number's remainder by 23.
+const ES_LETTERS: &[u8; 23] = b"TRWAGMYFPDXBNJZSQVHLCKE";
+
+/// A Spanish identity number: a DNI (eight digits, plain or as "12.345.678") or a NIE (X, Y or Z
+/// and seven digits), then the check letter the number gives, each part optionally joined by one
+/// hyphen or space. Either case. Neither end may touch a letter or digit.
+fn es_id(s: &[char], i: usize) -> Option<usize> {
+    if word(i.checked_sub(1).and_then(|p| s.get(p))) {
+        return None;
+    }
+    let mut k = i;
+    let joiner = |k: &mut usize| {
+        if matches!(s.get(*k), Some('-' | ' ' | '\u{a0}')) {
+            *k += 1;
+        }
+    };
+    // A NIE's first letter stands for a leading 0, 1 or 2.
+    let foreign = match s.get(k).map(char::to_ascii_uppercase) {
+        Some('X') => Some(0),
+        Some('Y') => Some(1),
+        Some('Z') => Some(2),
+        _ => None,
+    };
+    let (mut number, count): (u32, usize) = match foreign {
+        Some(first) => {
+            k += 1;
+            joiner(&mut k);
+            (first, 7)
+        }
+        None => (0, 8),
+    };
+    let dotted = foreign.is_none() && s.get(k + 2) == Some(&'.');
+    for at in 0..count {
+        if dotted && matches!(at, 2 | 5) {
+            if s.get(k) != Some(&'.') {
+                return None;
+            }
+            k += 1;
+        }
+        number = number * 10 + s.get(k)?.to_digit(10)?;
+        k += 1;
+    }
+    joiner(&mut k);
+    let letter = s.get(k)?.to_ascii_uppercase();
+    let expected = ES_LETTERS.get((number % 23) as usize).map(|&b| char::from(b));
+    (expected == Some(letter) && !word(s.get(k + 1))).then_some(k + 1 - i)
+}
+
 /// Month names the date pattern knows: English, then the languages whose dates are written
 /// "5 Ekim 2024" / "5. Oktober 2024" (day, month name, year).
 const MONTHS: [[&str; 12]; 5] = [
@@ -846,6 +963,8 @@ pub fn find(pattern: Pattern, text: &[char]) -> Vec<Range<usize>> {
         Pattern::Tfn => tfn,
         Pattern::Itin => itin,
         Pattern::Ein => ein,
+        Pattern::FrNir => fr_nir,
+        Pattern::EsId => es_id,
     };
     let mut out = Vec::new();
     let mut i = 0;
@@ -1120,6 +1239,39 @@ mod tests {
             "130.692-544",
         ] {
             assert!(found(Pattern::Sin, text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn french_social_security_numbers() {
+        // 255081416802538 and the Corsican 1 85 05 2A 006 084 have the keys their rule gives.
+        let corsican = 97 - 1_850_519_006_084_u64 % 97;
+        let text = format!("NIR 2 55 08 14 168 025 38, 255081416802538 and 1 85 05 2A 006 084 {corsican:02}.");
+        let found_all = found(Pattern::FrNir, &text);
+        assert_eq!(found_all[..2], ["2 55 08 14 168 025 38", "255081416802538"].map(String::from), "{found_all:?}");
+        assert_eq!(found_all.len(), 3, "{found_all:?}");
+        // A wrong key, a wrong first digit, mixed or missing joiners and glued text.
+        for text in [
+            "2 55 08 14 168 025 39",
+            "5 55 08 14 168 025 38",
+            "2 55 08 14\u{a0}168 025 38",
+            "2 5508 14 168 025 38",
+            "25508141680253",
+            "A255081416802538",
+            "2550814168025381",
+        ] {
+            assert!(found(Pattern::FrNir, text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn spanish_identity_numbers() {
+        assert_eq!(
+            found(Pattern::EsId, "DNI 12345678Z, 12.345.678-z and 12345678 Z; NIE X1234567L, X-1234567-L."),
+            ["12345678Z", "12.345.678-z", "12345678 Z", "X1234567L", "X-1234567-L"].map(String::from)
+        );
+        for text in ["12345678A", "X1234567A", "1234567Z", "123456789Z", "12.345678Z", "AX1234567L", "12345678ZZ"] {
+            assert!(found(Pattern::EsId, text).is_empty(), "{text}");
         }
     }
 

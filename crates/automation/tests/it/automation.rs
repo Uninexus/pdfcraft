@@ -6695,6 +6695,21 @@ fn redacting_a_us_employer_identification_number_through_tools() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// French and Spanish identity numbers are marked through the tools only when their check holds.
+#[test]
+fn redacting_french_and_spanish_identity_numbers_through_tools() {
+    let dir = workdir("redact-fr-es");
+    std::fs::write(dir.join("form.txt"), "NIR 2 55 08 14 168 025 38 and 2 55 08 14 168 025 39\nDNI 12345678Z and 12345678A").unwrap();
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_create", json!({ "from": "text", "path": "form.txt" }))["doc"].as_u64().unwrap();
+    assert_eq!(ok(&mut a, "redact_mark", json!({ "doc": doc, "pattern": "fr-nir" }))["marked"], 1);
+    assert_eq!(ok(&mut a, "redact_mark", json!({ "doc": doc, "pattern": "es-id" }))["marked"], 1);
+    ok(&mut a, "redact_apply", json!({ "doc": doc }));
+    let text = page_text(&mut a, doc).remove(0);
+    assert!(!text.contains("025 38") && !text.contains("12345678Z"), "{text}");
+    assert!(text.contains("025 39") && text.contains("12345678A"), "{text}");
+}
+
 #[test]
 /// UK National Insurance numbers are removed from the saved content stream; an unallocated prefix
 /// and a number with a suffix past D stay.
