@@ -85,11 +85,14 @@ pub(crate) fn pass(app: &mut PdfCraftApp, ctx: &egui::Context) {
     }
     let (direction, count) = entry.split_at(entry.len().min(1));
     let Ok(count) = count.parse::<usize>() else { return };
-    for _ in 0..count {
-        let before = app.session.get(id).map(|d| d.undo_depth());
-        app.history_step(ctx, direction == "u");
-        if app.session.get(id).map(|d| d.undo_depth()) == before {
-            break;
-        }
+    let undo = direction == "u";
+    let mut done = 0;
+    while done < count && app.history_step(ctx, undo, count == 1) {
+        done += 1;
+    }
+    // One notice for the whole jump, with what was really done if a step stopped it.
+    if count > 1 && done > 0 {
+        let n = done.to_string();
+        app.notify_fmt(if undo { "Steps taken back: {n}" } else { "Steps put back: {n}" }, &[("n", &n)]);
     }
 }

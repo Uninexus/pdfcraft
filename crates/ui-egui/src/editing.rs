@@ -348,7 +348,7 @@ impl PdfCraftApp {
             {
                 self.views[i].session.comments.panel.editing = None;
             }
-            self.history_step(ctx, true);
+            self.history_step(ctx, true, true);
         }
     }
 
@@ -376,7 +376,7 @@ impl PdfCraftApp {
             {
                 self.views[i].session.comments.panel.editing = None;
             }
-            self.history_step(ctx, false);
+            self.history_step(ctx, false, true);
         }
     }
 
@@ -395,10 +395,12 @@ impl PdfCraftApp {
         false
     }
 
-    pub(crate) fn history_step(&mut self, ctx: &egui::Context, undo: bool) {
-        let Some((i, id)) = self.active_ids() else { return };
+    /// One Undo or Redo of the active document; true when it was done. `announce` says so in a
+    /// notice (a jump of several steps says it once itself); a failure is always said.
+    pub(crate) fn history_step(&mut self, ctx: &egui::Context, undo: bool, announce: bool) -> bool {
+        let Some((i, id)) = self.active_ids() else { return false };
         if !self.close_text_editors(ctx, i, id) {
-            return;
+            return false;
         }
         let target_image = self.views.get(i).and_then(|v| v.session.image_selection.as_ref()).and_then(|s| {
             let doc = self.session.get(id)?;
@@ -439,13 +441,17 @@ impl PdfCraftApp {
                     }
                 }
                 let label = crate::i18n::edit_label(&label);
-                if undo {
+                if announce && undo {
                     self.notify_fmt("Undid {label}", &[("label", &label)]);
-                } else {
+                } else if announce {
                     self.notify_fmt("Redid {label}", &[("label", &label)]);
                 }
+                true
             }
-            Err(e) => self.notify_error(e),
+            Err(e) => {
+                self.notify_error(e);
+                false
+            }
         }
     }
 
