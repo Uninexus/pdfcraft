@@ -86,11 +86,34 @@ pub struct SignOptions {
     /// document's other empty signature fields stay open for other signers (action Exclude naming them; All when there
     /// are none). Not with `certify`, whose permissions say what may change.
     pub lock_fields: bool,
+    /// With `lock_fields`, lock only these fields (full names; action Include) instead of all
+    /// of them. Every name must be a field of the document that is not a signature field.
+    pub lock_only: Vec<String>,
     pub appearance: Appearance,
     /// The words of the labels the visible signature shows.
     pub appearance_labels: AppearanceLabels,
     /// A drawing, typed signature or image shown where the large name would be.
     pub graphic: Option<crate::graphic::Graphic>,
+}
+
+/// The names to lock when only some fields are to be: each must be a form field that is not a
+/// signature field, so a mistyped name is refused instead of locking nothing.
+fn chosen_locks(doc: &Document, names: &[String]) -> Result<Vec<Object>, SignError> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let signatures: HashSet<String> = sig_fields(doc).into_iter().map(|f| f.name).collect();
+    let known: HashSet<String> =
+        super::locks::field_names(doc).ok_or_else(|| SignError::Pdf("the form is too large to lock chosen fields".into()))?.into_iter().collect();
+    names
+        .iter()
+        .map(|name| {
+            if signatures.contains(name) || !known.contains(name) {
+                return Err(SignError::Pdf(format!("there is no form field {name:?} to lock")));
+            }
+            Ok(PdfString::text(name).into())
+        })
+        .collect()
 }
 
 /// What an encrypted document's permissions (ISO 32000-2 §7.6.4.2, Table 22) allow when it was
@@ -230,12 +253,16 @@ fn sign_inner(
         let mut tp = Dict::new();
         tp.set(b"Type".to_vec(), Object::name("TransformParams"));
         // The signature fields others are still to sign: empty ones, the one being signed apart.
+        let chosen = chosen_locks(&doc, &opts.lock_only)?;
         let open: Vec<Object> = sig_fields(&doc)
             .into_iter()
             .filter(|f| f.signature(&doc).is_none() && !f.has_foreign_value(&doc) && opts.field.as_deref() != Some(f.name.as_str()))
             .map(|f| PdfString::text(&f.name).into())
             .collect();
-        if open.is_empty() {
+        if !chosen.is_empty() {
+            tp.set(b"Action".to_vec(), Object::name("Include"));
+            tp.set(b"Fields".to_vec(), Object::Array(chosen));
+        } else if open.is_empty() {
             tp.set(b"Action".to_vec(), Object::name("All"));
         } else {
             tp.set(b"Action".to_vec(), Object::name("Exclude"));

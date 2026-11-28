@@ -325,6 +325,38 @@ fn the_signing_window_warns_about_content_that_can_change() {
     h.get_by_label_contains("Form fields with actions: 1");
 }
 
+/// The sign window can lock only the fields named, leaving the others fillable.
+#[test]
+fn the_sign_window_locks_only_the_named_fields() {
+    use pdfcraft_engine::{Edit, FieldValue, NewField};
+
+    let dir = dir().join("lock-chosen");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = harness(dir);
+    let ctx = h.ctx.clone();
+    for (name, y) in [("amount", 100.0), ("note", 140.0)] {
+        let kind = NewField::Text { multiline: false };
+        assert!(h.state_mut().apply_edit(&ctx, Edit::AddField { name: Some(name.into()), page: 0, rect: [20.0, y, 200.0, y + 20.0], kind }));
+    }
+    create_signing_id(&mut h);
+    h.get_by_label("Lock all form fields after signing").click();
+    h.run_steps(3);
+    let label = "Only these fields, one name per line (empty: all):";
+    let names = h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, label);
+    names.click();
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, label).type_text("amount");
+    h.run_steps(2);
+    h.state_mut().sign_draft.as_mut().unwrap().password = "secret12".into();
+    support::outside_menus(&h, "Sign").click();
+    h.run_steps(6);
+    assert!(h.state().dialogs.open_dialogs().is_empty());
+    let ctx = h.ctx.clone();
+    let set = |name: &str| Edit::SetFieldValue { name: name.into(), value: FieldValue::Text("later".into()) };
+    assert!(!h.state_mut().apply_edit(&ctx, set("amount")), "the named field is locked");
+    assert!(h.state_mut().apply_edit(&ctx, set("note")), "the other field is not");
+}
+
 #[test]
 fn certifying_without_a_visible_signature() {
     let dir = dir().join("certify");

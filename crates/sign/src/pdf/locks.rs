@@ -343,6 +343,12 @@ impl Form {
     }
 }
 
+/// The full names of every field of `doc`'s form, as a lock would match them; `None` when the
+/// form is too large to read whole.
+pub(super) fn field_names(doc: &Document) -> Option<Vec<String>> {
+    form_fields(doc).map(|form| form.fields.into_keys().collect())
+}
+
 /// The fields of `doc`'s form, or `None` when a cap stopped the walk (a field it did not read may
 /// be one a lock names). The caps are the signature listing's.
 fn form_fields(doc: &Document) -> Option<Form> {

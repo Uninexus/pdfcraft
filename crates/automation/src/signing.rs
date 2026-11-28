@@ -311,7 +311,17 @@ impl Automation {
             }),
             Some(v) => Some(v.as_u64().filter(|n| (1..=3).contains(n)).ok_or_else(|| bad("certify must be 1, 2 or 3"))? as u8),
         };
-        let lock_fields = a.opt_bool("lock_fields")?.unwrap_or(false);
+        // true locks every form field; a list of names locks only those.
+        let (lock_fields, lock_only) = match a.get("lock_fields") {
+            Some(Value::Array(_)) => {
+                let names: Vec<String> = a.strs("lock_fields")?.into_iter().map(str::to_string).collect();
+                if names.is_empty() {
+                    return Err(bad("lock_fields lists no field names"));
+                }
+                (true, names)
+            }
+            _ => (a.opt_bool("lock_fields")?.unwrap_or(false), Vec::new()),
+        };
         if lock_fields && certify.is_some() {
             return Err(bad("lock_fields goes with an approval signature, not certify"));
         }
@@ -375,6 +385,7 @@ impl Automation {
             contact,
             certify,
             lock_fields,
+            lock_only,
             appearance,
             appearance_labels,
             graphic,

@@ -171,6 +171,8 @@ pub struct SignDraft {
     pub certify: Option<u8>,
     /// Lock every form field with an approval signature.
     pub lock_fields: bool,
+    /// With `lock_fields`: the only fields to lock, one name per line; empty locks them all.
+    pub lock_names: String,
     pub step: SignStep,
     pub selected: Option<usize>,
     pub password: String,
@@ -198,6 +200,7 @@ impl SignDraft {
             field,
             certify,
             lock_fields: false,
+            lock_names: String::new(),
             step: if ids.is_empty() { SignStep::Configure } else { SignStep::Choose },
             selected: ids.iter().position(|e| e.unusable.is_none()),
             password: String::new(),
@@ -566,6 +569,11 @@ impl PdfCraftApp {
             contact: some(&self.identity_email),
             certify: d.certify,
             lock_fields: d.lock_fields && d.certify.is_none(),
+            lock_only: if d.lock_fields && d.certify.is_none() {
+                d.lock_names.lines().map(str::trim).filter(|name| !name.is_empty()).map(str::to_string).collect()
+            } else {
+                Vec::new()
+            },
             appearance: d.appearance.clone(),
             // The labels the preview shows: in the interface language, or all in English.
             appearance_labels: appearance_labels(crate::i18n::current()).0,
