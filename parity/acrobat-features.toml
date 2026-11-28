@@ -9811,11 +9811,11 @@ title = "Always show the keyboard selection cursor"
 area = "M"
 tier = "P2"
 milestone = "M12"
-status = "planned"
-commands = []
+status = "partial"
+commands = ["app.preferences", "view.caret_browsing"]
 tools = []
-evidence = []
-notes = ""
+evidence = ["crates/ui-egui/tests/it/preferences.rs::documents_open_with_the_text_cursor_when_asked", "crates/ui-egui/tests/it/keyboard_only.rs::caret_browsing_selects_part_of_a_page_by_keys"]
+notes = "Preferences > Accessibility > Turn on the keyboard text cursor when a document opens (kept between runs; ui.set caret-on-open) starts each document opened afterwards with caret browsing on, so the cursor is there without pressing F7. Missing: it is not forced on: documents already open are unchanged, View > Caret browsing or F7 turns it off for a document, and the cursor shows with the Select tool only."
 
 # ==================================================================================================
 # N. Compare, automation, AI, preferences, misc
