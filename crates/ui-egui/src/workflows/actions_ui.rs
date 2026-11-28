@@ -47,6 +47,9 @@ struct ActionDraft {
 /// The wizard's description of an action: its description, then its numbered steps, one per line.
 fn description_text(a: &Action) -> String {
     let mut lines = Vec::new();
+    if has_script(a) {
+        lines.push(tl!("Includes a JavaScript step.").to_string());
+    }
     if !a.description.is_empty() {
         lines.push(if a.builtin { tl!(&a.description).to_string() } else { a.description.clone() });
     }
@@ -55,6 +58,11 @@ fn description_text(a: &Action) -> String {
         lines.push(format!("{}. {}{arg}", i + 1, tl!(s.label())));
     }
     lines.join("\n")
+}
+
+/// A script is the one step that can do anything the document allows, so it is pointed out.
+fn has_script(a: &Action) -> bool {
+    a.steps.iter().any(|s| matches!(s, Step::RunJavaScript(_)))
 }
 
 /// The name an action shows under: built-in names are translated.
@@ -263,13 +271,18 @@ fn import(app: &mut PdfCraftApp) {
             Ok(actions) => actions,
             Err(e) => return app.notify_fmt("Couldn't import {name}: {e}", &[("name", &name), ("e", &e)]),
         };
+        let scripted = actions.iter().any(has_script);
         let mut first = None;
         for mut action in actions {
             action.name = free_name(&action.name, &taken_names(app));
             first.get_or_insert_with(|| action.name.clone());
             app.custom_actions.push(action);
         }
-        app.notify_tr("Actions imported. Check an action's steps before you start it.");
+        if scripted {
+            app.notify_tr("Actions imported. This file includes a JavaScript step: read it before you start its action.");
+        } else {
+            app.notify_tr("Actions imported. Check an action's steps before you start it.");
+        }
         open_list(app, first);
     });
 }

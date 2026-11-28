@@ -171,3 +171,19 @@ fn the_wizard_duplicates_exports_and_imports_actions() {
     assert_eq!(own[1].name, "Prepare for Distribution copy 2");
     assert_eq!(own[1].steps, own[0].steps);
 }
+
+#[test]
+fn importing_an_action_with_a_script_says_so() {
+    let file = br#"[{"name":"Scripted","steps":[["run_javascript","var x = 1;"]]}]"#;
+    let files = Arc::new(ScriptedFiles::answering([Picked::Paths(vec!["/in/s.json".into()])]).with_file("/in/s.json", file.to_vec()));
+    let jobs = Arc::new(ManualJobs::new());
+    let mut h = harness(&files, &jobs);
+    assert!(h.execute("actions.wizard"));
+    h.run_steps(2);
+    h.get_by_label("Import…").click();
+    h.run_steps(3);
+    assert_eq!(h.state().custom_actions.len(), 1);
+    assert!(support::shown_notice(&h).is_some_and(|n| n.contains("JavaScript step")), "{:?}", support::shown_notice(&h));
+    // The wizard is modal over the notice, so its description of the action says it too.
+    h.get_by_label_contains("Includes a JavaScript step");
+}
