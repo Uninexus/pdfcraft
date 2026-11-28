@@ -11216,6 +11216,10 @@ fn actions_through_tools() {
     let r = ok(&mut a, "action_run", json!({ "steps": [{ "step": "set_title", "arg": "Hello" }], "paths": ["a.pdf"], "folder": "out2" }));
     assert_eq!(r["files"][0]["log"][0], "Set document title");
     assert!(a.call("action_run", &json!({ "steps": [{ "step": "fly" }], "paths": ["a.pdf"], "folder": "x" })).is_err());
+    // Archiving a file whose font isn't embedded fails that file and says why.
+    let r = ok(&mut a, "action_run", json!({ "action": "Archive Documents", "paths": ["a.pdf"], "folder": "out3" }));
+    assert!(r["files"][0]["error"].as_str().is_some_and(|e| e.contains("PDF/A-2b")), "{r}");
+    assert!(!dir.join("out3/a.pdf").exists());
 }
 
 /// JavaScript stays off in the short-lived sessions used by the three file-processing entry

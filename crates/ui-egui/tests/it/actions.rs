@@ -120,3 +120,22 @@ fn desktop_actions_preserve_duplicate_names_and_results_from_earlier_runs() {
     assert_eq!(files.file(Path::new("/first/report.PDF")).unwrap(), three_pages.to_vec());
     assert_eq!(files.file(Path::new("/second/report.PDF")).unwrap(), one_page.to_vec());
 }
+
+#[test]
+fn archive_documents_opens_the_wizard_on_its_action_and_writes_pdfa() {
+    let src = Session::new().create_blank(200.0, 300.0, 1).unwrap();
+    let picks = [Picked::Paths(vec!["/in/r.pdf".into()]), Picked::Paths(vec!["/out".into()])];
+    let files = Arc::new(ScriptedFiles::answering(picks).with_file("/in/r.pdf", src.to_vec()));
+    let jobs = Arc::new(ManualJobs::new());
+    let mut h = harness(&files, &jobs);
+    assert!(h.execute("actions.archive"));
+    h.run_steps(2);
+    h.get_by_label_contains("2. Save as PDF/A-2b");
+    h.get_by_label("Start").click();
+    finish(&mut h, &jobs);
+    assert_eq!(support::shown_notice(&h).as_deref(), Some("Archive Documents: 1 file done"));
+    let bytes = files.file(Path::new("/out/r.pdf")).unwrap();
+    let mut reopened = Session::new();
+    let id = reopened.open("r.pdf", None, Arc::new(bytes), None).unwrap();
+    assert!(reopened.get(id).unwrap().pdfa_verify(pdfcraft_engine::pdfa::Level::A2b).is_empty());
+}

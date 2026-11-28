@@ -30,7 +30,12 @@ pub enum Step {
     DetectFormFields,
     /// Run a JavaScript (console context).
     RunJavaScript(String),
+    /// Convert to PDF/A-2b. The file fails if what is written does not pass PdfCraft's checks.
+    SaveAsPdfA,
 }
+
+/// The level [`Step::SaveAsPdfA`] converts to.
+const ARCHIVE_LEVEL: pdfcraft_preflight::Level = pdfcraft_preflight::Level::A2b;
 
 impl Step {
     /// Every step, with an empty argument where it takes one (for the step picker).
@@ -48,6 +53,7 @@ impl Step {
             Step::SetTitle(String::new()),
             Step::DetectFormFields,
             Step::RunJavaScript(String::new()),
+            Step::SaveAsPdfA,
         ]
     }
 
@@ -66,6 +72,7 @@ impl Step {
             Step::SetTitle(_) => "set_title",
             Step::DetectFormFields => "detect_form_fields",
             Step::RunJavaScript(_) => "run_javascript",
+            Step::SaveAsPdfA => "save_as_pdfa",
         }
     }
 
@@ -83,6 +90,7 @@ impl Step {
             Step::SetTitle(_) => "Set document title",
             Step::DetectFormFields => "Detect form fields",
             Step::RunJavaScript(_) => "Run a JavaScript",
+            Step::SaveAsPdfA => "Save as PDF/A-2b",
         }
     }
 
@@ -134,6 +142,7 @@ pub fn builtin() -> Vec<Action> {
         a("Add Page Numbers", "Number every page in the footer.", vec![Step::AddFooter("Page <<1>> of <<n>>".into())]),
         a("Mark as Confidential", "A diagonal CONFIDENTIAL watermark on every page.", vec![Step::AddWatermark("CONFIDENTIAL".into())]),
         a("Sanitize Documents", "Remove hidden information, metadata, scripts and embedded content, and rewrite the files.", vec![Step::Sanitize]),
+        a("Archive Documents", "Make scans searchable, then convert to PDF/A-2b for long-term keeping.", vec![Step::RecognizeText, Step::SaveAsPdfA]),
     ]
 }
 
@@ -185,6 +194,7 @@ fn apply_step(s: &mut Session, id: DocId, step: &Step, log: &mut Vec<String>) ->
             Edit::AddHeaderFooter { pages: all, settings, replace: false }
         }
         Step::SetTitle(t) => Edit::SetInfo { key: "Title".into(), value: t.clone() },
+        Step::SaveAsPdfA => Edit::ConvertPdfA { level: ARCHIVE_LEVEL },
         Step::DetectFormFields => {
             let n = s.auto_detect_fields(id, &[])?.len();
             log.push(format!("Detect form fields: {n}"));
@@ -240,7 +250,22 @@ pub fn run_on(
     let d = s.get(id).ok_or("the document was lost")?;
     // A signed file keeps its signatures: incremental. Otherwise a clean full rewrite.
     let bytes = if d.is_signed() { s.save_bytes(id) } else { s.save_full_bytes(id) }.map_err(|e| e.to_string())?;
+    if action.steps.contains(&Step::SaveAsPdfA) {
+        check_archived(name, bytes.clone()).map_err(|e| format!("{}: {e}", Step::SaveAsPdfA.label()))?;
+    }
     Ok(FileResult { name: name.to_string(), bytes, log })
+}
+
+/// Check the bytes that would be written, not the document in memory: a later step, or the
+/// incremental save a signed file gets, can leave a conversion not conforming.
+fn check_archived(name: &str, bytes: Arc<Vec<u8>>) -> Result<(), String> {
+    let mut s = Session::new();
+    let id = s.open(name, None, bytes, None).map_err(|e| e.to_string())?;
+    let issues = s.get(id).ok_or("the document was lost")?.pdfa_verify(ARCHIVE_LEVEL);
+    match issues.first() {
+        None => Ok(()),
+        Some(first) => Err(format!("{} problem(s) remain for {}, the first: {}", issues.len(), ARCHIVE_LEVEL.label(), first.message)),
+    }
 }
 
 #[cfg(test)]

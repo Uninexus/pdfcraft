@@ -10002,11 +10002,11 @@ title = "Built-in action: archive documents"
 area = "N"
 tier = "P1"
 milestone = "M13"
-status = "planned"
-commands = []
-tools = []
-evidence = []
-notes = ""
+status = "partial"
+commands = ["actions.archive"]
+tools = ["action_run"]
+evidence = ["crates/engine/src/tests.rs::the_archive_action_writes_only_conforming_files", "crates/automation/tests/it/automation.rs::actions_through_tools", "crates/ui-egui/tests/it/actions.rs::archive_documents_opens_the_wizard_on_its_action_and_writes_pdfa"]
+notes = "Archive Documents recognizes text, then converts to PDF/A-2b; a file whose result does not pass PdfCraft's PDF/A checks is not written and says why. Also a step (save_as_pdfa) in custom actions. Missing: embedding fonts the file lacks (such files fail), other levels, and adding a document description."
 
 [[feature]]
 id = "misc.action-publish-web"

@@ -16677,3 +16677,21 @@ fn a_list_boxs_selection_change_script_runs_and_can_refuse() {
     pick(&mut s, "Ham").unwrap();
     assert_eq!(value(&s, "out"), "kept");
 }
+
+/// Archive Documents writes a file that passes the PDF/A-2b checks, and fails the file, rather
+/// than writing it, when it would not, as with a font that isn't embedded.
+#[test]
+fn the_archive_action_writes_only_conforming_files() {
+    let s = Session::new();
+    let src = s.create_blank(300.0, 400.0, 1).unwrap();
+    let built = actions::builtin();
+    let archive = built.iter().find(|a| a.name == "Archive Documents").unwrap();
+    let r = actions::run_on(archive, "r.pdf", src, false, |_, _| {}).unwrap();
+    let mut s2 = Session::new();
+    let id = s2.open("out.pdf", None, r.bytes, None).unwrap();
+    assert!(s2.get(id).unwrap().pdfa_verify(pdfcraft_preflight::Level::A2b).is_empty());
+
+    let unembedded = s.create_from_text("t", "Records to keep").unwrap();
+    let e = actions::run_on(archive, "t.pdf", unembedded, false, |_, _| {}).unwrap_err();
+    assert!(e.contains("PDF/A-2b") && e.contains("embedded"), "{e}");
+}
