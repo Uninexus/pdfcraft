@@ -88,6 +88,14 @@ pub trait Scripts {
     /// Run `script` for `event` on `target`, whose value is `value`; `fields` is the whole form.
     fn run(&mut self, event: FieldEvent, script: &str, target: &Field, value: &str, fields: &[Field], doc: &Document) -> ScriptResult;
 
+    /// A list box's Keystroke script as its selection changes, before the new selection is
+    /// stored (`event.willCommit` false): `value` is the text selected before, `item` the new item's text
+    /// (`event.change`) and export value (`event.changeEx`).
+    fn run_selection(&mut self, script: &str, target: &Field, value: &str, item: (&str, &str), fields: &[Field], doc: &Document) -> ScriptResult {
+        let _ = item;
+        self.run(FieldEvent::Keystroke, script, target, value, fields, doc)
+    }
+
     /// [`Self::run`] again for an appearance, with dates written in English names (`util.printd`)
     /// because no font of the field can draw the date language's (#5303); what it logs was
     /// already logged by the first run. `None` when it can't: no English dates here, or the
@@ -135,6 +143,28 @@ pub(crate) fn accept(doc: &mut Document, f: &Field, value: &str, scripts: &mut d
         v = r.value;
     }
     Ok((v, refresh_field))
+}
+
+/// Run list box `f`'s Selection Change script before `picked` (option positions) is stored, or
+/// say why the script refused the selection. Nothing runs when the selection is what it was.
+pub(crate) fn selection_changed(doc: &mut Document, f: &Field, picked: &[usize], scripts: &mut dyn Scripts) -> Result<(), FormError> {
+    let Some(js) = &f.actions.scripts.keystroke else { return Ok(()) };
+    let mut before = f.selected.clone();
+    before.sort_unstable();
+    if before == picked {
+        return Ok(());
+    }
+    // The item newly picked; none when the change only takes one away.
+    let new = picked.iter().find(|i| !before.contains(i)).and_then(|&i| f.options.get(i));
+    let (export, text) = new.map_or(("", ""), |(export, text)| (export.as_str(), text.as_str()));
+    let value = before.first().and_then(|&i| f.options.get(i)).map_or("", |(_, text)| text.as_str());
+    let all = fields(doc);
+    let r = scripts.run_selection(js, f, value, (text, export), &all, doc);
+    apply_changes(doc, &r.changes, &f.name, Some(f.obj), scripts)?;
+    if !r.rc {
+        return Err(FormError::Invalid(r.message.unwrap_or_else(|| format!("The selection was refused [ {} ]", f.name))));
+    }
+    Ok(())
 }
 
 /// The text a custom Format script shows for `value`, if the field has one.

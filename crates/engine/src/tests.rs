@@ -16646,3 +16646,34 @@ fn a_stamp_placed_at_a_point_never_overhangs_a_narrow_page() {
     let (w, h) = (r[2] - r[0], r[3] - r[1]);
     assert!((w / h - 1.6).abs() < 0.05 && w > 100.0, "its shape, and as large as fits: {r:?}");
 }
+
+/// A list box's Selection Change script (its Keystroke action) runs when the selection changes,
+/// told what was picked before it is stored; refusing it keeps the old selection.
+#[test]
+fn a_list_boxs_selection_change_script_runs_and_can_refuse() {
+    let mut s = Session::new().with_clock(|| 1_700_000_000);
+    let blank = s.create_blank(300.0, 400.0, 1).unwrap();
+    let id = s.open_new("l.pdf", blank).unwrap();
+    let kind = NewField::List { options: vec!["Cheese".into(), "Ham".into(), "Olives".into()], multi: false };
+    s.apply(id, Edit::AddField { name: Some("pick".into()), page: 0, rect: [20.0, 200.0, 200.0, 300.0], kind }).unwrap();
+    let text = NewField::Text { multiline: false };
+    s.apply(id, Edit::AddField { name: Some("out".into()), page: 0, rect: [20.0, 100.0, 200.0, 120.0], kind: text }).unwrap();
+    let script = "if (event.changeEx == 'Olives') event.rc = false; \
+                  else this.getField('out').value = event.value + '>' + event.change + ' ' + event.willCommit;";
+    s.apply(id, Edit::SetFieldScript { name: "pick".into(), event: "keystroke".into(), script: Some(script.into()) }).unwrap();
+    s.set_javascript(true);
+    let value = |s: &Session, name: &str| s.get(id).unwrap().form.iter().find(|f| f.name == name).unwrap().value.join(",");
+    let pick = |s: &mut Session, item: &str| {
+        s.apply(id, Edit::SetFieldValue { name: "pick".into(), value: pdfcraft_forms::FieldValue::Choice(vec![item.into()]) })
+    };
+    pick(&mut s, "Cheese").unwrap();
+    assert_eq!(value(&s, "out"), ">Cheese false");
+    pick(&mut s, "Ham").unwrap();
+    assert_eq!(value(&s, "out"), "Cheese>Ham false");
+    assert!(pick(&mut s, "Olives").is_err(), "the script refused it");
+    assert_eq!((value(&s, "pick"), value(&s, "out")), ("Ham".to_string(), "Cheese>Ham false".to_string()));
+    // The same selection again is no change.
+    s.apply(id, Edit::SetFieldValue { name: "out".into(), value: pdfcraft_forms::FieldValue::Text("kept".into()) }).unwrap();
+    pick(&mut s, "Ham").unwrap();
+    assert_eq!(value(&s, "out"), "kept");
+}

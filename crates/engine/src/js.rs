@@ -468,6 +468,8 @@ pub struct JsRunner {
     pub output: JsOutput,
     pub(crate) refused: Option<String>,
     pub(crate) callbacks_touched_realm: bool,
+    /// The next callback is a list selection: the new item's text and export value.
+    selection: Option<(String, String)>,
     #[cfg(not(target_arch = "wasm32"))]
     callback_started: Option<std::time::Instant>,
     /// Source/order cache for this edit only; each callback still snapshots current field values.
@@ -599,6 +601,7 @@ impl JsRunner {
             doc_scripts,
             output: JsOutput::default(),
             refused: None,
+            selection: None,
             callbacks_touched_realm: false,
             #[cfg(not(target_arch = "wasm32"))]
             callback_started: None,
@@ -664,6 +667,21 @@ impl Scripts for JsRunner {
         self.refused.is_some()
     }
 
+    fn run_selection(
+        &mut self,
+        script: &str,
+        target: &Field,
+        value: &str,
+        item: (&str, &str),
+        fields: &[Field],
+        doc: &pdfcraft_cos::Document,
+    ) -> ScriptResult {
+        self.selection = Some((item.0.to_string(), item.1.to_string()));
+        let result = self.run(FieldEvent::Keystroke, script, target, value, fields, doc);
+        self.selection = None;
+        result
+    }
+
     /// Run field `target`'s script for `event` over the form's fields, keeping what it showed and
     /// asked for; a refusal carries its last message.
     fn run(&mut self, event: FieldEvent, script: &str, target: &Field, value: &str, fields: &[Field], doc: &pdfcraft_cos::Document) -> ScriptResult {
@@ -679,6 +697,9 @@ impl Scripts for JsRunner {
         let states = self.callback_fields(doc, fields);
         let mut ev = pdfcraft_js::Event::field(event.name(), &target.name, value);
         ev.target_id = Some((u64::from(target.obj.num) << 16) | u64::from(target.obj.generation));
+        if let Some((change, export)) = self.selection.take() {
+            (ev.change, ev.change_ex, ev.will_commit) = (change, Some(export), false);
+        }
         let calculations = self.calculations.get_or_insert_with(|| calculation_scripts(doc, fields)).clone();
         let job = pdfcraft_js::session::Job {
             script: script.into(),
