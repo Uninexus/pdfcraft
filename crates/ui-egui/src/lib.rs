@@ -229,6 +229,7 @@ use workflows::export_ui;
 use workflows::files;
 use workflows::flatten_ui;
 use workflows::folder_search_ui;
+use workflows::history_ui;
 pub(crate) use workflows::job_count::JobCount;
 use workflows::js_dialogs;
 use workflows::js_ui;

@@ -2402,6 +2402,10 @@ fn all_tools() -> Vec<ToolDef> {
         )
         .destructive()
         .with(schema(json!({ "doc": doc() }), &["doc"])),
+        t("doc_history", "Undo history", "Edit ▸ Undo history: the steps edit_undo would take back (undo) and edit_redo would put back (redo), each list with the next step first.")
+            .ro()
+            .cmd("edit.history")
+            .with(schema(json!({ "doc": doc() }), &["doc"])),
         t("edit_undo", "Undo", "Undo the last edit of a document.").cmd("edit.undo").with(schema(json!({ "doc": doc() }), &["doc"])),
         t("edit_redo", "Redo", "Redo the last undone edit of a document.").cmd("edit.redo").with(schema(json!({ "doc": doc() }), &["doc"])),
         t("command_list", "List commands", "Every registered PdfCraft command with its menu, shortcut, whether it is enabled now, and the tool that automates it.")

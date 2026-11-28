@@ -534,11 +534,11 @@ title = "History panel with named snapshots"
 area = "A"
 tier = "P2"
 milestone = "M4"
-status = "planned"
-commands = []
-tools = []
-evidence = []
-notes = ""
+status = "partial"
+commands = ["edit.history"]
+tools = ["doc_history", "edit_undo", "edit_redo"]
+evidence = ["crates/ui-egui/tests/it/history.rs::the_history_dialog_goes_back_and_forward_several_steps", "crates/automation/tests/it/automation.rs::the_undo_history_follows_undo_and_redo"]
+notes = "Edit > Undo history lists the steps to redo and to undo and goes to the chosen one (up to 200 each way). Missing: a docked panel that stays open, and named snapshots."
 
 [[feature]]
 id = "core.autosave"

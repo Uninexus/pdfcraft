@@ -233,6 +233,7 @@ const ALL_COMMANDS: &[CommandSpec] = &[
     c("ai.edit", "Edit with AI Assistant…", FILE, None, Modification, "sparkles"),
     ct("edit.undo", "Undo", EDIT, Some(Shortcut::cmd("Z")), Undo, "undo"),
     ct("edit.redo", "Redo", EDIT, Some(Shortcut::cmd_shift("Z")), Redo, "redo"),
+    c("edit.history", "Undo history…", EDIT, None, Document, "list_numbered"),
     c("edit.find", "Find…", EDIT, Some(Shortcut::cmd("F")), Document, "search"),
     // Find and replace, in Edit text mode (the Find box's Replace row). Not ⌘H/Ctrl+H: macOS
     // takes ⌘H to hide the app, and Ctrl+H is Read mode on Windows and Linux (as in Acrobat).

@@ -10,6 +10,7 @@ pub(super) mod export_ui;
 pub(super) mod files;
 pub(super) mod flatten_ui;
 pub(super) mod folder_search_ui;
+pub(super) mod history_ui;
 pub(super) mod insert_clipboard;
 pub(crate) mod job_count;
 pub(super) mod js_dialogs;
