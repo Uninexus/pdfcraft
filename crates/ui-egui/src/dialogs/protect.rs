@@ -205,10 +205,11 @@ fn policy_choice(ui: &mut Ui, d: &mut ProtectDraft) {
 /// Keep the settings shown as a policy, or delete the chosen one.
 fn policy_rows(ui: &mut Ui, d: &mut ProtectDraft) {
     let label = text("Policy name");
-    TextField::new(label.clone(), Bind::bound(&mut d.policy_name)).placeholder(label.clone()).show(ui);
-    let (mut save, mut delete) = (false, false);
+    // The field keeps its Enter: it saves the policy, and never presses Apply.
+    let name = TextField::new(label.clone(), Bind::bound(&mut d.policy_name)).placeholder(label.clone()).submits().show(ui);
+    let (mut save, mut delete) = (name.submitted && !d.policy_name.trim().is_empty(), false);
     Row::new().show(ui, |ui, _| {
-        save = Button::new(text("Save as policy")).enabled(!d.policy_name.trim().is_empty()).show(ui).clicked();
+        save |= Button::new(text("Save as policy")).enabled(!d.policy_name.trim().is_empty()).show(ui).clicked();
         delete = Button::new(text("Delete policy")).enabled(d.picked.is_some()).show(ui).clicked();
     });
     if save {
@@ -411,38 +412,79 @@ mod tests {
         assert_fresh(&mut h);
     }
 
-    #[test]
-    fn a_policy_saved_in_the_dialog_is_kept_without_the_password_and_sets_the_next_one() {
-        use egui::accesskit::Role;
-        let mut h = Harness::builder().with_size(egui::vec2(1200.0, 900.0)).build_eframe(|cc| {
+    fn policy_harness() -> Harness<'static, PdfCraftApp> {
+        Harness::builder().with_size(egui::vec2(1200.0, 900.0)).build_eframe(|cc| {
             crate::PdfCraftApp::install_runtime(&cc.egui_ctx);
             let mut app = PdfCraftApp::for_unit_tests();
             app.set_option(&cc.egui_ctx, "language", "en").unwrap();
             app
-        });
+        })
+    }
+
+    fn open_dialog(h: &mut Harness<'static, PdfCraftApp>) {
+        h.state_mut().open_protect();
+        h.run_steps(3);
+    }
+
+    fn name_policy(h: &mut Harness<'static, PdfCraftApp>, name: &str) {
+        use egui::accesskit::Role;
+        let field = |n: &egui_kittest::kittest::AccessKitNode<'_>| n.label().as_deref() == Some("Policy name") && n.role() == Role::TextInput;
+        h.get_by(field).click();
+        h.run_steps(2);
+        h.get_by(field).type_text(name);
+        h.run_steps(2);
+    }
+
+    fn draft<'a>(h: &'a mut Harness<'static, PdfCraftApp>) -> &'a ProtectDraft {
+        &h.state_mut().dialogs.get_mut_by_id::<ProtectDialog>(dialog_id("protect")).expect("the dialog is open").draft
+    }
+
+    fn kept(h: &Harness<'static, PdfCraftApp>) -> Vec<(String, bool)> {
+        h.state().security_policies.iter().map(|p| (p.name.clone(), p.viewing)).collect()
+    }
+
+    #[test]
+    fn enter_in_the_policy_name_saves_the_policy_and_does_not_protect() {
+        let mut h = policy_harness();
         open_and_fill(&mut h, "TopSecret123!");
+        name_policy(&mut h, "Client copies");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        assert!(h.query_by_label("Apply").is_some(), "the dialog stays open");
+        assert_eq!(kept(&h), [("Client copies".to_string(), true)]);
+        assert!(!h.state().security_policies[0].to_json().to_string().contains("TopSecret"));
+    }
+
+    #[test]
+    fn a_policy_is_saved_chosen_from_the_list_and_deleted_in_the_dialog() {
+        use egui::accesskit::Role;
+        let mut h = policy_harness();
+        open_dialog(&mut h);
         h.get_by_label("Editing").click();
         h.run_steps(2);
-        h.get_by(|n| n.label().as_deref() == Some("Policy name") && n.role() == Role::TextInput).click();
-        h.run_steps(2);
-        h.get_by(|n| n.label().as_deref() == Some("Policy name") && n.role() == Role::TextInput).type_text("Client copies");
-        h.run_steps(2);
+        name_policy(&mut h, "Client copies");
         h.get_by_label("Save as policy").click();
         h.run_steps(3);
-        // Cancel: the policy stays, the password typed goes with the dialog.
+        // Cancel: the policy stays.
         h.get_by_label("Cancel").click();
         h.run_steps(3);
-        h.state_mut().protect_pass(&egui::Context::default());
-        let kept = h.state().security_policies.clone();
-        assert_eq!(kept.iter().map(|p| (p.name.as_str(), p.viewing)).collect::<Vec<_>>(), [("Client copies", false)]);
-        assert!(!kept[0].to_json().to_string().contains("TopSecret"));
+        assert_eq!(kept(&h), [("Client copies".to_string(), false)]);
 
-        h.state_mut().open_protect();
-        h.run_steps(2);
-        let mut draft = ProtectDraft::default();
-        draft.policies = kept;
-        draft.use_policy(0);
-        assert!(!draft.viewing && draft.password.is_empty(), "the policy sets what the password is for, not the password");
-        h.get_by_role_and_label(Role::ComboBox, "Security policy");
+        open_dialog(&mut h);
+        assert!(draft(&mut h).viewing && draft(&mut h).picked.is_none());
+        h.get_by_role_and_label(Role::ComboBox, "Security policy").click();
+        h.run_steps(3);
+        h.get_by_label("Client copies").click();
+        h.run_steps(3);
+        let chosen = draft(&mut h);
+        assert_eq!((chosen.picked, chosen.viewing, chosen.policy_name.as_str()), (Some(0), false, "Client copies"));
+        assert!(chosen.password.is_empty(), "the policy sets what the password is for, not the password");
+
+        h.get_by_label("Delete policy").click();
+        h.run_steps(3);
+        assert_eq!(draft(&mut h).picked, None);
+        h.get_by_label("Cancel").click();
+        h.run_steps(3);
+        assert!(kept(&h).is_empty(), "{:?}", kept(&h));
     }
 }
