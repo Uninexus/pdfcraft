@@ -32,6 +32,9 @@ fn the_history_dialog_goes_back_and_forward_several_steps() {
     h.get_by_label("Go to this step").click();
     h.run_steps(3);
     assert_eq!(title(&h).as_deref(), Some("one"));
+    // One notice for the whole jump, not one for each step.
+    assert_eq!(crate::support::shown_notice(&h).as_deref(), Some("Steps taken back: 2"));
+    assert_eq!(h.query_all_by_label_contains("Undid").count(), 0);
 
     assert!(h.execute("edit.history"));
     h.run_steps(3);
