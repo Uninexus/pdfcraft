@@ -387,6 +387,7 @@ fn set_props_target(doc: &mut Document, name: &str, object: Option<ObjRef>, prop
             }
         })?;
     }
+    apply_selection_change(doc, &f, props)?;
     let only = apply_late_widget_props(doc, &f, props, &new_da)?;
     scroll_list(doc, f.obj, list_picked)?;
     redraw_or_join(doc, &f, name, &new_name, join.as_ref(), only)?;
@@ -394,6 +395,15 @@ fn set_props_target(doc: &mut Document, name: &str, object: Option<ObjRef>, prop
         crate::recalculate(doc)?;
     }
     Ok(new_name)
+}
+
+/// The Selection Change tab: a list box's script for when its selection changes.
+fn apply_selection_change(doc: &mut Document, f: &Field, props: &FieldProps) -> Result<(), FormError> {
+    let Some(script) = &props.selection_change else { return Ok(()) };
+    if f.kind != FieldKind::List {
+        return invalid("only list boxes have a selection change script");
+    }
+    crate::scripting::set_script_of(doc, f, "keystroke", script.as_deref())
 }
 
 /// Apply a new name from `props`: rename the field, move it under the parents a full name

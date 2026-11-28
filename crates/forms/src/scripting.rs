@@ -791,7 +791,7 @@ pub fn set_field_script(doc: &mut Document, name: &str, event: &str, js: Option<
 }
 
 /// [`set_field_script`] for the field `f` itself, which may share its name with another.
-fn set_script_of(doc: &mut Document, f: &Field, event: &str, js: Option<&str>) -> Result<(), FormError> {
+pub(crate) fn set_script_of(doc: &mut Document, f: &Field, event: &str, js: Option<&str>) -> Result<(), FormError> {
     let action = |doc: &mut Document, js: &str| {
         let mut a = pdfcraft_cos::Dict::new();
         a.set(b"S".to_vec(), Object::name("JavaScript"));

@@ -9,6 +9,7 @@ pub enum FieldTab {
     Format,
     Validate,
     Calculate,
+    SelectionChange,
     Actions,
 }
 
@@ -118,6 +119,11 @@ pub struct FieldDraft {
     pub script_refused: bool,
     /// Every other field's name (the Calculate tab picks from them).
     pub others: Vec<String>,
+    /// Selection Change tab of a list box: its script (empty: none), whether the tab says to run
+    /// one, and what the field had.
+    pub selection_script: String,
+    pub selection_runs: bool,
+    pub selection_had: String,
     /// Actions tab: each trigger's action, and the one being added.
     pub actions: Vec<(pdfcraft_engine::FieldTrigger, pdfcraft_engine::FieldAction)>,
     pub new_action: ActionDraft,
@@ -201,6 +207,9 @@ impl Default for FieldDraft {
             validate: Validate::default(),
             calculate: Calculate::default(),
             script_refused: false,
+            selection_script: String::new(),
+            selection_runs: false,
+            selection_had: String::new(),
             others: Vec::new(),
             actions: Vec::new(),
             new_action: ActionDraft::default(),
@@ -277,6 +286,9 @@ impl FieldDraft {
                 (c, _) => c.clone(),
             },
             script_refused: false,
+            selection_script: list_script(f),
+            selection_runs: !list_script(f).is_empty(),
+            selection_had: list_script(f),
             others: Vec::new(),
             actions: Vec::new(),
             new_action: ActionDraft::default(),
@@ -315,6 +327,9 @@ impl FieldDraft {
         if matches!(self.kind, FormFieldKind::Text | FormFieldKind::Combo) {
             t.extend([(FieldTab::Format, "Format"), (FieldTab::Validate, "Validate"), (FieldTab::Calculate, "Calculate")]);
         }
+        if self.kind == FormFieldKind::List {
+            t.push((FieldTab::SelectionChange, "Selection Change"));
+        }
         t.push((FieldTab::Actions, "Actions"));
         t
     }
@@ -346,6 +361,11 @@ impl FieldDraft {
             format: (self.format != o.format).then(|| self.format.clone()),
             validate: (self.validate != o.validate).then(|| self.validate.clone()),
             calculate: (self.calculate != o.calculate).then(|| self.calculate.clone()),
+            selection_change: {
+                let wanted = if self.selection_runs { self.selection_script.as_str() } else { "" };
+                (self.kind == FormFieldKind::List && wanted.trim() != self.selection_had.trim())
+                    .then(|| (!wanted.trim().is_empty()).then(|| wanted.to_string()))
+            },
             flags: OPTION_FLAGS.iter().filter(|b| (self.flags ^ o.flags) & **b != 0).map(|b| (*b, self.flags & b != 0)).collect(),
             quadding: (self.quadding != o.quadding).then_some(self.quadding),
             locked: ch(self.locked, o.locked),
@@ -354,6 +374,11 @@ impl FieldDraft {
         };
         (p != FieldProps::default()).then_some(p)
     }
+}
+
+/// A list box's selection change script (its Keystroke action); empty for other fields.
+fn list_script(f: &FormField) -> String {
+    f.actions.scripts.keystroke.clone().filter(|_| f.kind == FormFieldKind::List).unwrap_or_default()
 }
 
 /// The `/Ff` bits the Options tab edits.

@@ -113,6 +113,8 @@ pub struct FieldProps {
     pub format: Option<crate::af::Format>,
     pub validate: Option<crate::af::Validate>,
     pub calculate: Option<crate::af::Calculate>,
+    /// Selection Change tab of a list box: its script, `Some(None)` to remove it.
+    pub selection_change: Option<Option<String>>,
     /// Options-tab flags (`/Ff` bits from [`crate::flags`]) to set or clear.
     pub flags: Vec<(u32, bool)>,
     /// Alignment (`/Q`): 0 left, 1 centre, 2 right.

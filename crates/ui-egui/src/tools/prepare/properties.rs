@@ -22,7 +22,7 @@ use craft::ui::tabs::{Tab, TabKind, TabStrip};
 use craft::ui::text::{NumberField, TextField};
 
 use super::draft::{FieldDraft, FieldTab};
-use super::tabs::{actions_tab, calculate_tab, format_tab, validate_tab};
+use super::tabs::{actions_tab, calculate_tab, format_tab, selection_change_tab, validate_tab};
 use super::{BorderStyle, FieldFont, FormFieldKind};
 use crate::comments::colours::{RecentColours, field_choice, palette};
 
@@ -167,6 +167,7 @@ pub(super) fn body(ui: &mut egui::Ui, d: &mut FieldDraft, shared: Shared<'_>) ->
         FieldTab::Format => format_tab(ui, d),
         FieldTab::Validate => validate_tab(ui, d),
         FieldTab::Calculate => calculate_tab(ui, d),
+        FieldTab::SelectionChange => selection_change_tab(ui, d),
         FieldTab::Actions => actions_tab(ui, d),
         FieldTab::Options => options_tab(ui, d),
     });

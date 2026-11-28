@@ -17024,3 +17024,25 @@ fn security_policies_through_tools() {
     ok(&mut a, "security_policy_delete", json!({ "name": "CLIENT COPIES" }));
     assert_eq!(ok(&mut a, "security_policy_list", json!({}))["policies"], json!([]));
 }
+
+/// A list box's selection change script through the tools: set it, pick, see what it did.
+#[test]
+fn a_selection_change_script_runs_through_the_tools() {
+    let dir = workdir("selection-change");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    ok(
+        &mut a,
+        "form_add_field",
+        json!({ "doc": doc, "page": 1, "type": "list", "name": "pick", "options": ["Cheese", "Ham"], "rect": [20, 100, 180, 160] }),
+    );
+    ok(&mut a, "form_add_field", json!({ "doc": doc, "page": 1, "type": "text", "name": "out", "rect": [20, 200, 180, 220] }));
+    ok(&mut a, "js_enabled", json!({ "enabled": true }));
+    let script = "this.getField('out').value = event.change;";
+    ok(&mut a, "form_set_script", json!({ "doc": doc, "field": "pick", "event": "keystroke", "script": script }));
+    ok(&mut a, "form_fill", json!({ "doc": doc, "values": { "pick": "Ham" } }));
+    let fields = ok(&mut a, "form_fields", json!({ "doc": doc }));
+    assert!(fields.to_string().contains("\"value\":\"Ham\""), "{fields}");
+    let out = fields["fields"].as_array().unwrap().iter().find(|f| f["name"] == "out").unwrap().clone();
+    assert!(out["value"].to_string().contains("Ham"), "{out}");
+}
