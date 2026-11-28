@@ -11222,6 +11222,20 @@ fn actions_through_tools() {
     assert!(!dir.join("out3/a.pdf").exists());
 }
 
+/// An action exported to a file runs from that file.
+#[test]
+fn an_exported_action_runs_from_its_file() {
+    let dir = workdir("action-file");
+    let mut a = auto(&dir);
+    let steps = json!([{ "step": "set_title", "arg": "From a file" }]);
+    ok(&mut a, "action_export", json!({ "steps": steps, "name": "Retitle", "path": "retitle.json" }));
+    let r = ok(&mut a, "action_run", json!({ "file": "retitle.json", "paths": ["a.pdf"], "folder": "out" }));
+    assert_eq!((r["action"].as_str(), r["files"][0]["log"][0].as_str()), (Some("Retitle"), Some("Set document title")), "{r}");
+    std::fs::write(dir.join("bad.json"), br#"[{"name":"x","steps":[["fly",""]]}]"#).unwrap();
+    assert!(a.call("action_run", &json!({ "file": "bad.json", "paths": ["a.pdf"], "folder": "no" })).is_err());
+    assert!(!dir.join("no").exists());
+}
+
 /// JavaScript stays off in the short-lived sessions used by the three file-processing entry
 /// points (#5080). The input's initialize script changes `qty` to 42, which is visible in the
 /// saved XFA data if any entry point opens it with JavaScript enabled.

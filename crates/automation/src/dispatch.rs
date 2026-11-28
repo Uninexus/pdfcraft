@@ -967,6 +967,7 @@ impl Automation {
                 self.apply(&a, Edit::RemoveStandardId { standard })?
             }
             "action_run" => self.action_run(&a)?,
+            "action_export" => self.action_export(&a)?,
             "doc_compare_report" => self.doc_compare_report(&a)?,
             "doc_compare_mark" => self.doc_compare_mark(&a)?,
             "form_set_actions" => self.form_set_actions(&a)?,

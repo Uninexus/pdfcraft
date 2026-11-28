@@ -16695,3 +16695,23 @@ fn the_archive_action_writes_only_conforming_files() {
     let e = actions::run_on(archive, "t.pdf", unembedded, false, |_, _| {}).unwrap_err();
     assert!(e.contains("PDF/A-2b") && e.contains("embedded"), "{e}");
 }
+
+/// An action written to a file reads back the same; a file with a step that can't be used is
+/// refused whole, and a taken name gets a number.
+#[test]
+fn an_action_file_reads_back_and_is_refused_whole_when_a_step_is_unknown() {
+    let built = actions::builtin();
+    let bytes = actions::to_file(&built);
+    let read = actions::from_file(&bytes).unwrap();
+    assert_eq!(read.len(), built.len());
+    assert!(read.iter().zip(&built).all(|(a, b)| a.name == b.name && a.steps == b.steps && !a.builtin));
+
+    let spoiled = String::from_utf8(bytes).unwrap().replacen("\"sanitize\"", "\"shred\"", 1);
+    let e = actions::from_file(spoiled.as_bytes()).unwrap_err();
+    assert!(e.contains("shred"), "{e}");
+    for bad in [&b"{}"[..], b"[]", b"[{\"name\":\"x\",\"steps\":[]}]", b"not json"] {
+        assert!(actions::from_file(bad).is_err());
+    }
+    assert!(actions::from_file(&vec![b' '; actions::MAX_ACTION_FILE_BYTES + 1]).is_err());
+    assert_eq!(actions::free_name("Mine", &["Mine".into(), "Mine 2".into()]), "Mine 3");
+}

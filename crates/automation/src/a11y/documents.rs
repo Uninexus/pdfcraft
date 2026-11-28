@@ -176,30 +176,68 @@ impl Automation {
         Ok(json!({ "actions": actions, "steps": steps }))
     }
 
+    /// The actions of the action file at `path`, inside the read root.
+    fn action_file(&self, path: &str) -> Result<Vec<pdfcraft_engine::actions::Action>> {
+        let src = self.resolve(path, false)?;
+        let bytes = crate::read_input_bytes(&src).map_err(|e| ToolError::InvalidArgs(e.to_string()))?;
+        pdfcraft_engine::actions::from_file(&bytes).map_err(ToolError::InvalidArgs)
+    }
+
+    /// `action_export`: write a built-in action, or a list of steps under a name, as an action file.
+    pub(crate) fn action_export(&mut self, a: &Args) -> Result<Value> {
+        use pdfcraft_engine::actions::to_file;
+        let mut action = self.chosen_action(a)?;
+        if let Some(name) = a.opt_str("name")? {
+            action.name = name.to_string();
+        }
+        let bytes = to_file(std::slice::from_ref(&action));
+        // What is written must be something that can be read back.
+        pdfcraft_engine::actions::from_file(&bytes).map_err(ToolError::InvalidArgs)?;
+        let target = self.resolve(a.str("path")?, true)?;
+        let written = crate::batch::publish(&target, &bytes)?;
+        Ok(json!({ "action": action.name, "output": written.to_string_lossy() }))
+    }
+
+    /// The action a call names: `file` (with `action` when it holds several), a built-in
+    /// `action`, or `steps`.
+    fn chosen_action(&self, a: &Args) -> Result<pdfcraft_engine::actions::Action> {
+        use pdfcraft_engine::actions::{Action, Step, builtin};
+        let named = a.opt_str("action")?;
+        if let Some(path) = a.opt_str("file")? {
+            let mut actions = self.action_file(path)?;
+            let at = match named {
+                Some(name) => actions.iter().position(|x| x.name.eq_ignore_ascii_case(name)),
+                None => (actions.len() == 1).then_some(0),
+            };
+            let at = at.ok_or_else(|| ToolError::InvalidArgs("give action: the name of one of the file's actions".into()))?;
+            return Ok(actions.swap_remove(at));
+        }
+        if let Some(name) = named {
+            return builtin()
+                .into_iter()
+                .find(|x| x.name.eq_ignore_ascii_case(name))
+                .ok_or_else(|| ToolError::InvalidArgs(format!("no built-in action {name:?}")));
+        }
+        let items = a.get("steps").and_then(Value::as_array).ok_or_else(|| ToolError::InvalidArgs("give action, file or steps".into()))?;
+        let steps = items
+            .iter()
+            .map(|it| {
+                let id = it["step"].as_str().unwrap_or("");
+                // `arg` left out or null is "", but one of another type is refused, not read as "".
+                let it = Args(it);
+                let arg = it.opt_str("arg")?.unwrap_or("");
+                Step::from_id(id, arg).ok_or_else(|| ToolError::InvalidArgs(format!("unknown step {id:?}")))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Action { name: "Custom".into(), description: String::new(), steps, builtin: false })
+    }
+
     /// `action_run`: run a named action or a list of steps on each file in `paths`, writing the
     /// results into `folder`; each file is processed in its own session that keeps this
     /// session's JavaScript preference.
     pub(crate) fn action_run(&mut self, a: &Args) -> Result<Value> {
-        use pdfcraft_engine::actions::{Action, Step, builtin, run_on};
-        let action = if let Some(name) = a.opt_str("action")? {
-            builtin()
-                .into_iter()
-                .find(|x| x.name.eq_ignore_ascii_case(name))
-                .ok_or_else(|| ToolError::InvalidArgs(format!("no built-in action {name:?}")))?
-        } else {
-            let items = a.get("steps").and_then(Value::as_array).ok_or_else(|| ToolError::InvalidArgs("give action or steps".into()))?;
-            let steps = items
-                .iter()
-                .map(|it| {
-                    let id = it["step"].as_str().unwrap_or("");
-                    // `arg` left out or null is "", but one of another type is refused, not read as "".
-                    let it = Args(it);
-                    let arg = it.opt_str("arg")?.unwrap_or("");
-                    Step::from_id(id, arg).ok_or_else(|| ToolError::InvalidArgs(format!("unknown step {id:?}")))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            Action { name: "Custom".into(), description: String::new(), steps, builtin: false }
-        };
+        use pdfcraft_engine::actions::run_on;
+        let action = self.chosen_action(a)?;
         let folder = self.resolve(a.str("folder")?, true)?;
         let paths = a.strs("paths")?;
         // Each file runs in its own session; it keeps this one's JavaScript preference.

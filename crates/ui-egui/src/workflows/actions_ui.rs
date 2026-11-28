@@ -13,12 +13,14 @@ use craft::ui::dialog::{DialogId, DialogResult, DialogStack, StackDialog, dialog
 use craft::ui::display::{Shade, Text};
 use craft::ui::form::{Field, FieldGroup};
 use craft::ui::layout_components::Row;
-use craft::ui::patterns::form_dialogs::{FormDialog, ListManager, ListManagerAction, ListManagerChoice, ListManagerEntry, ListManagerWords};
+use craft::ui::patterns::form_dialogs::{
+    ActionEnabled, FormDialog, ListManager, ListManagerAction, ListManagerChoice, ListManagerEntry, ListManagerWords,
+};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::Env;
 use craft::ui::text::TextField;
 use egui::Ui;
-use pdfcraft_engine::actions::{Action, Step, builtin};
+use pdfcraft_engine::actions::{Action, Step, builtin, free_name, from_file, to_file};
 
 use super::job_count::JobCount;
 use crate::PdfCraftApp;
@@ -60,7 +62,17 @@ fn shown_name(a: &Action) -> String {
     if a.builtin { tl!(&a.name).to_string() } else { a.name.clone() }
 }
 
-/// The Action Wizard: the list of actions with Start, New, Edit and Delete beside it.
+/// A button of the wizard's own, enabled while an action is chosen.
+fn on_entry(words: &ListManagerWords, id: &str, label: &str) -> ListManagerAction {
+    // The enabled rule can't be written outside craft: Edit's is the one wanted.
+    let mut action = ListManagerAction::edit(words);
+    action.id = id.to_string();
+    action.label = label.to_string().into();
+    action
+}
+
+/// The Action Wizard: the list of actions with Start, New, Edit, Duplicate, Export, Import and
+/// Delete beside it.
 pub(crate) struct ActionWizardDialog {
     id: DialogId,
     entries: Vec<ListManagerEntry>,
@@ -78,7 +90,15 @@ impl StackDialog for ActionWizardDialog {
         let words = Env::of(ui).words::<ListManagerWords>();
         let mut start = ListManagerAction::run(&words);
         start.label = tl_ctx!("action wizard", "Start").into();
-        let actions = [start, ListManagerAction::create(&words), ListManagerAction::edit(&words).kind(1), ListManagerAction::delete(&words).kind(1)];
+        let actions = [
+            start,
+            ListManagerAction::create(&words),
+            ListManagerAction::edit(&words).kind(1),
+            on_entry(&words, "duplicate", tl!("Duplicate")),
+            on_entry(&words, "export", tl!("Export…")),
+            ListManagerAction::new("import", tl!("Import…"), ActionEnabled::Always),
+            ListManagerAction::delete(&words).kind(1),
+        ];
         let mut manager = ListManager::new(tl!("Action Wizard"), tl!("Action name"), self.entries.as_slice(), actions.as_slice());
         if let Some(name) = &self.select {
             manager = manager.name(name.clone());
@@ -201,6 +221,59 @@ fn open_editor(app: &mut PdfCraftApp, original: Option<String>, draft: ActionDra
     crate::dialogs::host::open(app, ActionEditorDialog { id: dialog_id("action.editor"), draft, original, taken });
 }
 
+/// The names already used, as stored and, for built-in actions, as shown.
+fn taken_names(app: &PdfCraftApp) -> Vec<String> {
+    app.all_actions().iter().flat_map(|a| [a.name.clone(), shown_name(a)]).collect()
+}
+
+/// Opens the editor over a copy of the action `entry`, under a free name.
+fn duplicate(app: &mut PdfCraftApp, entry: &str) {
+    let Some(a) = app.all_actions().into_iter().find(|a| a.name == entry) else { return };
+    let wanted = crate::i18n::fmt(tl!("{name} copy"), &[("name", &shown_name(&a))]);
+    let name = free_name(&wanted, &taken_names(app));
+    let description = if a.builtin { tl!(&a.description).to_string() } else { a.description };
+    open_editor(app, None, ActionDraft { name, description, steps: a.steps, add: 0 });
+}
+
+/// Writes the action `entry` to a file the user names.
+fn export(app: &mut PdfCraftApp, entry: &str) {
+    let Some(a) = app.all_actions().into_iter().find(|a| a.name == entry) else { return };
+    let stem: String = a.name.chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' }).take(80).collect();
+    let bytes = to_file(std::slice::from_ref(&a));
+    let request = PickRequest::save("actions.export").title(tl!("Export action")).filter("JSON", &["json"]).file_name(format!("{stem}.json"));
+    app.pick_file(request, None, move |app, _, picked| {
+        let Some(path) = picked.first_path() else { return };
+        match app.host.files().write(&path, &bytes, WriteIntent::SaveAs) {
+            Ok(_) => app.notify_fmt("Exported to {path}", &[("path", &path.display().to_string())]),
+            Err(e) => app.notify_fmt("Couldn't write {name}: {e}", &[("name", &path.display().to_string()), ("e", &e.to_string())]),
+        }
+    });
+}
+
+/// Adds the actions of a file the user picks to their own, renaming any whose name is taken.
+fn import(app: &mut PdfCraftApp) {
+    let request = PickRequest::open("actions.import").title(tl!("Import actions")).filter("JSON", &["json"]);
+    app.pick_file(request, None, move |app, _, picked| {
+        let files = match app.read_picked(picked) {
+            Ok(files) => files,
+            Err((name, e)) => return app.notify_fmt("Couldn't read {name}: {e}", &[("name", &name), ("e", &e)]),
+        };
+        let Some((name, bytes)) = files.into_iter().next() else { return };
+        let actions = match from_file(&bytes) {
+            Ok(actions) => actions,
+            Err(e) => return app.notify_fmt("Couldn't import {name}: {e}", &[("name", &name), ("e", &e)]),
+        };
+        let mut first = None;
+        for mut action in actions {
+            action.name = free_name(&action.name, &taken_names(app));
+            first.get_or_insert_with(|| action.name.clone());
+            app.custom_actions.push(action);
+        }
+        app.notify_tr("Actions imported. Check an action's steps before you start it.");
+        open_list(app, first);
+    });
+}
+
 /// Takes what the wizard and the editor answered this pass.
 pub(crate) fn pass(app: &mut PdfCraftApp) {
     if let Some(DialogResult::Ok(choice)) = app.dialogs.take::<ActionWizardDialog>() {
@@ -214,6 +287,9 @@ pub(crate) fn pass(app: &mut PdfCraftApp) {
                     open_editor(app, Some(a.name), draft);
                 }
             }
+            "duplicate" => duplicate(app, &entry),
+            "export" => export(app, &entry),
+            "import" => import(app),
             "delete" => {
                 app.custom_actions.retain(|a| a.name != entry);
                 open_list(app, None);
