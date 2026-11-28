@@ -1930,11 +1930,24 @@ fn all_tools() -> Vec<ToolDef> {
             .ro()
             .cmd("actions.wizard")
             .with(schema(json!({}), &[])),
-        t("action_run", "Run an action", "Action Wizard: run a built-in action (action: its name) or a list of steps ([{step, arg}], ids from action_list) on each PDF in paths, writing the results into folder under the same names. Returns each file's step log or error. If the folder cannot be made, the error names it. If a result cannot be published, the files this call published are removed again, and the folders the call made (the folder and any parent that was missing, deepest first; best effort: a folder that something else put a file in stays, and what could not be removed is listed after the error as \"could not remove\").")
+        t("action_export", "Export an action", "Action Wizard ▸ Export: write a built-in action (action: its name), an action of another action file (file) or a list of steps ([{step, arg}]) to path as an action file, under name when given. The Action Wizard imports it, and action_run runs it with file.")
             .cmd("actions.wizard")
             .with(schema(
                 json!({
                     "action": { "type": "string" },
+                    "file": { "type": "string" },
+                    "steps": { "type": "array", "items": { "type": "object", "properties": { "step": { "type": "string" }, "arg": { "type": "string" } }, "required": ["step"] } },
+                    "name": { "type": "string" },
+                    "path": { "type": "string" },
+                }),
+                &["path"],
+            )),
+        t("action_run", "Run an action", "Action Wizard: run a built-in action (action: its name), an action from an action file (file, with action naming it when the file holds several) or a list of steps ([{step, arg}], ids from action_list) on each PDF in paths, writing the results into folder under the same names. Returns each file's step log or error. If the folder cannot be made, the error names it. If a result cannot be published, the files this call published are removed again, and the folders the call made (the folder and any parent that was missing, deepest first; best effort: a folder that something else put a file in stays, and what could not be removed is listed after the error as \"could not remove\").")
+            .cmd("actions.wizard")
+            .with(schema(
+                json!({
+                    "action": { "type": "string" },
+                    "file": { "type": "string", "description": "An action file, as action_export or the Action Wizard's Export writes it." },
                     "steps": { "type": "array", "items": { "type": "object", "properties": { "step": { "type": "string" }, "arg": { "type": "string" } }, "required": ["step"] } },
                     "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
                     "folder": { "type": "string" },

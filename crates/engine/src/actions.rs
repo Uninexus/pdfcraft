@@ -146,6 +146,67 @@ pub fn builtin() -> Vec<Action> {
     ]
 }
 
+/// The most an action file may weigh, and the most actions and steps read from one.
+pub const MAX_ACTION_FILE_BYTES: usize = 256 << 10;
+const MAX_FILE_ACTIONS: usize = 100;
+const MAX_FILE_STEPS: usize = 100;
+const MAX_NAME_CHARS: usize = 200;
+
+/// Actions as an action file (JSON: `[{name, description, steps: [[id, arg], …]}]`).
+pub fn to_file(actions: &[Action]) -> Vec<u8> {
+    let list: Vec<serde_json::Value> = actions
+        .iter()
+        .map(|a| {
+            let steps: Vec<serde_json::Value> = a.steps.iter().map(|s| serde_json::json!([s.id(), s.arg().unwrap_or("")])).collect();
+            serde_json::json!({ "name": a.name, "description": a.description, "steps": steps })
+        })
+        .collect();
+    format!("{:#}\n", serde_json::Value::Array(list)).into_bytes()
+}
+
+/// Read an action file. The whole file is refused if any part can't be used: an action that
+/// quietly lost a step would not do what its name says.
+pub fn from_file(bytes: &[u8]) -> Result<Vec<Action>, String> {
+    if bytes.len() > MAX_ACTION_FILE_BYTES {
+        return Err(format!("an action file may be at most {} KiB", MAX_ACTION_FILE_BYTES >> 10));
+    }
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| format!("not an action file: {e}"))?;
+    let list = value.as_array().filter(|l| !l.is_empty()).ok_or("not an action file: it lists no actions")?;
+    if list.len() > MAX_FILE_ACTIONS {
+        return Err(format!("an action file may hold at most {MAX_FILE_ACTIONS} actions"));
+    }
+    list.iter().map(read_action).collect()
+}
+
+fn read_action(a: &serde_json::Value) -> Result<Action, String> {
+    let name = a["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).ok_or("an action has no name")?;
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Err(format!("an action name may be at most {MAX_NAME_CHARS} characters"));
+    }
+    let steps = a["steps"].as_array().filter(|s| !s.is_empty()).ok_or_else(|| format!("{name}: it has no steps"))?;
+    if steps.len() > MAX_FILE_STEPS {
+        return Err(format!("{name}: an action may have at most {MAX_FILE_STEPS} steps"));
+    }
+    let steps = steps
+        .iter()
+        .map(|s| {
+            let id = s[0].as_str().unwrap_or("");
+            let arg = s[1].as_str().ok_or_else(|| format!("{name}: a step's argument isn't text"))?;
+            Step::from_id(id, arg).ok_or_else(|| format!("{name}: unknown step {id:?}"))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(Action { name: name.to_string(), description: a["description"].as_str().unwrap_or("").to_string(), steps, builtin: false })
+}
+
+/// `wanted`, or `wanted 2`, `wanted 3`…, whichever is first not in `taken`.
+pub fn free_name(wanted: &str, taken: &[String]) -> String {
+    let free = |n: &str| !taken.iter().any(|t| t == n);
+    if free(wanted) {
+        return wanted.to_string();
+    }
+    (2..=taken.len().saturating_add(2)).map(|k| format!("{wanted} {k}")).find(|n| free(n)).unwrap_or_else(|| wanted.to_string())
+}
+
 /// What running an action on one file did.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileResult {

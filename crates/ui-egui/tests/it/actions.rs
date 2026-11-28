@@ -139,3 +139,35 @@ fn archive_documents_opens_the_wizard_on_its_action_and_writes_pdfa() {
     let id = reopened.open("r.pdf", None, Arc::new(bytes), None).unwrap();
     assert!(reopened.get(id).unwrap().pdfa_verify(pdfcraft_engine::pdfa::Level::A2b).is_empty());
 }
+
+#[test]
+fn the_wizard_duplicates_exports_and_imports_actions() {
+    let picks = [Picked::Paths(vec!["/out/a.json".into()]), Picked::Paths(vec!["/out/a.json".into()])];
+    let files = Arc::new(ScriptedFiles::answering(picks));
+    let jobs = Arc::new(ManualJobs::new());
+    let mut h = harness(&files, &jobs);
+
+    // Duplicate a built-in action: the editor opens on a copy, which saves as one of our own.
+    assert!(h.execute("actions.distribution"));
+    h.run_steps(2);
+    h.get_by_label("Duplicate").click();
+    h.run_steps(3);
+    h.get_by(|node| node.role() == Role::Button && !node.is_hidden() && node.label().as_deref() == Some("Save")).click();
+    h.run_steps(3);
+    let copy = h.state().custom_actions[0].clone();
+    assert_eq!((copy.name.as_str(), copy.steps.len(), copy.builtin), ("Prepare for Distribution copy", 3, false));
+
+    h.get_by_label("Export…").click();
+    h.run_steps(3);
+    assert!(files.file(Path::new("/out/a.json")).is_some());
+
+    // Importing the same file adds it again under a free name.
+    assert!(h.execute("actions.wizard"));
+    h.run_steps(2);
+    h.get_by_label("Import…").click();
+    h.run_steps(3);
+    let own = &h.state().custom_actions;
+    assert_eq!(own.len(), 2);
+    assert_eq!(own[1].name, "Prepare for Distribution copy 2");
+    assert_eq!(own[1].steps, own[0].steps);
+}

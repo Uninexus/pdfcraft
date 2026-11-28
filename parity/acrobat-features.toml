@@ -9966,11 +9966,11 @@ title = "Import, export, copy and delete actions"
 area = "N"
 tier = "P2"
 milestone = "M13"
-status = "planned"
-commands = []
-tools = []
-evidence = []
-notes = ""
+status = "shipped"
+commands = ["actions.wizard"]
+tools = ["action_export", "action_run"]
+evidence = ["crates/engine/src/tests.rs::an_action_file_reads_back_and_is_refused_whole_when_a_step_is_unknown", "crates/automation/tests/it/automation.rs::an_exported_action_runs_from_its_file", "crates/ui-egui/tests/it/actions.rs::the_wizard_duplicates_exports_and_imports_actions"]
+notes = "Action Wizard: Duplicate opens a copy of any action in the editor, Export writes the chosen action to a JSON action file, Import adds a file's actions (a taken name gets a number), Delete removes your own. A file with an unknown step is refused whole. An imported JavaScript step runs only with JavaScript on, as any action step does. The tools write a file with action_export and run one with action_run's file."
 
 [[feature]]
 id = "misc.action-prepare-distribution"
