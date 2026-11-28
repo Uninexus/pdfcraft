@@ -73,6 +73,7 @@ mod scan_colours;
 mod scan_fields;
 pub mod security_policy;
 mod session;
+pub mod sign_preview;
 pub mod signature_audit;
 pub mod signature_image;
 pub mod signature_scan;

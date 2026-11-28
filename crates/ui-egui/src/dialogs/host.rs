@@ -139,6 +139,7 @@ fn results(app: &mut PdfCraftApp, ctx: &egui::Context) {
     crate::create_ui::pass(app);
     crate::a11y_ui::pass(ctx, app);
     crate::actions_ui::pass(app);
+    crate::sign_preview_ui::pass(app);
     crate::history_ui::pass(app, ctx);
     crate::export_ui::pass(ctx, app);
     crate::compare_ui::pass(app, ctx);

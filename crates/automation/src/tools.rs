@@ -2403,6 +2403,10 @@ fn all_tools() -> Vec<ToolDef> {
         )
         .destructive()
         .with(schema(json!({ "doc": doc() }), &["doc"])),
+        t("sign_preview", "Check before signing", "Sign ▸ Check before signing: what in the document could make it look or behave differently later (JavaScript, XFA, field and link actions, media, comments, layers, attachments, fonts that aren't embedded). Each finding has id, message, count and names. An empty list is not a guarantee.")
+            .ro()
+            .cmd("sign.preview")
+            .with(schema(json!({ "doc": doc() }), &["doc"])),
         t("doc_history", "Undo history", "Edit ▸ Undo history: the steps edit_undo would take back (undo) and edit_redo would put back (redo), each list with the next step first.")
             .ro()
             .cmd("edit.history")

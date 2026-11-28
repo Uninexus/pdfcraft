@@ -38,6 +38,7 @@ pub(super) mod reference_xobjects_ui;
 pub(crate) mod rename_ui;
 pub(crate) mod role_class_map;
 pub(crate) mod shortcuts;
+pub(super) mod sign_preview_ui;
 pub(crate) mod signature;
 pub(super) mod signature_props;
 pub(super) mod signature_report_ui;

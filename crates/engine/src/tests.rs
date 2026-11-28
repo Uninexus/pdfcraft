@@ -16715,3 +16715,21 @@ fn an_action_file_reads_back_and_is_refused_whole_when_a_step_is_unknown() {
     assert!(actions::from_file(&vec![b' '; actions::MAX_ACTION_FILE_BYTES + 1]).is_err());
     assert_eq!(actions::free_name("Mine", &["Mine".into(), "Mine 2".into()]), "Mine 3");
 }
+
+/// The check before signing reports what can change a document's look or behaviour, and nothing
+/// for a plain page.
+#[test]
+fn the_check_before_signing_lists_what_can_change() {
+    let mut s = Session::new();
+    let blank = s.create_blank(300.0, 400.0, 1).unwrap();
+    let id = s.open_new("p.pdf", blank).unwrap();
+    assert_eq!(crate::sign_preview::sign_preview(&s.get(id).unwrap().info), []);
+    let text = NewField::Text { multiline: false };
+    s.apply(id, Edit::AddField { name: Some("total".into()), page: 0, rect: [20.0, 100.0, 200.0, 120.0], kind: text }).unwrap();
+    s.apply(id, Edit::SetFieldScript { name: "total".into(), event: "calculate".into(), script: Some("event.value = 1;".into()) }).unwrap();
+    let found = crate::sign_preview::sign_preview(&s.get(id).unwrap().info);
+    let of = |id: &str| found.iter().find(|f| f.id == id);
+    assert!(of("javascript").is_some(), "{found:?}");
+    assert_eq!(of("field_actions").map(|f| f.names.clone()), Some(vec!["total".to_string()]), "{found:?}");
+    assert!(of("layers").is_none() && of("attachments").is_none(), "{found:?}");
+}

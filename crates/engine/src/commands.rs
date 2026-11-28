@@ -475,6 +475,7 @@ const ALL_COMMANDS: &[CommandSpec] = &[
     c("sign.properties", "Signature properties…", None, None, Document, "signature"),
     c("sign.panel", "Signatures panel", VIEW, None, Document, "signature"),
     c("sign.audit_report", "Signature audit report…", None, None, Document, "file-check"),
+    c("sign.preview", "Check before signing…", None, None, Document, "file-check"),
     c("form.signer_report", "Signer labels report…", None, None, Document, "list-checks"),
     c("sign.plan.show", "Signing plan…", None, None, Document, "signature"),
     c("sign.plan.recipient.add", "Add a recipient to the signing plan", None, None, Document, "signature"),

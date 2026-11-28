@@ -177,6 +177,14 @@ impl Automation {
                 let label = self.session.undo(id).map_err(failed)?.to_string();
                 json!({ "undone": label, "document": summary(self.doc(&a)?) })
             }
+            "sign_preview" => {
+                let found = pdfcraft_engine::sign_preview::sign_preview(&self.doc(&a)?.info);
+                let findings: Vec<Value> = found
+                    .iter()
+                    .map(|f| json!({ "id": f.id, "message": f.wording.replace("{n}", &f.count.to_string()), "count": f.count, "names": f.names }))
+                    .collect();
+                json!({ "findings": findings })
+            }
             "doc_history" => {
                 let (undo, redo) = self.doc(&a)?.history();
                 let said = |steps: Vec<&pdfcraft_engine::Label>| steps.iter().map(|l| l.to_string()).collect::<Vec<_>>();
