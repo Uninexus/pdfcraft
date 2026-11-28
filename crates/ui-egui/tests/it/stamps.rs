@@ -309,3 +309,32 @@ fn an_image_from_a_file_or_the_clipboard_becomes_a_selected_comment() {
     assert_eq!(stamps(&h).len(), 1, "the new comment was selected");
     let _ = std::fs::remove_file(&picture);
 }
+
+/// The middle of a tall page can be below what is on screen: the view goes to the new picture.
+#[test]
+fn an_image_comment_is_scrolled_into_view() {
+    use craft::platform::clipboard::ClipboardImage;
+
+    let clipboard =
+        crate::support::RecordingClipboard::holding_image(ClipboardImage { width: 40, height: 20, rgba: [200u8, 30, 30, 255].repeat(40 * 20) });
+    let mut app = crate::support::app_with_clipboard(clipboard);
+    app.set_option(&egui::Context::default(), "language", "en").unwrap();
+    let tall = {
+        let s = pdfcraft_engine::Session::new();
+        s.create_blank(144.0, 2000.0, 1).unwrap()
+    };
+    app.open_bytes(&egui::Context::default(), "tall.pdf", None, tall.to_vec()).unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        app
+    });
+    h.run_steps(6);
+    h.state_mut().set_option(&egui::Context::default(), "zoom", "300").unwrap();
+    h.run_steps(6);
+    assert!(h.execute("comment.image_clipboard"));
+    h.run_steps(12);
+    let view = h.state().views[0].viewport_rect();
+    let page = h.state().views[0].page_screen_rect(0).expect("the page is shown");
+    let middle = egui::pos2(page.center().x, page.center().y);
+    assert!(view.contains(middle), "the new comment, at the page's middle {middle:?}, is in the view {view:?}");
+}

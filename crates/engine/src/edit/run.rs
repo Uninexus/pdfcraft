@@ -728,7 +728,12 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             // The picture as displayed: a quarter turn swaps its sides in user space.
             let (dw, dh) = if matches!(rotation, 90 | 270) { (sh, sw) } else { (sw, sh) };
             let rect = if natural {
-                let k = (200.0 / sw.max(sh)).min(1.0);
+                // At most 200 pt, and never past the visible page: a narrow one scales it down.
+                let fits = pdfcraft_model::page_at(doc, *page).map(|p| p.crop(doc)).map_or(1.0, |c| {
+                    let room = |side: f64, size: f64| 0.9 * side / size.max(1.0);
+                    room(c[2] - c[0], dw).min(room(c[3] - c[1], dh))
+                });
+                let k = (200.0 / sw.max(sh)).min(fits).min(1.0);
                 let (w, h) = (dw * k, dh * k);
                 [rect[0] - w / 2.0, rect[1] - h / 2.0, rect[0] + w / 2.0, rect[1] + h / 2.0]
             } else {

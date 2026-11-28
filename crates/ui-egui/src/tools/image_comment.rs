@@ -80,10 +80,12 @@ impl PdfCraftApp {
         if !self.apply_edit(ctx, edit) {
             return;
         }
-        let added = self.session.get(id).and_then(|d| d.info.annotations.iter().filter(|a| a.page == page).map(|a| a.index).max());
-        if let (Some(index), Some(view)) = (added, self.views.get_mut(i)) {
+        let added = self.session.get(id).and_then(|d| d.info.annotations.iter().filter(|a| a.page == page).max_by_key(|a| a.index));
+        if let (Some((index, rect)), Some(view)) = (added.map(|a| (a.index, a.rect)), self.views.get_mut(i)) {
             self.quick_tool = crate::QuickTool::Select;
             view.session.comments.select_only((page, index));
+            // The page's middle can be off the screen: show what was added.
+            view.session.pending_page = Some((page, Some(rect)));
         }
     }
 }
