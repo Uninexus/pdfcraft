@@ -3190,11 +3190,11 @@ title = "Combine options (file size, convert to PDF/A, include open files)"
 area = "D"
 tier = "P2"
 milestone = "M11"
-status = "partial"
+status = "shipped"
 commands = ["page.combine"]
-tools = []
-evidence = ["crates/ui-egui/tests/it/editing.rs::open_documents_can_be_added_to_combine"]
-notes = "Include open files: Add open documents (with their unsaved changes). Missing: file-size options and converting the result to PDF/A."
+tools = ["doc_combine"]
+evidence = ["crates/ui-egui/tests/it/editing.rs::open_documents_can_be_added_to_combine", "crates/ui-egui/tests/it/combine_grid.rs::combine_options_convert_the_result", "crates/automation/tests/it/automation.rs::combine_options_reduce_and_convert"]
+notes = "Include open files: Add open documents (with their unsaved changes). Reduce file size keeps the smaller file when there is one. Convert to PDF/A-2b leaves the file unconverted, and says why, when it would not pass PdfCraft's checks (for example a font that isn't embedded)."
 
 [[feature]]
 id = "organize.resource-dedupe"

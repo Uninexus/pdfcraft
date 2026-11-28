@@ -351,6 +351,37 @@ pub fn run_on(
     Ok(FileResult { name: name.to_string(), bytes, log })
 }
 
+/// A combined file after Combine's options, and what they did.
+#[derive(Clone, Debug)]
+pub struct CombinedFinish {
+    pub bytes: Arc<Vec<u8>>,
+    /// Reduce File Size made it smaller (false when not asked, or when it would not have).
+    pub reduced: bool,
+    /// Asked for PDF/A-2b: `Ok` when the bytes are it, else why they were left as they were.
+    pub pdfa: Option<Result<(), String>>,
+}
+
+/// Apply Combine's options to a freshly combined file. Nothing here fails the combining: an
+/// option that can't be done leaves the file as it was and says so.
+pub fn finish_combined(name: &str, bytes: Arc<Vec<u8>>, reduce: bool, pdfa: bool) -> CombinedFinish {
+    let one = |step: Step, bytes: Arc<Vec<u8>>| {
+        let action = Action { name: String::new(), description: String::new(), steps: vec![step], builtin: false };
+        run_on(&action, name, bytes, false, |_, _| {}).map(|r| r.bytes)
+    };
+    let mut done = CombinedFinish { bytes, reduced: false, pdfa: None };
+    if reduce
+        && let Ok(smaller) = one(Step::ReduceFileSize, done.bytes.clone())
+        && smaller.len() < done.bytes.len()
+    {
+        (done.bytes, done.reduced) = (smaller, true);
+    }
+    if pdfa {
+        // Last: a later rewrite could leave it not conforming.
+        done.pdfa = Some(one(Step::SaveAsPdfA, done.bytes.clone()).map(|converted| done.bytes = converted));
+    }
+    done
+}
+
 /// Check the bytes that would be written, not the document in memory: a later step, or the
 /// incremental save a signed file gets, can leave a conversion not conforming.
 fn check_archived(name: &str, bytes: Arc<Vec<u8>>) -> Result<(), String> {
