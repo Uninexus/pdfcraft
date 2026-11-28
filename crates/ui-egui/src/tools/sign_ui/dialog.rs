@@ -630,6 +630,10 @@ fn sign_as(ui: &mut egui::Ui, d: &mut SignDraft, ids: &[DigitalIdEntry], kept: K
     } else {
         Checkbox::new(Bind::bound(&mut d.lock_fields)).label(tl!("Lock all form fields after signing").to_owned()).show(ui);
         if d.lock_fields {
+            let label = tl!("Only these fields, one name per line (empty: all):");
+            Field::new(label).show(ui, |ui, _| {
+                TextField::new(label, Bind::bound(&mut d.lock_names)).lines(3).show(ui);
+            });
             caption(tl!("After signing, PdfCraft refuses to change what the fields hold; a change made elsewhere makes this signature invalid. Empty signature fields stay open for other signers."))
                 .show(ui);
         }

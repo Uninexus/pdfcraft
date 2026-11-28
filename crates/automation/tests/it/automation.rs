@@ -16728,6 +16728,34 @@ fn signing_can_lock_the_form_fields() {
     assert!(matches!(a.call("sign_document", &both), Err(ToolError::InvalidArgs(_))));
 }
 
+/// Locking chosen fields keeps those as signed and leaves the others fillable; a name that is
+/// no field is refused rather than locking nothing.
+#[test]
+fn signing_can_lock_only_chosen_fields() {
+    let dir = workdir("sign-lock-chosen");
+    let mut a = auto(&dir);
+    ok(&mut a, "sign_id_create", json!({ "name": "Ada Lovelace", "key": "p256", "password": "secret12", "path": "ada.p12" }));
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    for (name, y) in [("amount", 100), ("note", 140)] {
+        ok(&mut a, "form_add_field", json!({ "doc": doc, "page": 1, "type": "text", "name": name, "rect": [20, y, 180, y + 20] }));
+    }
+    let args = json!({ "doc": doc, "id": "ada.p12", "password": "secret12", "page": 1, "rect": [20, 200, 180, 250], "out": "s.pdf" });
+    for bad in [json!(["amonut"]), json!([])] {
+        let mut args = args.clone();
+        args["lock_fields"] = bad;
+        assert!(a.call("sign_document", &args).is_err());
+    }
+    assert!(!dir.join("s.pdf").exists());
+    let mut args = args;
+    args["lock_fields"] = json!(["amount"]);
+    ok(&mut a, "sign_document", args);
+    let refused = a.call("form_fill", &json!({ "doc": doc, "values": { "amount": "9" } }));
+    assert!(matches!(&refused, Err(ToolError::Failed(why)) if why.contains("locks that form field")), "{refused:?}");
+    ok(&mut a, "form_fill", json!({ "doc": doc, "values": { "note": "after signing" } }));
+    let listed = ok(&mut a, "sign_list", json!({ "doc": doc }));
+    assert_ne!(listed["signatures"][0]["status"], "invalid", "{listed}");
+}
+
 /// Contracts with two signers: when the first signature locks nothing, the second person signs the other empty field,
 /// and both signatures stand.
 #[test]
