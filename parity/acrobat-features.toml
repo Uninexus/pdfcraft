@@ -9958,7 +9958,7 @@ status = "shipped"
 commands = ["actions.wizard"]
 tools = ["action_run"]
 evidence = ["crates/automation/tests/it/automation.rs::actions_through_tools", "crates/ui-egui/tests/it/actions.rs::run_and_create_actions"]
-notes = "New/Edit/Delete actions with 12 step kinds (OCR, reduce size, remove hidden information, sanitize, flatten, watermark, header, footer, title, detect fields, JavaScript); remembered between runs."
+notes = "New/Edit/Delete actions with 13 step kinds (OCR, reduce size, remove hidden information, sanitize, flatten comments, flatten fields, watermark, header, footer, title, detect fields, JavaScript, save as PDF/A-2b); remembered between runs."
 
 [[feature]]
 id = "misc.action-wizard-manage"
@@ -10050,11 +10050,11 @@ title = "Execute JavaScript step"
 area = "N"
 tier = "P2"
 milestone = "M13"
-status = "planned"
-commands = []
-tools = []
-evidence = []
-notes = ""
+status = "partial"
+commands = ["actions.wizard"]
+tools = ["action_run"]
+evidence = ["crates/engine/src/tests.rs::an_action_runs_a_javascript_step_only_when_javascript_is_on", "crates/engine/src/tests.rs::a_javascript_step_that_throws_fails_the_file", "crates/automation/tests/it/action_failures.rs::action_run_fails_a_file_whose_script_throws_and_writes_one_whose_script_runs"]
+notes = "Action Wizard step Run a JavaScript (run_javascript in action_run): runs the script on each file when JavaScript is on; a script that throws, or JavaScript being off, fails the file and nothing is written for it. Missing: a multi-line script editor (the step takes the script in a one-line box)."
 
 [[feature]]
 id = "misc.custom-commands"
