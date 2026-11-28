@@ -260,6 +260,8 @@ const ALL_GROUPS: &[ToolGroup] = &[
                     item("Arrow", "move-right", "comment.arrow", Ready),
                     item("Cloud", "cloud", "comment.cloud", Ready),
                     item("Stamp", "stamp", "comment.stamp", Ready),
+                    item("Image", "image-plus", "comment.image", Ready),
+                    item("Clipboard picture", "clipboard-paste", "comment.image_clipboard", Ready),
                 ],
             },
             ToolSection {
