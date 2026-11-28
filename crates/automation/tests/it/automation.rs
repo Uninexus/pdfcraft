@@ -17123,3 +17123,22 @@ fn the_check_before_signing_through_tools() {
     let ids: Vec<&str> = found["findings"].as_array().unwrap().iter().filter_map(|f| f["id"].as_str()).collect();
     assert!(ids.contains(&"javascript") && ids.contains(&"field_actions"), "{found}");
 }
+
+/// Combine can convert the result to PDF/A-2b, and says so when it can't instead of failing.
+#[test]
+fn combine_options_reduce_and_convert() {
+    let dir = workdir("combine-options");
+    let mut a = auto(&dir);
+    for name in ["x.pdf", "y.pdf"] {
+        let doc = ok(&mut a, "doc_create", json!({ "from": "blank" }))["doc"].as_u64().unwrap();
+        ok(&mut a, "doc_save", json!({ "doc": doc, "path": name }));
+    }
+    let r = ok(&mut a, "doc_combine", json!({ "paths": ["x.pdf", "y.pdf"], "out": "c.pdf", "pdfa": true, "reduce_size": true }));
+    assert_eq!(r["pdfa"], true, "{r}");
+    assert!(r["reduced"].is_boolean(), "{r}");
+    // a.pdf has a font that isn't embedded: still combined, not converted.
+    let r = ok(&mut a, "doc_combine", json!({ "paths": ["a.pdf", "x.pdf"], "out": "d.pdf", "pdfa": true }));
+    assert_eq!(r["pdfa"], false, "{r}");
+    assert!(r["pdfa_error"].as_str().is_some_and(|e| e.contains("PDF/A")), "{r}");
+    assert!(dir.join("d.pdf").exists());
+}

@@ -584,9 +584,24 @@ impl PdfCraftApp {
         let passwords: Vec<Option<&str>> = files.iter().map(|f| f.password()).collect();
         match self.session.combine_grouped(&sources, &groups, &passwords) {
             Ok(bytes) => {
+                // Read before closing the tab drops its options.
+                let (reduce, pdfa) = (self.combine_tab.reduce_size, self.combine_tab.to_pdfa);
+                let before = bytes.len();
+                let done = pdfcraft_engine::actions::finish_combined("Combined.pdf", bytes, reduce, pdfa);
                 self.close_combine_tab(ctx);
-                let message = crate::i18n::fmt(tl!("Combined {n} files"), &[("n", &count.to_string())]);
-                self.open_created("Combined.pdf", bytes, &message)
+                let mut message = crate::i18n::fmt(tl!("Combined {n} files"), &[("n", &count.to_string())]);
+                if done.reduced {
+                    let (from, to) = ((before / 1024).to_string(), (done.bytes.len() / 1024).to_string());
+                    message.push_str(&crate::i18n::fmt(tl!("; size reduced from {from} KiB to {to} KiB"), &[("from", &from), ("to", &to)]));
+                } else if reduce {
+                    message.push_str(tl!("; it could not be made smaller"));
+                }
+                match done.pdfa {
+                    Some(Ok(())) => message.push_str(tl!("; converted to PDF/A-2b")),
+                    Some(Err(why)) => message.push_str(&crate::i18n::fmt(tl!("; not converted to PDF/A-2b: {why}"), &[("why", &why)])),
+                    None => {}
+                }
+                self.open_created("Combined.pdf", done.bytes, &message)
             }
             // The list stays, so the user can fix it.
             Err(e) => self.notify_fmt("Couldn't combine files: {e}", &[("e", &e.to_string())]),

@@ -527,7 +527,21 @@ impl Automation {
             }
         }
         .map_err(failed)?;
-        let mut result = self.deliver(a, "Combined", combined.bytes)?;
+        let reduce = a.opt_bool("reduce_size")?.unwrap_or(false);
+        let pdfa = a.opt_bool("pdfa")?.unwrap_or(false);
+        let done = pdfcraft_engine::actions::finish_combined("Combined.pdf", combined.bytes, reduce, pdfa);
+        let mut result = self.deliver(a, "Combined", done.bytes)?;
+        if reduce {
+            result["reduced"] = json!(done.reduced);
+        }
+        match done.pdfa {
+            Some(Ok(())) => result["pdfa"] = json!(true),
+            Some(Err(why)) => {
+                result["pdfa"] = json!(false);
+                result["pdfa_error"] = json!(why);
+            }
+            None => {}
+        }
         if !combined.renamed_fields.is_empty() {
             result["renamed_fields"] = json!(combined.renamed_fields.iter().map(|(old, new)| json!([old, new])).collect::<Vec<_>>());
         }

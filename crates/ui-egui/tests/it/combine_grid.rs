@@ -960,3 +960,19 @@ fn a_settled_grid_asks_for_no_discard_pass() {
         assert_eq!(passes(&h) - before, frames, "expanded={expanded}: a settled frame runs one pass");
     }
 }
+
+/// Combine with "Convert to PDF/A-2b" ticked opens a result that passes the checks.
+#[test]
+fn combine_options_convert_the_result() {
+    let blank = pdfcraft_engine::Session::new().create_blank(200.0, 300.0, 1).unwrap().to_vec();
+    let mut h = grid_of(vec![("a.pdf", blank.clone()), ("b.pdf", blank)], vec2(1200.0, 800.0));
+    h.get_by_label("Convert to PDF/A-2b").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Combine").click();
+    h.run_steps(5);
+    let s = h.state();
+    let doc = s.views.first().and_then(|v| s.session.get(v.id)).expect("the combined document");
+    assert!(doc.pdfa_verify(pdfcraft_engine::pdfa::Level::A2b).is_empty());
+    let notice = crate::support::shown_notice(&h).unwrap_or_default();
+    assert!(notice.contains("converted to PDF/A-2b"), "{notice}");
+}

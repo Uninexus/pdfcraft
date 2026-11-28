@@ -4,10 +4,11 @@ use craft::behavior::IconId;
 use craft::theme::variant::{Tone, Variant};
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::{Button, IconButton, SplitButton};
-use craft::ui::choice::Segmented;
+use craft::ui::choice::{Checkbox, Segmented};
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft::ui::dialog::Prompt;
 use craft::ui::display::Text;
+use craft::ui::layout_components::Row;
 use craft::ui::menu::Menu;
 use craft::ui::notices::{Notice, NoticeAction};
 use craft::ui::patterns::form_dialogs::{PasswordDialog, PasswordPurpose};
@@ -80,9 +81,15 @@ pub(crate) fn page(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         if blocker.is_some() {
             combine_button = combine_button.tooltip(why);
         }
-        if combine_button.show(ui).clicked() {
-            combine = true;
-        }
+        // The options sit beside the button, so they take no height from the list.
+        let mut button = Some(combine_button);
+        Row::new().show(ui, |ui, _| {
+            if button.take().is_some_and(|button| button.show(ui).clicked()) {
+                combine = true;
+            }
+            Checkbox::new(Bind::bound(&mut app.combine_tab.reduce_size)).label(tl!("Reduce file size").to_string()).show(ui);
+            Checkbox::new(Bind::bound(&mut app.combine_tab.to_pdfa)).label(tl!("Convert to PDF/A-2b").to_string()).show(ui);
+        });
         let hint = if grid {
             tl!("Files are combined in the order shown. Drag them to change it.")
         } else {

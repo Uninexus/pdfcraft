@@ -48,6 +48,9 @@ const MAX_FOLDER_DEPTH: usize = 16;
 pub struct CombineTab {
     pub open: bool,
     pub focused: bool,
+    /// Options of the combined file: reduce its size, convert it to PDF/A-2b.
+    pub reduce_size: bool,
+    pub to_pdfa: bool,
     /// The column the list is sorted by and whether ascending; cleared when rows are moved.
     pub sort: Option<(SortKey, bool)>,
     /// Undo and redo of the list, its selection and its sort.
@@ -80,6 +83,8 @@ impl Default for CombineTab {
         CombineTab {
             open: false,
             focused: false,
+            reduce_size: false,
+            to_pdfa: false,
             sort: None,
             history: EditHistory::new(&CombineList::default()),
             selection: Selection::default(),
