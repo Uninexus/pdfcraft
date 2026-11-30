@@ -321,7 +321,7 @@ pub(crate) struct EditCtx {
     /// What became of the PDF/A and PDF/UA identification when the edit's applied redactions
     /// removed the catalog's XMP packet.
     pub(crate) redaction_identification: pdfcraft_redact::Identification,
-    /// Pages where the edit's applied redactions removed a pattern-painted picture whole
+    /// Pages where the edit's applied redactions removed a picture whole
     /// ([`pdfcraft_redact::Report::whole_picture_pages`]).
     pub(crate) redaction_whole_pictures: std::collections::BTreeSet<usize>,
     /// What [`Edit::PrepareText`] prepared, repaired and left grouped, for

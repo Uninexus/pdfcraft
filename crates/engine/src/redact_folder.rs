@@ -117,6 +117,9 @@ pub enum Outcome {
         /// Matches covered whole although ends were to be kept: on or over a picture, or found
         /// by text recognition only.
         whole: usize,
+        /// Pages (0-based) where a picture went whole from the copy, perhaps past the marks,
+        /// because it couldn't be cleared in part ([`pdfcraft_redact::Report::whole_picture_pages`]).
+        whole_pictures: Vec<usize>,
     },
     /// Matches were found, but each has no more letters or digits than are kept readable: nothing
     /// was redacted and nothing was written.
@@ -365,6 +368,8 @@ fn redact_file(
     if let Err(e) = applied {
         return Some(Outcome::Skipped(e.to_string()));
     }
+    // Read now: the next edit's notices replace these.
+    let whole_pictures = session.get(id)?.redaction_whole_pictures().to_vec();
     if options.remove_hidden {
         match session.apply(id, Edit::RemoveHidden { which: crate::HIDDEN.to_vec() }) {
             Ok(()) | Err(EditError::Redact(pdfcraft_redact::RedactError::NothingToApply)) => {}
@@ -394,6 +399,7 @@ fn redact_file(
             recognized,
             left_readable: kept.left_readable,
             whole: kept.whole,
+            whole_pictures,
         }),
         Err(e) => Some(Outcome::Skipped(format!("{}: {e}", destination.display()))),
     }
@@ -1091,14 +1097,15 @@ endstream",
     fn a_match_over_a_picture_is_redacted_whole() {
         let page = |at: &str| pdf(&format!("q {at} cm BI /W 1 /H 1 /BPC 8 /CS /G ID A EI Q BT /F1 14 Tf 72 700 Td (SSN 123-45-6789) Tj ET"));
         let dir = folder_with("keep-pictured", &page("400 0 0 60 50 680"));
-        let (_, outcome) = only(&dir, &last_four(&dir, "under", false));
-        assert!(matches!(outcome, Outcome::Redacted { matches: 1, whole: 1, .. }), "{outcome:?}");
+        // Hidden information goes after the redaction, which must not lose what the latter said.
+        let (_, outcome) = only(&dir, &Options { remove_hidden: true, ..last_four(&dir, "under", false) });
+        assert!(matches!(&outcome, Outcome::Redacted { matches: 1, whole: 1, whole_pictures, .. } if whole_pictures == &[0]), "{outcome:?}");
         let said = said_by(&dir.join("under").join("a_Redacted.pdf"));
         assert!(said.contains("SSN") && !said.contains("6789") && !said.contains("123"), "{said}");
 
         std::fs::write(dir.join("in").join("a.pdf"), page("40 0 0 40 500 40")).unwrap();
         let (_, outcome) = only(&dir, &last_four(&dir, "apart", false));
-        assert!(matches!(outcome, Outcome::Redacted { matches: 1, whole: 0, .. }), "{outcome:?}");
+        assert!(matches!(&outcome, Outcome::Redacted { matches: 1, whole: 0, whole_pictures, .. } if whole_pictures.is_empty()), "{outcome:?}");
         assert!(said_by(&dir.join("apart").join("a_Redacted.pdf")).contains("6789"));
         let _ = std::fs::remove_dir_all(&dir);
     }

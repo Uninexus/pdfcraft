@@ -7611,3 +7611,49 @@ fn reading_patterns_again_and_again_stays_within_one_allowance() {
     let doc = one_page(content.as_bytes(), "/Pattern << /P0 7 0 R >>", vec![stream(TILING, long_vector_cell())]);
     assert_eq!(whole_pictures_after_a_corner(doc), [0]);
 }
+
+/// An image whose pixels can't be cleared goes whole when a mark meets it, and so does an inline
+/// image: each page where one reached past the marks is named, whatever kept it from being
+/// cleared, also inside a form.
+#[test]
+fn an_image_removed_whole_past_the_marks_is_reported() {
+    let grey = "/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace /DeviceGray";
+    let draw: &[u8] = b"q 200 0 0 200 0 0 cm /Im Do Q";
+    let inline = one_page(b"q 200 0 0 200 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID A EI Q", "", vec![]);
+    assert_eq!(whole_pictures_after_a_corner(inline), [0], "inline");
+    for (why, extra) in [
+        ("JPEG", "/Filter /DCTDecode"),
+        ("JPEG 2000", "/Filter /JPXDecode"),
+        ("soft mask", "/SMask 8 0 R"),
+        ("mask", "/Mask [0 0]"),
+        ("data that doesn't decode", "/Filter /FlateDecode"),
+    ] {
+        let image = stream(&format!("{grey} {extra}"), b"not read");
+        let doc = one_page(draw, "/XObject << /Im 7 0 R >>", vec![image, stream(grey, [0; 4])]);
+        assert_eq!(whole_pictures_after_a_corner(doc), [0], "{why}");
+    }
+    let form = stream("/Type /XObject /Subtype /Form /BBox [0 0 300 300] /Resources << /XObject << /Im 8 0 R >> >>", draw);
+    let jpeg = stream(&format!("{grey} /Filter /DCTDecode"), b"not read");
+    assert_eq!(whole_pictures_after_a_corner(one_page(b"/Fm Do", "/XObject << /Fm 7 0 R >>", vec![form, jpeg])), [0], "in a form");
+}
+
+/// Nothing is said of an image whose pixels are cleared, nor of one a mark covers in all the page
+/// shows of it, nor of one no mark meets.
+#[test]
+fn an_image_cleared_or_covered_by_a_mark_is_not_reported() {
+    let grey = "/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace /DeviceGray";
+    let jpeg = format!("{grey} /Filter /DCTDecode");
+    let corner = [20.0, 20.0, 60.0, 60.0];
+    for (why, dict, content, area) in [
+        ("cleared", grey, "q 200 0 0 200 0 0 cm /Im Do Q", corner),
+        ("covered", jpeg.as_str(), "q 30 0 0 30 25 25 cm /Im Do Q", corner),
+        // The 300 x 300 page shows only what the mark holds of this one.
+        ("covered where it is on the page", jpeg.as_str(), "q 80 0 0 80 270 270 cm /Im Do Q", [260.0, 260.0, 300.0, 300.0]),
+        ("not met", jpeg.as_str(), "q 30 0 0 30 200 200 cm /Im Do Q", corner),
+        ("inline covered", grey, "q 30 0 0 30 25 25 cm BI /W 1 /H 1 /CS /G /BPC 8 ID A EI Q", corner),
+    ] {
+        let mut doc = one_page(content.as_bytes(), "/XObject << /Im 7 0 R >>", vec![stream(dict, [0; 4])]);
+        mark(&mut doc, 0, &[area], "");
+        assert!(apply(&mut doc, None).unwrap().whole_picture_pages.is_empty(), "{why}");
+    }
+}

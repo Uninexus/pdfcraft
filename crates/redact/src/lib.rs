@@ -283,9 +283,11 @@ pub struct Report {
     /// told; Remove hidden information removes them. See [`Elsewhere`] for when the counts are
     /// of every place holding any text.
     pub still_holding: Elsewhere,
-    /// Pages (0-based, ascending) where a path painted with a tiling pattern that may show a
-    /// picture was removed whole although it reaches past a mark, so more of the picture may be
-    /// gone than was marked. Nothing here changes what is removed; callers say it.
+    /// Pages (0-based, ascending) where a picture was removed whole although it reaches past a
+    /// mark, so more of it may be gone than was marked: an image whose pixels can't be cleared
+    /// (a codec that isn't decoded, a mask, data that doesn't decode), an inline image, or a path
+    /// painted with a tiling pattern that may show a picture. Nothing here changes what is
+    /// removed; callers say it.
     pub whole_picture_pages: Vec<usize>,
 }
 

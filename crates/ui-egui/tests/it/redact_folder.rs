@@ -216,3 +216,48 @@ fn ticked_redaction_codes_become_the_overlay_text_of_the_copies() {
     assert!(said.contains("(b)(6), (b)(7)(C)") && !said.contains("typed"), "{said}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// An inline image partly under a match goes whole from the copy: the notice and the report say so.
+#[test]
+fn a_copy_that_lost_a_picture_whole_is_said() {
+    let root = std::env::temp_dir().join(format!("pdfcraft-ui-redact-folder-picture-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (input, output) = (root.join("in"), root.join("out"));
+    std::fs::create_dir_all(&input).unwrap();
+    // Typed text over an inline image across the page. No xref: the reader rebuilds it.
+    let content = "q 300 0 0 300 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID A EI Q BT /F1 14 Tf 40 160 Td (Zebedee) Tj ET";
+    let pdf = format!(
+        "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n\
+         4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n\
+         5 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\ntrailer\n<< /Size 6 /Root 1 0 R >>\n%%EOF\n",
+        content.len()
+    );
+    std::fs::write(input.join("a.pdf"), pdf).unwrap();
+    let files = Arc::new(ScriptedFiles::answering([Picked::Paths(vec![input.clone()]), Picked::Paths(vec![output.clone()])]));
+    let jobs = Arc::new(ManualJobs::new());
+    let app = crate::support::test_app(crate::support::host_with(jobs.clone(), files));
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = app;
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app
+    });
+    h.run_steps(4);
+    assert!(h.execute("redact.folder"));
+    h.run_steps(3);
+    let dialog = h.state_mut().dialogs.get_mut_by_id::<HostedParamDialog>(dialog_id("redact.folder")).expect("the dialog is open");
+    dialog.set_field("words", FieldValue::Text("Zebedee".into()));
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Choose folders").click();
+    for _ in 0..4 {
+        h.run_steps(3);
+        jobs.run_all();
+    }
+    h.run_steps(4);
+    let report = std::fs::read_to_string(output.join("redaction-report.txt")).unwrap_or_else(|e| panic!("{e}: {:?}", shown_notice(&h)));
+    assert!(report.contains("page 1 was removed whole"), "{report}");
+    let said = shown_notice(&h).unwrap_or_default();
+    assert!(said.contains("picture removed whole"), "{said}");
+    let _ = std::fs::remove_dir_all(&root);
+}

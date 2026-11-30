@@ -7,8 +7,8 @@
 //! - text: glyphs whose boxes overlap a region are cut out of `Tj`/`TJ`/`'`/`"`, replaced by a
 //!   `TJ` displacement of the same width so the remaining text stays exactly where it was;
 //! - images: fully covered → the `Do` is removed; partly covered → the covered pixels are
-//!   cleared in a copy of the image (or the image is removed when its codec can't be re-encoded);
-//!   inline images under a region are removed;
+//!   cleared in a copy of the image (or the image is removed whole when its pixels can't be
+//!   cleared); inline images under a region are removed;
 //! - vectors: fully covered paths are removed; partly covered ones are clipped so nothing shows
 //!   inside the regions; shadings are clipped the same way;
 //! - form XObjects under a region are rewritten recursively into new objects (copy-on-write, so
@@ -202,8 +202,8 @@ pub(crate) struct Scope<'a> {
     /// The page's visible box: what a removed painting covered outside it was never shown.
     /// `None` = not known.
     pub visible: Option<[f64; 4]>,
-    /// Apply: a painting with a pattern that may show a picture was removed although it reaches
-    /// past the regions ([`Report::whole_picture_pages`]).
+    /// Apply: a picture that reaches past the regions was removed whole: an image or inline image,
+    /// or a painting with a pattern that may show one ([`Report::whole_picture_pages`]).
     pub lost_picture: bool,
     /// What reads the patterns for [`Scope::lost_picture`]: the apply's, lent to each page.
     pub pictures: PatternPictures,
@@ -318,6 +318,20 @@ impl<'a> Scope<'a> {
 
     fn covered(&self, b: [f64; 4]) -> bool {
         self.rects.iter().any(|r| contains(*r, b, 0.01))
+    }
+
+    /// Whether the page shows some of `b` that no one region holds.
+    fn shows_past_regions(&self, b: [f64; 4]) -> bool {
+        let shown = match self.visible {
+            Some(v) => [b[0].max(v[0]), b[1].max(v[1]), b[2].min(v[2]), b[3].min(v[3])],
+            None => b,
+        };
+        shown[0] < shown[2] && shown[1] < shown[3] && !self.covered(shown)
+    }
+
+    /// An image over `b` is about to go whole: note it when it showed outside the regions.
+    fn note_lost_image(&mut self, b: [f64; 4]) {
+        self.lost_picture = self.lost_picture || self.shows_past_regions(b);
     }
 
     /// Which regions a glyph box counts as under? Any real overlap does (more than a fifth of
@@ -743,11 +757,7 @@ impl Walk {
     /// A path painted with `o` over `b` is about to go whole. Note it when it painted a picture
     /// through a pattern and showed some of it outside the regions.
     fn note_lost_picture(&self, doc: &Document, scope: &mut Scope<'_>, o: &[u8], b: [f64; 4]) {
-        let shown = match scope.visible {
-            Some(v) => [b[0].max(v[0]), b[1].max(v[1]), b[2].min(v[2]), b[3].min(v[3])],
-            None => b,
-        };
-        if scope.lost_picture || shown[0] >= shown[2] || shown[1] >= shown[3] || scope.covered(shown) {
+        if scope.lost_picture || !scope.shows_past_regions(b) {
             return;
         }
         let fills = matches!(o, b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*");
@@ -932,7 +942,8 @@ impl Walk {
     fn inline_image(gs: &Gs, scope: &mut Scope<'_>, out: &mut Output, op: Op, piece: &mut Piece) -> Option<Op> {
         // An image mask paints with the fill colour, pattern included.
         uses_patterns(out, gs, true, false);
-        if !scope.hits(gs.ctm.bbox([0.0, 0.0, 1.0, 1.0])) {
+        let b = gs.ctm.bbox([0.0, 0.0, 1.0, 1.0]);
+        if !scope.hits(b) {
             return Some(op);
         }
         if scope.mode == Mode::Verify {
@@ -940,6 +951,7 @@ impl Walk {
             return Some(op);
         }
         scope.report.images_removed += 1;
+        scope.note_lost_image(b);
         piece.changed = true;
         None
     }
@@ -1260,6 +1272,7 @@ fn xobject(
                 }
                 Err(()) => {
                     scope.report.images_removed += 1;
+                    scope.note_lost_image(b);
                     out.replaced.push(name);
                     out.doomed.push(r);
                     Some(None)

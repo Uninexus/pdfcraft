@@ -412,14 +412,16 @@ pub(crate) fn finish_sanitize(ctx: &egui::Context, app: &mut PdfCraftApp) {
     }
 }
 
-/// The sentence telling the user that applying redactions removed a pattern-painted picture whole
-/// on `pages` (0-based, ascending), perhaps past the marks.
+/// The sentence telling the user that applying redactions removed a picture whole on `pages`
+/// (0-based, ascending), perhaps past the marks.
 pub(crate) fn whole_pictures_note(pages: &[usize]) -> String {
     crate::marks_ui::pages_phrase(
         pages,
-        tl!("A picture painted through a pattern on page {pages} was removed whole, which may include parts outside the marks. Undo brings it back."),
         tl!(
-            "Pictures painted through patterns on pages {pages} were removed whole, which may include parts outside the marks. Undo brings them back."
+            "A picture on page {pages} was removed whole because it couldn't be erased in part, which may include parts outside the marks. Undo brings it back."
+        ),
+        tl!(
+            "Pictures on pages {pages} were removed whole because they couldn't be erased in part, which may include parts outside the marks. Undo brings them back."
         ),
     )
 }
