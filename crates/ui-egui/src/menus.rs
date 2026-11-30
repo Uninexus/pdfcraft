@@ -152,6 +152,8 @@ const EDIT: &[&str] = &[
     "edit.search_folder",
     SEP,
     "edit.column_select",
+    "edit.list_lettered",
+    "edit.list_roman",
     "edit.snapshot",
     SEP,
     "edit.attach",

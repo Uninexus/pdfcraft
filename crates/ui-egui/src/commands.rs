@@ -844,6 +844,8 @@ impl PdfCraftApp {
     fn run_edit_command(&mut self, ctx: &egui::Context, id: &str, active: Option<usize>) -> Option<bool> {
         match id {
             "edit.attach" => self.attach_file_dialog(),
+            "edit.list_lettered" => crate::format_text_ui::toggle_typed_list(ctx, self, pdfcraft_engine::lists::ListKind::Letters),
+            "edit.list_roman" => crate::format_text_ui::toggle_typed_list(ctx, self, pdfcraft_engine::lists::ListKind::Roman),
             "attachment.associate" => crate::dialogs::associated_files::start(self),
             "edit.undo" => self.undo(ctx),
             "edit.redo" => self.redo(ctx),
