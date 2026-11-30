@@ -296,7 +296,8 @@ pub(crate) fn panel(ui: &mut egui::Ui, state: &Option<CompareState>, id: DocId) 
         if s.scans.is_some() {
             Text::new(tl!("Text on scanned pages was read by text recognition, which can misread.").to_string()).shade(Shade::Muted).show(ui);
         }
-        Row::new().show(ui, |ui, _| {
+        // Wraps, so a narrow panel does not cut the labels short.
+        Row::new().wrap(true).show(ui, |ui, _| {
             // With no kind ticked there is nothing to mark or report.
             let any = !s.kinds.is_empty();
             if Button::new(tl!("Mark as comments").to_string()).enabled(any).show(ui).clicked() {
