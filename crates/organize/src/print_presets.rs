@@ -69,6 +69,18 @@ pub struct PrintPresets {
     pub copies: Option<u8>,
 }
 
+impl PrintPresets {
+    /// The page ranges as a Print range such as "1-3, 7"; `None` when there are none, or one
+    /// goes past the last of `count` pages.
+    pub fn page_range_text(&self, count: usize) -> Option<String> {
+        if self.page_ranges.is_empty() || self.page_ranges.iter().any(|&(_, last)| last > count) {
+            return None;
+        }
+        let part = |&(first, last): &(usize, usize)| if first == last { first.to_string() } else { format!("{first}-{last}") };
+        Some(self.page_ranges.iter().map(part).collect::<Vec<_>>().join(", "))
+    }
+}
+
 /// An object that is borrowed when it is direct and shared when it was a reference, so that
 /// neither is copied.
 pub(crate) enum Held<'a> {

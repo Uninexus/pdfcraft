@@ -29,6 +29,20 @@ pub const CUSTOM_SCALE: std::ops::RangeInclusive<f64> = 1.0..=1000.0;
 /// The resolutions the Print dialog offers for Print as image, in dots per inch.
 pub const IMAGE_DPI: [f64; 3] = [150.0, 300.0, 600.0];
 
+/// What the document's print dialog presets put in place of the user's own sizing and
+/// two-sided choices, which come back for the next document.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FromDocument {
+    /// The document asks for no page scaling.
+    pub actual_size: bool,
+    /// The document's two-sided choice.
+    pub duplex: Option<spool::Duplex>,
+    /// The sizing the preset replaced.
+    pub own_size: Option<SizeMode>,
+    /// The two-sided choice the preset replaced.
+    pub own_duplex: Option<Option<spool::Duplex>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PrintDraft {
     /// The unit the sheet size is shown in (Preferences).
@@ -42,6 +56,8 @@ pub struct PrintDraft {
     pub grayscale: bool,
     /// `None` = the printer's own default (its Properties), as Acrobat does.
     pub duplex: Option<spool::Duplex>,
+    /// The open document's presets for sizing and two-sided.
+    pub from_document: FromDocument,
     pub which: Which,
     pub range: String,
     /// The pages `Which::Selected` prints (0-based, in page order); empty when none were picked.
@@ -138,6 +154,7 @@ impl Default for PrintDraft {
             collate: true,
             grayscale: false,
             duplex: None,
+            from_document: Default::default(),
             which: Which::All,
             range: String::new(),
             selected: Vec::new(),
@@ -407,9 +424,62 @@ impl PrintDraft {
         // Label's stock is that job's; the printer keeps the paper Label replaced.
         let paper = if self.handling == Handling::Label { self.paper_before_label.unwrap_or(self.paper) } else { self.paper };
         // By name, so a custom paper is found again however the list changes.
-        let setup =
-            PrinterSetup { paper: self.paper_name_at(paper).to_string(), size: self.size, custom_scale: self.custom_scale, duplex: self.duplex };
+        let setup = PrinterSetup {
+            paper: self.paper_name_at(paper).to_string(),
+            size: self.own_size(),
+            custom_scale: self.custom_scale,
+            duplex: self.own_duplex(),
+        };
         setups::record(&mut self.setups, &printer, setup);
+    }
+
+    /// The user's own sizing: what a document's preset replaced, while the preset still stands.
+    pub fn own_size(&self) -> SizeMode {
+        match self.from_document.own_size {
+            Some(own) if self.size == SizeMode::Actual => own,
+            _ => self.size,
+        }
+    }
+
+    /// The user's own two-sided choice, as [`Self::own_size`].
+    pub fn own_duplex(&self) -> Option<spool::Duplex> {
+        match self.from_document.own_duplex {
+            Some(own) if self.duplex == self.from_document.duplex => own,
+            _ => self.duplex,
+        }
+    }
+
+    /// The user set the sizing: the document's preset no longer stands over it, also when the
+    /// printer changes.
+    pub fn chose_size(&mut self) {
+        self.from_document.actual_size = false;
+        self.from_document.own_size = None;
+    }
+
+    /// The user set two-sided, as [`Self::chose_size`].
+    pub fn chose_duplex(&mut self) {
+        self.from_document.duplex = None;
+        self.from_document.own_duplex = None;
+    }
+
+    /// Take a document's presets back out, keeping what the user changed since.
+    pub fn restore_own_choices(&mut self) {
+        (self.size, self.duplex) = (self.own_size(), self.own_duplex());
+        self.from_document.own_size = None;
+        self.from_document.own_duplex = None;
+    }
+
+    /// Put the document's presets over the user's sizing and two-sided choices.
+    pub fn use_document_choices(&mut self) {
+        self.restore_own_choices();
+        if self.from_document.actual_size {
+            self.from_document.own_size = Some(self.size);
+            self.size = SizeMode::Actual;
+        }
+        if self.from_document.duplex.is_some() {
+            self.from_document.own_duplex = Some(self.duplex);
+            self.duplex = self.from_document.duplex;
+        }
     }
 
     /// Bring back what the chosen printer was last printed with, when it has been printed to
@@ -417,6 +487,12 @@ impl PrintDraft {
     /// label stock, the printer's paper is what leaving Label gives back. A custom paper taken
     /// off the list since leaves the paper as it is.
     pub fn apply_setup(&mut self) {
+        self.restore_own_choices();
+        self.apply_printer_setup();
+        self.use_document_choices();
+    }
+
+    fn apply_printer_setup(&mut self) {
         let Some(printer) = self.printer.as_deref() else { return };
         let Some(setup) = self.setups.iter().find(|(name, _)| name == printer).map(|(_, s)| s.clone()) else { return };
         self.size = setup.size;

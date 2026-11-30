@@ -2,6 +2,7 @@
 //! dialog options.
 
 use pdfcraft_engine::print::{self, Binding, BookletSubset, Layout, Orientation, PAPERS, PageOrder, SizeMode, Subset, spool};
+use pdfcraft_engine::{Duplex as PresetDuplex, PrintScaling};
 use serde_json::{Value, json};
 
 use crate::{Args, Automation, Result, ToolError, failed, write_atomic};
@@ -246,9 +247,31 @@ impl Automation {
             "even" => Subset::Even,
             s => return Err(bad(format!("unknown subset {s:?}"))),
         };
-        let pages = print::select_pages(count, a.opt_str("pages")?, &labels, subset, a.opt_bool("reverse")?.unwrap_or(false))
-            .map_err(|e| bad(e.to_string()))?;
-        let layout = match a.opt_str("layout")?.unwrap_or("fit") {
+        // With use_presets, what the document's print dialog presets give stands in for the
+        // arguments left out.
+        let presets = if a.opt_bool("use_presets")?.unwrap_or(false) { doc.print_presets().0 } else { Default::default() };
+        let asked_pages = a.opt_str("pages")?;
+        // Printing a selected area names its one page itself.
+        let takes_pages = asked_pages.is_none() && a.get("area").is_none();
+        let preset_pages = presets.page_range_text(count).filter(|_| takes_pages);
+        // The preset counts pages by position, so its range is not read by page label.
+        let range_labels: &[String] = if preset_pages.is_some() { &[] } else { &labels };
+        let range = asked_pages.or(preset_pages.as_deref());
+        let pages =
+            print::select_pages(count, range, range_labels, subset, a.opt_bool("reverse")?.unwrap_or(false)).map_err(|e| bad(e.to_string()))?;
+        let preset_layout = (presets.scaling == PrintScaling::None && a.opt_str("layout")?.is_none()).then_some("actual");
+        // Cut-and-stack needs single-sided sheets whatever the document asks for.
+        let takes_duplex = a.opt_str("duplex")?.is_none() && a.opt_str("order")? != Some("cut-stack");
+        let preset_duplex = presets.duplex.filter(|_| takes_duplex).map(|d| match d {
+            PresetDuplex::Simplex => "off",
+            PresetDuplex::FlipShortEdge => "short-edge",
+            PresetDuplex::FlipLongEdge => "long-edge",
+        });
+        let preset_copies = match a.opt_int("copies")? {
+            None => presets.copies,
+            Some(_) => None,
+        };
+        let layout = match a.opt_str("layout")?.or(preset_layout).unwrap_or("fit") {
             "custom" => Layout::Size(SizeMode::Custom(a.opt_num("scale")?.ok_or_else(|| bad("custom needs scale (percent)"))?)),
             "multiple" => {
                 // Custom pages per sheet: `cols` across by `rows` down, both or neither.
@@ -307,7 +330,8 @@ impl Automation {
         // name, so "default" can't become another printer while the document is rendered. The
         // queues are listed without asking every driver (#2192); only this one is asked.
         let mut asked = None;
-        let duplex = job_duplex(a.opt_str("duplex")?.unwrap_or("off"), &layout, || {
+        let booklet = matches!(layout, Layout::Booklet { .. });
+        let duplex = job_duplex(a.opt_str("duplex")?.or(preset_duplex).unwrap_or("off"), &layout, || {
             asked = printer.and_then(|p| printer_in(spool::printer_queues(), p));
             spool::two_sided(&asked.as_ref()?.name)
         })?;
@@ -432,12 +456,31 @@ impl Automation {
         if !scripts.is_empty() {
             out["will_print"] = crate::a11y::form_tools::js_output_json(&scripts);
         }
+        // Copies and two-sided only go to a printer, and a booklet decides two-sided itself.
+        let to_printer = matches!(destination, Destination::Printer(_));
+        let mut used = serde_json::Map::new();
+        for (key, value) in [
+            ("pages", preset_pages.clone().map(Value::from)),
+            ("layout", preset_layout.map(Value::from)),
+            ("duplex", preset_duplex.filter(|_| to_printer && !booklet).map(Value::from)),
+            ("copies", preset_copies.filter(|_| to_printer).map(Value::from)),
+        ] {
+            if let Some(value) = value {
+                used.insert(key.to_string(), value);
+            }
+        }
+        if !used.is_empty() {
+            out["presets_used"] = Value::Object(used);
+        }
         match destination {
             Destination::File(path) => {
                 write_atomic(&path, &bytes)?;
                 out["path"] = json!(path.to_string_lossy());
             }
             Destination::Printer(mut job) => {
+                if let Some(copies) = preset_copies {
+                    job.copies = u32::from(copies);
+                }
                 // A GDI (v3) driver gets transparent sheets flattened (#6155, #5838, #5940); XPS
                 // (v4) drivers print them as they are.
                 let flatten = job.printer.as_deref().is_some_and(spool::gdi_driver);

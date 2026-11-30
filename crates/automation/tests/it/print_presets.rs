@@ -253,3 +253,20 @@ fn an_explicit_false_is_kept_and_a_stored_range_past_the_last_page_is_accepted_w
     assert_eq!((r["print_presets"]["page_ranges"].clone(), r["print_presets"]["duplex"].clone()), (json!([[2, 40]]), json!("simplex")));
     assert_eq!(bad(&mut a, json!({ "doc": far, "page_ranges": [[2, 41]] })), "print page range 2-41 goes past the last page (1)");
 }
+
+/// doc_print takes the presets only when asked to, and an argument given wins over its preset.
+#[test]
+fn doc_print_takes_the_presets_when_asked() {
+    let (_dir, mut a) = setup();
+    let doc = open(&mut a, "a.pdf");
+    tool(&mut a, "doc_print_presets", json!({ "doc": doc, "scaling": "none", "page_ranges": [[2, 3]] }));
+    let plain = tool(&mut a, "doc_print", json!({ "doc": doc, "path": "all.pdf" }));
+    assert_eq!(plain["pages"], 3, "{plain}");
+    assert!(plain.get("presets_used").is_none(), "{plain}");
+    let preset = tool(&mut a, "doc_print", json!({ "doc": doc, "path": "preset.pdf", "use_presets": true }));
+    assert_eq!(preset["pages"], 2, "{preset}");
+    assert_eq!(preset["presets_used"], json!({ "pages": "2-3", "layout": "actual" }));
+    let given = tool(&mut a, "doc_print", json!({ "doc": doc, "path": "given.pdf", "use_presets": true, "pages": "1", "layout": "fit" }));
+    assert_eq!(given["pages"], 1, "{given}");
+    assert!(given.get("presets_used").is_none(), "{given}");
+}
