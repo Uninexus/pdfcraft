@@ -17121,6 +17121,16 @@ fn redact_folder_through_tools() {
     let r = ok(&mut a, "redact_folder", words("out"));
     assert_eq!((r["redacted"].as_u64(), r["skipped"].as_u64()), (Some(1), Some(1)), "{r}");
     assert!(dir.join("out").join("a_Redacted.pdf").is_file(), "{r}");
+    // With remove_hidden the copy also loses the metadata.
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    ok(&mut a, "doc_set_info", json!({ "doc": doc, "key": "Title", "value": "Quarterly figures" }));
+    ok(&mut a, "doc_save", json!({ "doc": doc, "path": "in/a.pdf" }));
+    let mut clean = words("clean");
+    clean["remove_hidden"] = json!(true);
+    ok(&mut a, "redact_folder", clean);
+    let copy = ok(&mut a, "doc_open", json!({ "path": "clean/a_Redacted.pdf" }))["doc"].as_u64().unwrap();
+    let info = ok(&mut a, "doc_info", json!({ "doc": copy }));
+    assert!(!info.to_string().contains("Quarterly figures"), "{info}");
     assert!(matches!(a.call("redact_folder", &words("../outside")), Err(ToolError::Failed(_) | ToolError::InvalidArgs(_))));
     assert!(matches!(a.call("redact_folder", &json!({ "folder": "in", "out": "out" })), Err(ToolError::InvalidArgs(_))));
 }

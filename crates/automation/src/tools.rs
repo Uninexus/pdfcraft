@@ -932,7 +932,7 @@ fn all_tools() -> Vec<ToolDef> {
             }),
             &["doc"],
         )),
-        t("redact_folder", "Redact files in a folder", "Search every PDF of a folder for words and phrases, or one built-in pattern, and write a redacted copy of each file with a match into out (same sub-folders, name_Redacted.pdf). Originals are only read; nothing is overwritten; the redaction can't be undone in the copies. A file is skipped, with the reason, when the text of a page can't be read in full, or it is signed, protected or already holds redaction marks. Pages with no text (scans, drawings) can't be searched and are listed as unsearched_pages: check them. still_holding counts bookmarks, comments, attachments and metadata of a copy that may still hold the text. Pass exactly one of words or pattern.")
+        t("redact_folder", "Redact files in a folder", "Search every PDF of a folder for words and phrases, or one built-in pattern, and write a redacted copy of each file with a match into out (same sub-folders, name_Redacted.pdf). Originals are only read; nothing is overwritten; the redaction can't be undone in the copies. A file is skipped, with the reason, when the text of a page can't be read in full, or it is signed, protected or already holds redaction marks. Pages with no text (scans, drawings) can't be searched and are listed as unsearched_pages: check them. still_holding counts bookmarks, comments, attachments and metadata of a copy that may still hold the text. remove_hidden true also removes hidden information from each copy (metadata, attachments, comments, bookmarks, hidden text and layers, links and scripts, private data; form fields are flattened); a file this can't be done to is skipped. Pass exactly one of words or pattern.")
             .destructive()
             .cmd("redact.folder")
             .with(schema(
@@ -943,6 +943,7 @@ fn all_tools() -> Vec<ToolDef> {
                     "pattern": { "type": "string", "description": "A built-in pattern id, as redact_mark takes it (phone, email, credit-card, ssn, ...)." },
                     "case_sensitive": { "type": "boolean" }, "whole_words": { "type": "boolean" },
                     "recursive": { "type": "boolean", "description": "Also redact the PDFs of sub-folders (default false)." },
+                    "remove_hidden": { "type": "boolean", "description": "Also remove all hidden information from the copies (default false)." },
                 }),
                 &["folder", "out"],
             )),
