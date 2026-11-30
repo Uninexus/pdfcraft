@@ -17240,3 +17240,21 @@ fn combine_options_reduce_and_convert() {
     assert!(r["pdfa_error"].as_str().is_some_and(|e| e.contains("PDF/A")), "{r}");
     assert!(dir.join("d.pdf").exists());
 }
+
+/// action_run on a folder takes the PDFs directly in it.
+#[test]
+fn action_run_takes_every_pdf_of_a_folder() {
+    let dir = workdir("action-folder");
+    let mut a = auto(&dir);
+    std::fs::create_dir_all(dir.join("in").join("sub")).unwrap();
+    for name in ["one.pdf", "two.pdf", "notes.txt", "sub/deeper.pdf"] {
+        std::fs::copy(dir.join("a.pdf"), dir.join("in").join(name)).unwrap();
+    }
+    let args = json!({ "steps": [{ "step": "set_title", "arg": "Filed" }], "from_folder": "in", "folder": "out" });
+    let r = ok(&mut a, "action_run", args.clone());
+    assert_eq!(r["files"].as_array().unwrap().len(), 2, "{r}");
+    assert!(dir.join("out/one.pdf").is_file() && dir.join("out/two.pdf").is_file() && !dir.join("out/deeper.pdf").exists(), "{r}");
+    let mut both = args;
+    both["paths"] = json!(["a.pdf"]);
+    assert!(matches!(a.call("action_run", &both), Err(ToolError::InvalidArgs(_))));
+}

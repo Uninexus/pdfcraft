@@ -924,6 +924,8 @@ pub struct PdfCraftApp {
     pub sign_graphic: sign_ui::SignGraphic,
     /// The logo or watermark last signed with behind the signature.
     pub sign_background: Option<craft::review::SignatureImage>,
+    /// The Action Wizard's last Start was on a folder.
+    action_on_folder: bool,
     /// Signature appearances saved by name in the signing dialog.
     pub sign_presets: Vec<sign_ui::SignPreset>,
     /// The Comment Properties dialog, while it is open.

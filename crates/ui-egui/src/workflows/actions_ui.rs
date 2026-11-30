@@ -102,7 +102,7 @@ impl StackDialog for ActionWizardDialog {
         let words = Env::of(ui).words::<ListManagerWords>();
         let mut start = ListManagerAction::run(&words);
         start.label = tl_ctx!("action wizard", "Start").into();
-        let actions = [
+        let mut actions = vec![
             start,
             ListManagerAction::create(&words),
             ListManagerAction::edit(&words).kind(1),
@@ -111,6 +111,13 @@ impl StackDialog for ActionWizardDialog {
             ListManagerAction::new("import", tl!("Import…"), ActionEnabled::Always),
             ListManagerAction::delete(&words).kind(1),
         ];
+        // The browser has no folders to read.
+        if cfg!(not(target_arch = "wasm32")) {
+            let mut on_folder = ListManagerAction::run(&words);
+            on_folder.id = "run_folder".to_string();
+            on_folder.label = tl!("Start on folder…").to_string().into();
+            actions.insert(1, on_folder);
+        }
         let mut manager = ListManager::new(tl!("Action Wizard"), tl!("Action name"), self.entries.as_slice(), actions.as_slice());
         if let Some(name) = &self.select {
             manager = manager.name(name.clone());
@@ -342,7 +349,10 @@ pub(crate) fn pass(app: &mut PdfCraftApp) {
     if let Some(DialogResult::Ok(choice)) = app.dialogs.take::<ActionWizardDialog>() {
         let entry = choice.entry.clone().unwrap_or_default();
         match choice.action.as_str() {
-            "run" => app.start_selected_action(&entry),
+            "run" | "run_folder" => {
+                app.action_on_folder = choice.action == "run_folder";
+                app.start_selected_action(&entry);
+            }
             "create" => open_editor(app, None, ActionDraft { name: choice.name, ..Default::default() }),
             "edit" => {
                 if let Some(a) = app.custom_actions.iter().find(|a| a.name == entry).cloned() {
@@ -378,6 +388,29 @@ pub(crate) fn pass(app: &mut PdfCraftApp) {
     }
 }
 
+/// One file an action runs on: picked (its bytes in hand) or found in a folder, read when its
+/// turn comes.
+pub enum ActionInput {
+    Bytes(String, Vec<u8>),
+    Disk(PathBuf),
+}
+
+impl ActionInput {
+    /// The file's name and bytes.
+    fn open(self, files: &dyn Files) -> Result<(String, Vec<u8>), (String, String)> {
+        match self {
+            Self::Bytes(name, bytes) => Ok((name, bytes)),
+            Self::Disk(path) => {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                match files.read(&path) {
+                    Ok(bytes) => Ok((name, bytes)),
+                    Err(e) => Err((name, e.to_string())),
+                }
+            }
+        }
+    }
+}
+
 /// Keep each result, including when input basenames repeat or an earlier run already used the name.
 /// The search is bounded and never falls back to an occupied destination.
 fn write_result(files: &dyn Files, dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -398,7 +431,7 @@ impl PdfCraftApp {
     }
 
     /// Run `action` on files, writing the results into a folder the user picks, in the background.
-    pub fn run_action_on(&mut self, action: Action, files: Vec<(String, Vec<u8>)>) {
+    pub fn run_action_on(&mut self, action: Action, files: Vec<ActionInput>) {
         if self.action_run.is_some() {
             self.notify_tr("An action is already running");
             return;
@@ -413,7 +446,7 @@ impl PdfCraftApp {
     }
 
     /// [`Self::run_action_on`] once the folder for the results is known (empty on the web).
-    fn run_action_into(&mut self, action: Action, files: Vec<(String, Vec<u8>)>, dir: PathBuf) {
+    fn run_action_into(&mut self, action: Action, files: Vec<ActionInput>, dir: PathBuf) {
         // Another run may have started while the folder picker was open.
         if self.action_run.is_some() {
             self.notify_tr("An action is already running");
@@ -433,9 +466,16 @@ impl PdfCraftApp {
             crate::i18n::set_current(lang);
 
             let (mut ok, mut failed) = (0, Vec::new());
-            for (i, (name, bytes)) in files.into_iter().enumerate() {
+            for (i, input) in files.into_iter().enumerate() {
                 job_count.set(i, total);
                 wake.wake();
+                let (name, bytes) = match input.open(host.files()) {
+                    Ok(file) => file,
+                    Err((name, e)) => {
+                        failed.push(format!("{name}: {e}"));
+                        continue;
+                    }
+                };
                 let r = pdfcraft_engine::actions::run_on(&action, &name, Arc::new(bytes), javascript, |_, _| {})
                     .and_then(|r| write_result(host.files(), &dir, &name, &r.bytes));
                 match r {
@@ -490,6 +530,23 @@ impl PdfCraftApp {
     /// Ask for the files, then run `action` on them.
     fn start_action(&mut self, action: Action) {
         #[cfg(not(target_arch = "wasm32"))]
+        if std::mem::take(&mut self.action_on_folder) {
+            let request = PickRequest::folder("action.folder").title(crate::i18n::fmt(tl!("Folder for {name}"), &[("name", &action.name)]));
+            self.pick_first(request, None, move |app, _, folder| match pdfcraft_engine::actions::folder_inputs(&folder) {
+                Err(e) => app.notify_error(e),
+                Ok(found) if found.files.is_empty() => app.notify_tr("There are no PDFs in that folder"),
+                Ok(found) => {
+                    if found.capped || !found.skipped.is_empty() {
+                        let n = found.skipped.len().to_string();
+                        app.notify_fmt("Not every file of the folder is taken ({n} left out)", &[("n", &n)]);
+                    }
+                    // Asks for the results folder: a second picker, now that this one has closed.
+                    app.run_action_on(action, found.files.into_iter().map(ActionInput::Disk).collect());
+                }
+            });
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         {
             let title = crate::i18n::fmt(tl!("Files for {name}"), &[("name", &action.name)]);
             let request = PickRequest::open_many("action.files").title(title).filter("PDF", &["pdf"]);
@@ -499,7 +556,7 @@ impl PdfCraftApp {
                 for p in paths {
                     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     match app.host.files().read(&p) {
-                        Ok(b) => files.push((name, b)),
+                        Ok(b) => files.push(ActionInput::Bytes(name, b)),
                         Err(e) => return app.notify_fmt("Couldn't read {name}: {e}", &[("name", &name), ("e", &e.to_string())]),
                     }
                 }
@@ -513,7 +570,7 @@ impl PdfCraftApp {
         {
             // The open document stands in for a file picker.
             if let Some(doc) = self.active_ids().and_then(|(_, id)| self.session.get(id)) {
-                let files = vec![(doc.name.clone(), doc.bytes.to_vec())];
+                let files = vec![ActionInput::Bytes(doc.name.clone(), doc.bytes.to_vec())];
                 self.run_action_on(action, files);
             }
         }

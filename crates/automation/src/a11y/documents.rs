@@ -262,12 +262,27 @@ impl Automation {
             action.fill(&values).map_err(ToolError::InvalidArgs)?;
         }
         let folder = self.resolve(a.str("folder")?, true)?;
-        let paths = a.strs("paths")?;
+        // The files named, or every PDF directly in from_folder.
+        let (mut capped, mut left_out) = (false, Vec::new());
+        let paths: Vec<String> = match (a.get("paths"), a.opt_str("from_folder")?) {
+            (Some(_), None) => a.strs("paths")?.into_iter().map(str::to_string).collect(),
+            (None, Some(from)) => {
+                let from = self.resolve(from, false)?;
+                let found = pdfcraft_engine::actions::folder_inputs(&from).map_err(failed)?;
+                if found.files.is_empty() && found.skipped.is_empty() {
+                    return Err(ToolError::InvalidArgs("from_folder holds no PDF files".into()));
+                }
+                capped = found.capped;
+                left_out = found.skipped;
+                found.files.iter().map(|p| p.to_string_lossy().into_owned()).collect()
+            }
+            _ => return Err(ToolError::InvalidArgs("pass exactly one of paths or from_folder".into())),
+        };
         // Each file runs in its own session; it keeps this one's JavaScript preference.
         let javascript = self.session.javascript();
         crate::paths::Written::within(&folder, |written| {
             let mut out = Vec::new();
-            for p in paths {
+            for p in &paths {
                 let name = std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document.pdf".into());
                 let result = self
                     .resolve(p, false)
@@ -283,7 +298,12 @@ impl Automation {
                     Err(e) => json!({ "path": p, "error": e }),
                 });
             }
-            Ok(json!({ "action": action.name, "files": out }))
+            out.extend(left_out.iter().map(|(p, why)| json!({ "path": p.to_string_lossy(), "error": why })));
+            let mut result = json!({ "action": action.name, "files": out });
+            if capped {
+                result["capped"] = json!(true);
+            }
+            Ok(result)
         })
     }
 
