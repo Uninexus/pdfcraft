@@ -144,6 +144,7 @@ mod split_view_find;
 mod split_view_render;
 mod stamps;
 mod status_layers;
+mod suggest_bookmarks;
 mod text_select;
 mod theme;
 mod trust_signer;

@@ -210,6 +210,7 @@ const PAGES: &[&str] = &[
     "bookmark.add",
     "bookmark.from_structure",
     "bookmark.from_text_styles",
+    "bookmark.suggest",
 ];
 /// Sign ▸ Fill & Sign, with the short labels of the Fill & Sign toolbar.
 const FILL: &[(&str, &str)] = &[

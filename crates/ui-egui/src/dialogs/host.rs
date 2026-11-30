@@ -64,6 +64,7 @@ fn results(app: &mut PdfCraftApp, ctx: &egui::Context) {
 
     app.page_props_pass(ctx);
     app.bookmarks_from_styles_pass(ctx);
+    app.suggest_bookmarks_pass(ctx);
     app.about_pass(ctx);
     app.pin_tools_pass(ctx);
     app.marks_pass(ctx);

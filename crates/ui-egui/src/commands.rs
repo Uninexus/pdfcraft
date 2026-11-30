@@ -777,6 +777,7 @@ impl PdfCraftApp {
             "bookmark.add" => self.bookmark_action(ctx, crate::panels::BmAction::New),
             "bookmark.from_structure" => self.bookmark_action(ctx, crate::panels::BmAction::FromStructure),
             "bookmark.from_text_styles" => self.bookmark_action(ctx, crate::panels::BmAction::FromTextStyles),
+            "bookmark.suggest" => self.open_suggest_bookmarks(),
             "bookmark.export" => self.bookmark_action(ctx, crate::panels::BmAction::Export(Vec::new())),
             "bookmark.import" => self.bookmark_action(ctx, crate::panels::BmAction::Import { parent: Vec::new(), index: usize::MAX }),
             "page.organize" => {

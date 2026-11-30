@@ -257,6 +257,18 @@ pub struct TextNotice {
     pub redrawn_elsewhere: bool,
 }
 
+/// [`Document::suggest_outline`] over a copy of the document's state, so it can run off the UI
+/// thread ([`Document::suggest_outline_job`]).
+pub struct SuggestOutlineJob {
+    cos: pdfcraft_cos::Document,
+}
+
+impl SuggestOutlineJob {
+    pub fn run(self) -> crate::suggest_outline::OutlineSuggestion {
+        crate::suggest_outline::suggest(&self.cos)
+    }
+}
+
 /// A measurement of how the file's bytes are spent, owning what it reads so it can run off the UI thread
 /// ([`Document::space_audit_job`]).
 pub struct SpaceAuditJob {
@@ -512,6 +524,14 @@ impl Document {
             return None;
         }
         self.editor.as_ref().map(|e| crate::suggest_outline::suggest(&e.cos))
+    }
+
+    /// [`Self::suggest_outline`] as a job to run in the background; `None` when that is.
+    pub fn suggest_outline_job(&self) -> Option<SuggestOutlineJob> {
+        if !self.allows_copying() {
+            return None;
+        }
+        self.editor.as_ref().map(|e| SuggestOutlineJob { cos: e.cos.clone() })
     }
 
     /// Edit a PDF ▸ Edit text: the lines of existing text on `page` (0-based).
