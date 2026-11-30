@@ -854,6 +854,53 @@ fn unique_name(label: &str, base: &str, used: &mut std::collections::HashSet<Str
     name
 }
 
+/// The fewest dots in a row that make a dotted leader a blank; an ellipsis character is three.
+pub const MIN_LEADER_DOTS: usize = 8;
+
+/// How many dots `text` is, when it is dots and ellipses only.
+pub fn leader_dots(text: &str) -> Option<usize> {
+    text.chars().try_fold(0usize, |n, c| match c {
+        '.' => Some(n.saturating_add(1)),
+        '\u{2026}' => Some(n.saturating_add(3)),
+        _ => None,
+    })
+}
+
+/// A price: money, or a number with two decimals.
+fn is_price(text: &str) -> bool {
+    let t = text.trim_matches(|c: char| matches!(c, '(' | ')' | '*' | '.' | ','));
+    let money = t.strip_prefix(['$', '\u{20ac}', '\u{a3}']);
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == ',');
+    money.is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        || t.rsplit_once('.').is_some_and(|(whole, cents)| digits(whole) && cents.len() == 2 && digits(cents))
+}
+
+/// A page number, which a contents list puts after its leader.
+fn is_page_number(text: &str) -> bool {
+    let t = text.trim_end_matches('.');
+    // A comma typed against the leader ("........,20__") is punctuation, not a page.
+    let number = t.starts_with(|c: char| c.is_ascii_digit()) && t.chars().all(|c| c.is_ascii_digit() || matches!(c, ',' | '-'));
+    // "A-3", an appendix page.
+    let lettered = t.split_once('-').is_some_and(|(a, b)| a.len() == 1 && !b.is_empty() && b.chars().all(|c| c.is_ascii_digit()));
+    let roman = !t.is_empty() && t.chars().all(|c| matches!(c, 'i' | 'v' | 'x'));
+    number || lettered || roman
+}
+
+/// Whether the dots `leader` lead to a price, or to a page number that ends their line, and so
+/// are no blank. `words` are the page's.
+fn leads_to_a_number(words: &[Word], leader: &Word) -> bool {
+    let h = (leader.rect[3] - leader.rect[1]).max(8.0);
+    let after = |from: f64| {
+        words
+            .iter()
+            .filter(|w| (mid(w.rect) - mid(leader.rect)).abs() < h * 0.7 && w.rect[0] >= from - 1.0)
+            .min_by(|a, b| a.rect[0].total_cmp(&b.rect[0]))
+    };
+    after(leader.rect[2]).filter(|next| next.rect[0] - leader.rect[2] < 12.0).is_some_and(|next| {
+        is_price(&next.text) || (is_page_number(&next.text) && after(next.rect[2] + 1.5).is_none_or(|w| w.rect[0] - next.rect[2] > 60.0))
+    })
+}
+
 /// Propose fields for a page. `existing` are the page's widget rectangles (no candidate
 /// overlaps them); names are unique against `taken`.
 ///
@@ -877,9 +924,13 @@ pub fn detect(words: &[Word], shapes: &Shapes, existing: &[[f64; 4]], taken: &[S
         }
         out.push(Candidate { kind, rect, name: label });
     };
-    // Text that isn't underscores (labels), and underscore runs (blanks).
-    let (blanks, labels): (Vec<&Word>, Vec<&Word>) = words.iter().partition(|w| w.text.len() >= 3 && w.text.chars().all(|c| c == '_'));
+    // Underscore runs and dotted leaders (blanks), and the other text (labels).
+    let leader = |w: &Word| leader_dots(&w.text).is_some_and(|n| n >= MIN_LEADER_DOTS);
+    let underscores = |w: &Word| w.text.len() >= 3 && w.text.chars().all(|c| c == '_');
+    let (blanks, labels): (Vec<&Word>, Vec<&Word>) = words.iter().partition(|w| underscores(w) || leader(w));
     let labels: Vec<Word> = labels.into_iter().cloned().collect();
+    // Bounded like the boxes: each leader looks along its line.
+    let blanks = blanks.into_iter().take(MAX_DETECTION_BOXES).filter(|w| !leader(w) || !leads_to_a_number(words, w));
     for b in blanks {
         let h = (b.rect[3] - b.rect[1]).max(10.0);
         let rect = [b.rect[0], b.rect[1], b.rect[2], b.rect[1] + (h * 1.4).clamp(12.0, 22.0)];
