@@ -5142,6 +5142,37 @@ fn set_status_row() {
     assert!(comments(&h).iter().any(|a| a.state.as_deref() == Some("Accepted")), "the card's status reached the engine");
 }
 
+/// A reply's own menu sets its status: the reply gets it, not the comment it answers.
+#[test]
+fn a_replys_menu_sets_its_status() {
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::support::app_with_clipboard(Default::default());
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app.open_bytes(&egui::Context::default(), "text.pdf", None, REPLY_THREAD.to_vec()).expect("opens");
+        app.set_option(&egui::Context::default(), "left", "closed").unwrap();
+        app.set_option(&egui::Context::default(), "author", "Tester").unwrap();
+        app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
+        app.views[0].session.comments.select_only((0, 2));
+        app
+    });
+    h.run_steps(4);
+    crate::support::settle(&mut h);
+    reply_options(&h, "Wrong reply").click();
+    h.run_steps(2);
+    h.get_by_label("Completed").click();
+    h.run_steps(3);
+    let all = comments(&h);
+    let states = pdfcraft_render::ReviewStates::new(&all);
+    let status = |text: &str| states.statuses(all.iter().find(|a| a.contents.as_deref() == Some(text)).expect("there"));
+    assert_eq!(status("Wrong reply"), [("Tester", "Completed")]);
+    assert_eq!(status("The comment"), [("Ben", "Accepted")], "as it was");
+    // The card has no badge for a reply's status: its menu names it.
+    reply_options(&h, "Wrong reply").click();
+    h.run_steps(2);
+    h.get_by_label("Tester: Completed");
+}
+
 /// What the Comments panel's cards and menus give the engine: an `Add` and a `Reply` from the
 /// boxes, a `SetStatus` from the card menu, a `Delete` of one reply (with its locked gates), the
 /// attachment's open request and the panel's Flatten comments. Each row drives the framework
