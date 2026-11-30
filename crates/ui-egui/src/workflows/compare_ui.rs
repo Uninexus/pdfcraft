@@ -18,7 +18,7 @@ use craft::ui::primitives::IconSpec;
 use craft::ui::style::DataColor;
 use egui::Color32;
 use pdfcraft_engine::DocId;
-use pdfcraft_engine::compare::{ChangeKinds, Comparison, Kind, PageRange, ScanText, WordOptions};
+use pdfcraft_engine::compare::{ChangeKinds, Comparison, Kind, PageRange, ScanText, VisualRegion, WordOptions};
 use pdfcraft_engine::ocr::OcrGuard;
 
 use crate::{PdfCraftApp, RightPanel};
@@ -38,7 +38,7 @@ pub struct CompareState {
     /// Regions that look different (old page, new page, user-space box; pages 0-based and each
     /// document's own). Without ranges page n is against page n; with ranges the pages of the two
     /// ranges are paired by position.
-    pub visual: Vec<(usize, usize, [f64; 4])>,
+    pub visual: Vec<VisualRegion>,
     pub selected: Option<usize>,
     /// Side by side: the old file on the left, the new on the right, scrolled and zoomed
     /// together.
@@ -505,7 +505,7 @@ impl PdfCraftApp {
         match self.session.compare_in_scans(old, new, old_range, new_range, options, text) {
             Ok(result) => {
                 // The pages of the two ranges are paired by position, as `doc_compare` does.
-                let visual = self.session.compare_visual_in(old, new, 72.0, old_range, new_range).unwrap_or_default();
+                let visual = self.session.compare_visual_regions_in(old, new, 72.0, old_range, new_range).unwrap_or_default();
                 let n = result.changes.len();
                 // Side by side when the old version is open in a tab and the window has the room.
                 let side_by_side = self.views.iter().any(|v| v.id == old) && ctx.content_rect().width() >= 1000.0;
@@ -652,9 +652,9 @@ fn shading(s: &CompareState, old: bool) -> Vec<(usize, [f32; 4], Color32)> {
         text.extend(marks);
     }
     let mut visual = Vec::new();
-    for (old_page, new_page, r) in &s.visual {
-        // Each half's regions are on its own pages.
-        let p = if old { *old_page } else { *new_page };
+    for region in &s.visual {
+        // Each half's regions are on its own pages, in that page's own space.
+        let (p, r) = if old { (region.old_page, region.old_rect) } else { (region.page, region.rect) };
         let r = r.map(|v| v as f32);
         // The old file's half also skips a region overlapping one it already shades.
         if !overlaps(p, r, &text) && !(old && overlaps(p, r, &visual)) {

@@ -434,12 +434,12 @@ fn compare_with_different_ranges_shades_each_file_on_its_own_page() {
     h.state_mut().run_compare(&ctx);
     h.run_steps(3);
     let c = h.state().compare.as_ref().unwrap();
-    assert!(c.visual.iter().all(|(o, n, _)| (*o, *n) == (3, 3)), "{:?}", c.visual);
+    assert!(c.visual.iter().all(|v| (v.old_page, v.page) == (3, 3)), "{:?}", c.visual);
     h.state_mut().compare_old_pages = "3".into();
     h.state_mut().run_compare(&ctx);
     h.run_steps(3);
     let c = h.state().compare.as_ref().unwrap();
-    assert!(!c.visual.is_empty() && c.visual.iter().all(|(o, n, _)| (*o, *n) == (2, 3)), "{:?}", c.visual);
+    assert!(!c.visual.is_empty() && c.visual.iter().all(|v| (v.old_page, v.page) == (2, 3)), "{:?}", c.visual);
     let (old, new) = (c.old, c.new);
     let on = |h: &Harness<'_, PdfCraftApp>, id| {
         let v = h.state().views.iter().find(|v| v.id == id).unwrap();
