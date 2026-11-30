@@ -1,7 +1,7 @@
 //! Redaction tools: mark areas, text, patterns or whole pages for redaction, apply the marks
 //! (removing what they cover for good) or clear them.
 
-use pdfcraft_engine::redact_keep::{KEEP_MAX, trim_kept_ends};
+use pdfcraft_engine::redact_keep::{KEEP_MAX, cover_match, picture_areas};
 use pdfcraft_engine::{
     CustomRedactionCodeSet, Edit, HIDDEN, Hidden, NewAnnotation, REDACT_MAX_WORDS, REDACT_VALIDATORS, REDACTION_CODE_SETS, RedactPattern,
     RedactRegex, RedactValidator, RedactionCodeSet, Shape, Style, find_pattern, rect_quad, redact_word_list, redacted_file_name,
@@ -165,6 +165,8 @@ impl Automation {
         let mut matched_words: Vec<(String, usize)> = Vec::new();
         // Matches left unmarked because keep_first and keep_last would leave all of them readable.
         let mut left_readable = 0usize;
+        // Matches covered whole although keep_first or keep_last asked to keep their ends.
+        let mut marked_whole = 0usize;
         if a.get("rect").is_some() {
             let page = self.page(a)?;
             let info = &self.doc(a)?.info.pages[page];
@@ -240,24 +242,17 @@ impl Automation {
                         .flat_map(|(i, w)| text.find_opts(w, case_sensitive, whole_words).into_iter().map(move |h| (Some(i), h)))
                         .collect(),
                 };
+                // Only keeping the ends of matches needs to know where the page's pictures are.
+                let pictures = if (keep_first > 0 || keep_last > 0) && !hits.is_empty() { picture_areas(self.doc(a)?, p) } else { None };
                 for (word, h) in hits {
                     let quads_of = |h| text.line_rects(h).into_iter().map(|r| info.pages[p].view_rect_to_quad(r)).collect::<Vec<[f64; 8]>>();
-                    let mut matched = Vec::new();
-                    let h = if keep_first > 0 || keep_last > 0 {
-                        matched = quads_of(h.clone());
-                        match trim_kept_ends(text, h, keep_first, keep_last) {
-                            Some(h) => h,
-                            None => {
-                                left_readable += 1;
-                                continue;
-                            }
-                        }
-                    } else {
-                        h
+                    let Some(cover) = cover_match(text, h, keep_first, keep_last, pictures.as_deref(), quads_of) else {
+                        left_readable += 1;
+                        continue;
                     };
-                    let quads = quads_of(h);
-                    if !quads.is_empty() {
-                        marks.push((p, quads, matched));
+                    if !cover.quads.is_empty() {
+                        marked_whole += usize::from(cover.whole);
+                        marks.push((p, cover.quads, cover.matched));
                         if let Some(m) = word.and_then(|i| matched_words.get_mut(i)) {
                             m.1 += 1;
                         }
@@ -291,10 +286,20 @@ impl Automation {
         out["marks_pending"] = json!(self.doc(a)?.redaction_marks());
         if keep_first > 0 || keep_last > 0 {
             out["left_readable"] = json!(left_readable);
+            out["marked_whole"] = json!(marked_whole);
+            let mut warnings = Vec::new();
             if left_readable > 0 {
-                out["warning"] = json!(format!(
+                warnings.push(format!(
                     "{left_readable} match(es) have no more letters or digits than keep_first and keep_last leave readable, so they were not marked and stay readable"
                 ));
+            }
+            if marked_whole > 0 {
+                warnings.push(format!(
+                    "{marked_whole} match(es) were marked whole, keeping nothing readable: where their characters are is not known reliably (on or over a picture, for example)"
+                ));
+            }
+            if !warnings.is_empty() {
+                out["warning"] = json!(warnings.join("; "));
             }
         }
         if a.get("words").is_some() {

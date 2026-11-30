@@ -19,7 +19,7 @@ use std::sync::Arc;
 use pdfcraft_render::{PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind};
 
 use crate::folder_search::{self, MAX_FILE_BYTES, MAX_FILES, SkipReason};
-use crate::redact_keep::{KEEP_MAX, trim_kept_ends};
+use crate::redact_keep::{KEEP_MAX, bounds, on_a_picture, picture_areas, trim_kept_ends};
 use crate::{Edit, EditError, NewAnnotation, RedactPattern, RedactRegex, Session, Shape, Style, find_pattern, redacted_file_name};
 
 /// What to redact.
@@ -275,11 +275,7 @@ fn redact_file(
     let mut matches = 0usize;
     let mut kept = Kept::default();
     // Where a page's pictures are: only needed to keep the ends of matches readable.
-    let areas = |doc: &crate::Document, page: usize| match doc.editor.as_ref() {
-        _ if !options.keeps() => Some(Vec::new()),
-        Some(e) => pdfcraft_edit::picture_areas(&e.cos, page),
-        None => None,
-    };
+    let areas = |doc: &crate::Document, page: usize| if options.keeps() { picture_areas(doc, page) } else { Some(Vec::new()) };
     let mut unsearched = Vec::new();
     // Pages that draw a picture: its words are not the page's text, whatever text the page has.
     let mut pictured = Vec::new();
@@ -432,14 +428,6 @@ impl Kept {
     }
 }
 
-/// The box around a quad: [x0, y0, x1, y1].
-fn bounds(q: &[f64; 8]) -> [f64; 4] {
-    let (xs, ys) = ([q[0], q[2], q[4], q[6]], [q[1], q[3], q[5], q[7]]);
-    let low = |v: [f64; 4]| v.into_iter().fold(f64::INFINITY, f64::min);
-    let high = |v: [f64; 4]| v.into_iter().fold(f64::NEG_INFINITY, f64::max);
-    [low(xs), low(ys), high(xs), high(ys)]
-}
-
 /// The boxes of `range` on `on`, widened by `padding` times their height.
 fn quads_of(on: &Page<'_>, range: std::ops::Range<usize>, padding: f32) -> Vec<[f64; 8]> {
     on.text
@@ -468,15 +456,10 @@ fn mark(marks: &mut Vec<Edit>, kept: &mut Kept, on: Page<'_>, options: &Options)
         // The whole match, when only part of it is covered.
         let mut matched = Vec::new();
         if options.keeps() {
-            let pictured = on
-                .pictures
-                .as_ref()
-                .is_none_or(|areas| quads.iter().map(bounds).any(|q| areas.iter().any(|a| q[0] < a[2] && a[0] < q[2] && q[1] < a[3] && a[1] < q[3])));
+            let pictured = on_a_picture(&quads, on.pictures.as_deref());
             let unpadded: Vec<[f64; 4]> = quads_of(&on, range.clone(), 0.0).iter().map(bounds).collect();
             if pictured || (on.recognized && !kept.dealt_with(page, &unpadded)) {
-                // A picture's characters have no known places (recognition and earlier text
-                // layers only estimate them): cutting the ends off could leave more readable
-                // than was asked.
+                // Recognition too only estimates where characters are (see [`on_a_picture`]).
                 whole = true;
             } else if on.recognized {
                 continue;

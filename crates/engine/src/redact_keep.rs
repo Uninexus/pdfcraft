@@ -47,6 +47,65 @@ pub fn trim_kept_ends(text: &PageText, range: Range<usize>, first: usize, last: 
     (start < end).then_some(start..end)
 }
 
+/// Where page `page` (0-based) of `doc` draws pictures, as boxes in user space; `None` when that
+/// can't be told.
+pub fn picture_areas(doc: &crate::Document, page: usize) -> Option<Vec<[f64; 4]>> {
+    doc.editor.as_ref().and_then(|e| pdfcraft_edit::picture_areas(&e.cos, page))
+}
+
+/// The box around a quad: [x0, y0, x1, y1].
+pub(crate) fn bounds(q: &[f64; 8]) -> [f64; 4] {
+    let (xs, ys) = ([q[0], q[2], q[4], q[6]], [q[1], q[3], q[5], q[7]]);
+    let low = |v: [f64; 4]| v.into_iter().fold(f64::INFINITY, f64::min);
+    let high = |v: [f64; 4]| v.into_iter().fold(f64::NEG_INFINITY, f64::max);
+    [low(xs), low(ys), high(xs), high(ys)]
+}
+
+/// Whether a match with the boxes `quads` is on or over one of the page's `pictures` (see
+/// [`picture_areas`]), also when those are unknown. A picture's characters have no known places
+/// (an earlier text layer only estimates them): cutting the ends off such a match could leave
+/// more readable than was asked.
+pub fn on_a_picture(quads: &[[f64; 8]], pictures: Option<&[[f64; 4]]>) -> bool {
+    pictures.is_none_or(|areas| quads.iter().map(bounds).any(|q| areas.iter().any(|a| q[0] < a[2] && a[0] < q[2] && q[1] < a[3] && a[1] < q[3])))
+}
+
+/// What one mark made from a match covers.
+pub struct Cover {
+    /// The boxes to cover.
+    pub quads: Vec<[f64; 8]>,
+    /// The boxes of the whole match when `quads` cover only part of it, else empty.
+    pub matched: Vec<[f64; 8]>,
+    /// The whole match is covered although its ends were to be kept, because where its
+    /// characters are is not known: it is [`on_a_picture`], or the part to cover has no box.
+    pub whole: bool,
+}
+
+/// What to cover of the match `range` of `text` when its first `first` and last `last` letters or
+/// digits are to stay readable (both 0: all of it). `quads_of` gives a range's boxes in user
+/// space and `pictures` is the page's [`picture_areas`]. A match [`on_a_picture`], or whose part
+/// to cover has no box, is covered whole. `None` when all of the match would stay readable.
+pub fn cover_match(
+    text: &PageText,
+    range: Range<usize>,
+    first: usize,
+    last: usize,
+    pictures: Option<&[[f64; 4]]>,
+    quads_of: impl Fn(Range<usize>) -> Vec<[f64; 8]>,
+) -> Option<Cover> {
+    let all = quads_of(range.clone());
+    if first == 0 && last == 0 {
+        return Some(Cover { quads: all, matched: Vec::new(), whole: false });
+    }
+    if !on_a_picture(&all, pictures) {
+        let rest = quads_of(trim_kept_ends(text, range, first, last)?);
+        // Nothing to draw a box from would leave the match readable: cover it all.
+        if !rest.is_empty() {
+            return Some(Cover { quads: rest, matched: all, whole: false });
+        }
+    }
+    Some(Cover { quads: all, matched: Vec::new(), whole: true })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

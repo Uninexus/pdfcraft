@@ -906,3 +906,51 @@ fn applying_a_partial_search_scrubs_the_whole_value_from_the_title() {
     let doc = h.state().session.get(h.state().views[0].id).unwrap();
     assert!(!doc.info.title.as_deref().unwrap_or_default().contains("123456789"), "{:?}", doc.info.title);
 }
+
+/// Find text and redact that keeps the ends of a match covers a match over a scan whole, since the
+/// invisible text layer only estimates where its characters are, and the dialog says so.
+#[test]
+fn a_search_keeping_ends_covers_a_match_over_a_scan_whole_and_says_so() {
+    // The black picture stands for the scanned "123-45"; it reaches x = 160.
+    let content = "q 55 0 0 20 105 695 cm BI /W 1 /H 1 /BPC 8 /CS /G /F /AHx ID 00> EI Q BT 3 Tr /F1 14 Tf 72 700 Td (SSN 123-45-6789) Tj ET";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for o in offsets {
+        pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+
+    let mut h = harness();
+    let ctx = h.ctx.clone();
+    h.state_mut().open_bytes(&ctx, "scan.pdf", None, pdf).unwrap();
+    crate::support::settle(&mut h);
+    assert!(h.execute("redact.search"));
+    h.run_steps(2);
+    let app = h.state_mut();
+    app.redact_search.mode = pdfcraft_ui_egui::RedactSearchMode::Patterns;
+    app.redact_search.pattern = pdfcraft_engine::RedactPattern::Ssn;
+    app.redact_search.keep_last = 4;
+    h.run_steps(2);
+    h.get_by_label("Mark all").click();
+    h.run_steps(4);
+    let s = h.state();
+    let doc = s.session.get(s.views[s.active.unwrap()].id).unwrap();
+    let right: Vec<f32> = doc.info.annotations.iter().filter(|a| a.subtype == "Redact").map(|a| a.rect[2]).collect();
+    assert!(right.len() == 1 && right[0] >= 160.0, "the box covers the scanned digits: {right:?}");
+    assert_eq!(s.redact_search.marked_whole, 1);
+    let said = "1 match(es) marked whole, nothing left readable: their characters' places are not known.";
+    assert!(h.query_by_label(said).is_some(), "the dialog says so");
+}
