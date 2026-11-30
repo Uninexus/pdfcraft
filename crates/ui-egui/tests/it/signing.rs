@@ -1254,3 +1254,21 @@ fn sign_as_removes_a_background_and_a_saved_appearance_restores_it() {
     assert_eq!(chosen(&h), Some(logo));
     assert!(h.query_by_label("Choose background image…").is_some());
 }
+
+/// Signature properties can trust the signer of an unknown signature; the dialog stays and shows the new verdict.
+#[test]
+fn signature_properties_can_trust_the_signer() {
+    let dir = dir().join("properties-trust");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = harness(dir.clone());
+    create_signing_id(&mut h);
+    sign_with_created_id(&mut h, &dir);
+    assert!(h.execute("sign.properties"));
+    h.run_steps(3);
+    h.get_by_label("Signature validity is UNKNOWN:");
+    h.query_all_by_label("Add to trusted certificates").last().expect("in the dialog").click();
+    h.run_steps(6);
+    h.get_by_label("Signature is valid:");
+    assert_eq!(h.state().session.trusted_certificates().len(), 1);
+    assert!(h.query_by_label("Add to trusted certificates").is_none(), "nothing left to trust");
+}
