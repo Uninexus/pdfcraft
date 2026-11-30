@@ -151,6 +151,10 @@ pub enum EditNotice {
     /// said the file conforms to PDF/A or PDF/UA: each claim was written back in a packet of its
     /// own, or lost (see [`RedactionIdentification`](crate::RedactionIdentification)).
     RedactionIdentification(pdfcraft_redact::Identification),
+    /// Applying redactions removed a picture whole on these pages (0-based, ascending), perhaps
+    /// with parts outside the marks, because it couldn't be cleared in part
+    /// ([`pdfcraft_redact::Report::whole_picture_pages`]). Undo brings it back.
+    RedactionWholePictures { pages: Vec<usize> },
     /// Text edits drew paragraphs in a stand-in font because their own font (usually a subset that
     /// holds only the letters the document used) lacked letters of the new text. `fonts` are the
     /// stand-ins, de-duplicated; `missing` the letters the paragraphs' fonts lacked, when known.
@@ -177,6 +181,14 @@ impl std::fmt::Display for EditNotice {
                 )
             }
             EditNotice::RedactionElsewhere(e) => elsewhere_text(e, f),
+            EditNotice::RedactionWholePictures { pages } => {
+                let which = if pages.len() == 1 { "page" } else { "pages" };
+                write!(
+                    f,
+                    "on {which} {} a picture was removed whole because it couldn't be erased in part, which may include parts outside the marks; Undo restores it",
+                    page_runs(pages)
+                )
+            }
             EditNotice::SubstituteFont { fonts, missing } => {
                 let letters: Vec<String> = missing.iter().map(|c| format!("{c} (U+{:04X})", u32::from(*c))).collect();
                 write!(
@@ -338,6 +350,18 @@ impl Document {
             EditNotice::RedactionElsewhere(e) => Some(*e),
             _ => None,
         })
+    }
+
+    /// The pages (0-based) where the last edit's applied redactions removed a picture whole
+    /// ([`EditNotice::RedactionWholePictures`]); empty when none did.
+    pub fn redaction_whole_pictures(&self) -> &[usize] {
+        self.edit_notices
+            .iter()
+            .find_map(|n| match n {
+                EditNotice::RedactionWholePictures { pages } => Some(pages.as_slice()),
+                _ => None,
+            })
+            .unwrap_or_default()
     }
 
     /// What became of the PDF/A and PDF/UA identification when the last edit's applied

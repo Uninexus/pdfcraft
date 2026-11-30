@@ -106,12 +106,17 @@ impl Automation {
         let mut files = Vec::new();
         // Matches left readable and matches covered whole, over all files.
         let (mut left, mut covered) = (0usize, 0usize);
+        // Copies where a picture went whole.
+        let mut lost = 0usize;
         let summary = redact_folder::redact_folder(&folder, &options, &|| false, &mut |_, file| {
             let mut entry = match &file.outcome {
-                Outcome::Redacted { output, matches, still_holding, unsearched, recognized, left_readable, whole } => {
+                Outcome::Redacted { output, matches, still_holding, unsearched, recognized, left_readable, whole, whole_pictures } => {
                     let mut entry = json!({ "outcome": "redacted",
                         "output": output.to_string_lossy(), "matches": matches, "still_holding": still_holding,
                         "unsearched_pages": numbered(unsearched), "recognized_pages": numbered(recognized) });
+                    // As redact_apply says it; `count` is of pages.
+                    entry["whole_pictures_removed"] = json!({ "count": whole_pictures.len(), "pages": numbered(whole_pictures) });
+                    lost = lost.saturating_add(usize::from(!whole_pictures.is_empty()));
                     if keeps {
                         entry["left_readable"] = json!(left_readable);
                         entry["redacted_whole"] = json!(whole);
@@ -148,6 +153,11 @@ impl Automation {
         }
         if keeps {
             result["all_left_readable"] = json!(summary.all_readable);
+        }
+        if lost > 0 {
+            warnings.push(format!(
+                "{lost} copy/copies lost a picture whole because it couldn't be erased in part, which may include parts outside the marks; whole_pictures_removed names the pages, and the originals are unchanged"
+            ));
         }
         if left > 0 {
             warnings.push(format!(

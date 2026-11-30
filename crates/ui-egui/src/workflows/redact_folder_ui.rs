@@ -179,7 +179,7 @@ fn report(results: &[FileResult], summary: &Summary) -> String {
         }
     };
     let mut skipped = Vec::new();
-    // Files whose copy still shows some matches: read before the rest.
+    // Files whose copy still shows some matches, or lost a picture whole: read before the rest.
     let mut partly = Vec::new();
     let mut checked = Vec::new();
     for r in results {
@@ -196,7 +196,7 @@ fn report(results: &[FileResult], summary: &Summary) -> String {
                 );
                 skipped.push(format!("{name}: {} {why}{}{}", tl!("NOT REDACTED:"), unsearched(p), read_scans(r)))
             }
-            Outcome::Redacted { output, matches, still_holding, unsearched: p, recognized: r, left_readable, whole } => {
+            Outcome::Redacted { output, matches, still_holding, unsearched: p, recognized: r, left_readable, whole, whole_pictures } => {
                 let mut line = format!(
                     "{name}: {}",
                     crate::i18n::fmt(tl!("{n} match(es) redacted into {o}."), &[("n", &matches.to_string()), ("o", &output.display().to_string())])
@@ -222,9 +222,19 @@ fn report(results: &[FileResult], summary: &Summary) -> String {
                         &[("n", &whole.to_string())],
                     ));
                 }
+                if !whole_pictures.is_empty() {
+                    line.push(' ');
+                    line.push_str(&crate::marks_ui::pages_phrase(
+                        whole_pictures,
+                        tl!("A picture on page {pages} was removed whole because it couldn't be erased in part, which may include parts outside the marks. Check the copy."),
+                        tl!(
+                            "Pictures on pages {pages} were removed whole because they couldn't be erased in part, which may include parts outside the marks. Check the copy."
+                        ),
+                    ));
+                }
                 line.push_str(&unsearched(p));
                 line.push_str(&read_scans(r));
-                if *left_readable > 0 { partly.push(line) } else { checked.push(line) }
+                if *left_readable > 0 || !whole_pictures.is_empty() { partly.push(line) } else { checked.push(line) }
             }
         }
     }
@@ -272,7 +282,9 @@ fn message(results: &[FileResult], summary: &Summary, report: Option<&Path>) -> 
     }
     let partly = results.iter().filter(|r| matches!(&r.outcome, Outcome::Redacted { left_readable, .. } if *left_readable > 0)).count();
     let whole: usize = results.iter().map(|r| if let Outcome::Redacted { whole, .. } = &r.outcome { *whole } else { 0 }).sum();
+    let lost = results.iter().filter(|r| matches!(&r.outcome, Outcome::Redacted { whole_pictures, .. } if !whole_pictures.is_empty())).count();
     for (n, said) in [
+        (lost, tl!("Copies with a picture removed whole, to check by eye: {n}.")),
         (summary.all_readable, tl!("Not redacted because every match is as short as what is kept: {n}.")),
         (partly, tl!("Copies with some matches left readable: {n}.")),
         (whole, tl!("Matches on pictures or scans redacted whole: {n}.")),

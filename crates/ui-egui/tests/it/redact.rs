@@ -108,6 +108,66 @@ fn marking_applying_and_clearing() {
     assert!(doc.form.is_empty(), "the whole page was redacted, fields included");
 }
 
+/// A scan painted through a tiling pattern goes whole when a mark touches it: the notification
+/// after Apply says so.
+#[test]
+fn applying_over_a_pattern_painted_picture_says_it_went_whole() {
+    let stream = |dict: &str, data: &str| format!("<< {dict} /Length {} >>\nstream\n{data}\nendstream", data.len());
+    // A 300 x 400 page whose lower 300 x 300 is painted with a pattern showing an inline image.
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << /Pattern << /P0 5 0 R >> >> /Contents 4 0 R >>".to_owned(),
+        stream("", "/Pattern cs /P0 scn 0 0 300 300 re f"),
+        stream(
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 300 300] /XStep 300 /YStep 300 /Resources << >>",
+            "q 300 0 0 300 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID A EI Q",
+        ),
+    ];
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, object) in objects.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = bytes.len();
+    bytes.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for offset in offsets {
+        bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(format!("trailer << /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+    let dir = std::env::temp_dir().join(format!("pdfcraft-redact-pattern-picture-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("scan.pdf");
+    std::fs::write(&path, bytes).unwrap();
+    let mut h = harness_on_file(path.to_string_lossy().into_owned(), Arc::new(ScriptedFiles::new()));
+    h.state_mut().set_option(&egui::Context::default(), "zoom", "100").unwrap();
+    assert!(h.execute("redact.mark"));
+    h.run_steps(2);
+    // A box inside the picture, well away from its edges.
+    let (a, b) = (at(&h, 60.0, 160.0), at(&h, 140.0, 200.0));
+    h.hover_at(a);
+    h.run_steps(1);
+    h.drag_at(a);
+    h.run_steps(1);
+    for k in 1..=4 {
+        h.hover_at(a + (b - a) * (k as f32 / 4.0));
+        h.run_steps(1);
+    }
+    h.drop_at(b);
+    h.run_steps(4);
+    assert_eq!(marks(&h), 1);
+    assert!(h.execute("redact.apply"));
+    h.run_steps(2);
+    h.get_by_label("Apply").click();
+    h.run_steps(4);
+    assert_eq!(marks(&h), 0);
+    let notice = latest_notice(&h);
+    assert!(notice.contains("page 1 was removed whole"), "{notice}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// After Apply redactions, Save asks where instead of writing over the opened file, as Acrobat
 /// shows Save As with `_Redacted` appended to the name. Once that copy is written, Save writes
 /// it in place again.

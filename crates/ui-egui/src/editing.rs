@@ -298,6 +298,7 @@ impl PdfCraftApp {
                         pdfcraft_engine::EditNotice::RedactionIdentification(id) => {
                             crate::redact_ui::identification_note(id).unwrap_or_else(|| n.to_string())
                         }
+                        pdfcraft_engine::EditNotice::RedactionWholePictures { pages } => crate::redact_ui::whole_pictures_note(pages),
                         pdfcraft_engine::EditNotice::SubstituteFont { fonts, missing } => substitute_font_message(fonts, missing),
                     });
                 }

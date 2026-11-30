@@ -283,6 +283,12 @@ pub struct Report {
     /// told; Remove hidden information removes them. See [`Elsewhere`] for when the counts are
     /// of every place holding any text.
     pub still_holding: Elsewhere,
+    /// Pages (0-based, ascending) where a picture was removed whole although it reaches past a
+    /// mark, so more of it may be gone than was marked: an image whose pixels can't be cleared
+    /// (a codec that isn't decoded, a mask, data that doesn't decode), an inline image, or a path
+    /// painted with a tiling pattern that may show a picture. Nothing here changes what is
+    /// removed; callers say it.
+    pub whole_picture_pages: Vec<usize>,
 }
 
 pub(crate) fn rect_of(doc: &Document, o: Option<&Object>) -> Option<[f64; 4]> {
@@ -692,6 +698,7 @@ fn apply_within(doc: &mut Document, pages: Option<&[usize]>, images: pdfcraft_co
         removed_appearances: HashSet::new(),
         appearance_scan_limit: false,
         pruned_patterns: Vec::new(),
+        pictures: Default::default(),
     };
     for &(pi, page_marks) in &groups {
         let page = pdfcraft_model::pages(doc).swap_remove(pi);
@@ -946,6 +953,7 @@ fn whole_match_text(doc: &Document, groups: &[(usize, &[&Mark])]) -> Result<(Vec
         removed_appearances: HashSet::new(),
         appearance_scan_limit: false,
         pruned_patterns: Vec::new(),
+        pictures: Default::default(),
     };
     let mut cut = false;
     for &(pi, marks) in groups.iter().filter(|(_, marks)| partial(marks)) {
@@ -990,6 +998,8 @@ struct Applying {
     appearance_scan_limit: bool,
     /// Pattern objects pruned from a page's resources, which page-tree nodes may still name.
     pruned_patterns: Vec<ObjRef>,
+    /// Reads the patterns behind [`Report::whole_picture_pages`], within one allowance for the run.
+    pictures: pdfcraft_edit::PatternPictures,
 }
 
 /// Step 1 for one page: rewrites its content so nothing readable stays under a mark, and cleans the tags it no longer shows.
@@ -1000,7 +1010,8 @@ fn redact_page_content(
     page: &pdfcraft_model::Page,
     rects: &[[f64; 4]],
 ) -> Result<(), RedactError> {
-    let Applying { report, doomed_xobjects, retired_properties, removed_text, removed_cut, removed_room, images, pruned_patterns, .. } = applying;
+    let Applying { report, doomed_xobjects, retired_properties, removed_text, removed_cut, removed_room, images, pruned_patterns, pictures, .. } =
+        applying;
     // 1. Content.
     let mut budget = pdfcraft_cos::DecodeBudget::page();
     let (list, data) = page_streams_within(doc, &page.dict, pi, &mut budget)?;
@@ -1008,8 +1019,14 @@ fn redact_page_content(
     // What the walk leaves of the page's allowance, the cleanups below spend.
     let (out, mut budget) = {
         let mut scope = Scope::new(rects, Mode::Apply, report, budget, images).with_removed_room(*removed_room);
+        scope.visible = Some(page.crop(doc));
+        scope.pictures = std::mem::take(pictures);
         let out = process(doc, &mut scope, &data, &resources, pdfcraft_content::Matrix::IDENTITY);
         scope.flush();
+        *pictures = std::mem::take(&mut scope.pictures);
+        if scope.lost_picture {
+            scope.report.whole_picture_pages.push(pi);
+        }
         removed_text.append(&mut scope.removed_text);
         *removed_cut |= scope.removed_cut;
         *removed_room = scope.removed_room;

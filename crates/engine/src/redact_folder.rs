@@ -117,6 +117,9 @@ pub enum Outcome {
         /// Matches covered whole although ends were to be kept: on or over a picture, or found
         /// by text recognition only.
         whole: usize,
+        /// Pages (0-based) where a picture went whole from the copy, perhaps past the marks,
+        /// because it couldn't be cleared in part ([`pdfcraft_redact::Report::whole_picture_pages`]).
+        whole_pictures: Vec<usize>,
     },
     /// Matches were found, but each has no more letters or digits than are kept readable: nothing
     /// was redacted and nothing was written.
@@ -355,18 +358,31 @@ fn redact_file(
             matches => Outcome::AllReadable { matches, unsearched, recognized },
         });
     }
+    // Pages with a picture painted through a pattern: redaction takes such a painting out whole.
+    let painted = |doc: &crate::Document, page: usize| doc.editor.as_ref().is_none_or(|e| pdfcraft_edit::draws_pattern_picture(&e.cos, page));
+    let before = session.get(id)?;
+    let patterned: Vec<usize> = pictured.iter().copied().filter(|p| painted(before, *p)).collect();
     let applied = session
         .apply(id, Edit::Batch { label: "Mark for redaction".into(), edits: marks })
         .and_then(|_| session.apply(id, Edit::ApplyRedactions { pages: None }));
     if let Err(e) = applied {
         return Some(Outcome::Skipped(e.to_string()));
     }
+    // Read now: the next edit's notices replace these.
+    let whole_pictures = session.get(id)?.redaction_whole_pictures().to_vec();
     if options.remove_hidden {
         match session.apply(id, Edit::RemoveHidden { which: crate::HIDDEN.to_vec() }) {
             Ok(()) | Err(EditError::Redact(pdfcraft_redact::RedactError::NothingToApply)) => {}
             // Asked for and not done: no copy, rather than one that looks clean.
             Err(e) => return Some(Outcome::Skipped(format!("hidden information could not be removed: {e}"))),
         }
+    }
+    let after = session.get(id)?;
+    if let Some(page) = patterned.iter().find(|p| !painted(after, **p)) {
+        return Some(Outcome::Skipped(format!(
+            "redacting page {} would remove its whole picture, which is painted through a pattern",
+            page.saturating_add(1)
+        )));
     }
     let still_holding = session.get(id)?.redaction_elsewhere().map_or(0, |left| left.total());
     // A clean rewrite, so no earlier revision keeps what was removed.
@@ -383,6 +399,7 @@ fn redact_file(
             recognized,
             left_readable: kept.left_readable,
             whole: kept.whole,
+            whole_pictures,
         }),
         Err(e) => Some(Outcome::Skipped(format!("{}: {e}", destination.display()))),
     }
@@ -578,13 +595,31 @@ mod tests {
 
     /// One page drawing `content`.
     fn pdf(content: &str) -> Vec<u8> {
-        let objs = [
+        built(content, "", &[])
+    }
+
+    /// One page drawing `content`, with a tiling pattern `/P0` whose cell draws `cell`.
+    fn patterned(content: &str, cell: &str) -> Vec<u8> {
+        let pattern = format!(
+            "<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 612 792] /XStep 612 /YStep 792 /Resources << >> /Length {} >>
+stream
+{cell}
+endstream",
+            cell.len()
+        );
+        built(content, "/Pattern << /P0 6 0 R >>", &[pattern])
+    }
+
+    /// One page drawing `content`, with `resources` besides its font and the objects `more` from 6 on.
+    fn built(content: &str, resources: &str, more: &[String]) -> Vec<u8> {
+        let mut objs = vec![
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> {resources} >> >>"),
             format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
         ];
+        objs.extend_from_slice(more);
         let mut out = b"%PDF-1.7\n".to_vec();
         let mut offsets = Vec::new();
         for (i, o) in objs.iter().enumerate() {
@@ -826,6 +861,89 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A picture painted through a tiling pattern counts as one: unread, its page is named, and a
+    /// match over it is covered whole.
+    #[test]
+    fn a_picture_in_a_tiling_pattern_is_not_overlooked() {
+        let cell = "q 612 0 0 792 0 0 cm BI /W 1 /H 1 /BPC 8 /CS /G ID A EI Q";
+        let page = "/Pattern cs /P0 scn 0 0 612 792 re f 0 g BT /F1 14 Tf 72 700 Td (SSN 123-45-6789) Tj ET";
+        let dir = folder_with("pattern", &patterned(page, cell));
+        let mut options = last_four(&dir, "out", false);
+        options.target = Target::Words { words: vec!["zebedee".into()], case_sensitive: false, whole_words: false };
+        options.keep_last = 0;
+        let (_, outcome) = only(&dir, &options);
+        assert!(matches!(&outcome, Outcome::NoMatch { unsearched, .. } if unsearched == &[0]), "{outcome:?}");
+        let mut s = Session::new();
+        let id = s.open("a.pdf", None, Arc::new(patterned(page, cell)), None).unwrap();
+        assert_eq!(picture_areas(s.get(id).unwrap(), 0), None, "where it paints is not known, so no match is cut");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A match in the text over a pattern-painted picture would take the whole painting with it: no
+    /// copy is written, and the reason says so.
+    #[test]
+    fn a_copy_that_would_lose_a_pattern_painted_picture_is_not_written() {
+        let cell = "q 612 0 0 792 0 0 cm BI /W 1 /H 1 /BPC 8 /CS /G ID A EI Q";
+        let page = "/Pattern cs /P0 scn 0 0 612 792 re f 0 g BT 3 Tr /F1 14 Tf 72 700 Td (call Zebedee today) Tj ET";
+        let dir = folder_with("pattern-lost", &patterned(page, cell));
+        let mut options = last_four(&dir, "out", false);
+        options.target = Target::Words { words: vec!["zebedee".into()], case_sensitive: false, whole_words: false };
+        options.keep_last = 0;
+        let (summary, outcome) = only(&dir, &options);
+        assert!(matches!(&outcome, Outcome::Skipped(why) if why.contains("pattern")), "{outcome:?}");
+        assert_eq!((summary.redacted, summary.skipped), (0, 1));
+        assert!(!dir.join("out").join("a_Redacted.pdf").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Recognition reads a scan painted through a tiling pattern. Redacting can't blank part of a
+    /// pattern's cell and would take the whole painting out, so no copy is written.
+    #[test]
+    fn a_scan_in_a_tiling_pattern_is_searched_by_text_recognition() {
+        if crate::ocr::recognizers(&crate::ocr::OcrSettings::default()).is_err() {
+            eprintln!("skipped: OCR models not installed");
+            return;
+        }
+        // A typed page's pixels, drawn only by the pattern's cell.
+        let shot = PageRenderer::new(Arc::new(says("Invoice for Zebedee dated Friday")), RenderConfig::default()).render(RenderRequest {
+            page: 0,
+            scale: 2.0,
+            ..Default::default()
+        });
+        let hex: String = shot.rgba.as_chunks::<4>().0.iter().map(|p| format!("{:02x}", p[0])).collect();
+        let image = format!(
+            "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length {} >>
+stream
+{hex}>
+endstream",
+            shot.width,
+            shot.height,
+            hex.len() + 1
+        );
+        let cell = "q 612 0 0 792 0 0 cm /Im Do Q";
+        let pattern = format!(
+            "<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 612 792] /XStep 612 /YStep 792 /Resources << /XObject << /Im 7 0 R >> >> /Length {} >>
+stream
+{cell}
+endstream",
+            cell.len()
+        );
+        let scan = built("/Pattern cs /P0 scn 0 0 612 792 re f", "/Pattern << /P0 6 0 R >>", &[pattern, image]);
+        let dir = folder_with("pattern-read", &scan);
+        let mut options = last_four(&dir, "out", true);
+        options.keep_last = 0;
+        let words = |word: &str| Target::Words { words: vec![word.into()], case_sensitive: false, whole_words: false };
+        options.target = words("zebedee");
+        let (_, outcome) = only(&dir, &options);
+        assert!(matches!(&outcome, Outcome::Skipped(why) if why.contains("pattern")), "{outcome:?}");
+        assert!(!dir.join("out").join("a_Redacted.pdf").exists());
+        // Nothing found: the page was read, not passed over.
+        options.target = words("quartz");
+        let (_, outcome) = only(&dir, &options);
+        assert!(matches!(&outcome, Outcome::NoMatch { unsearched, recognized } if unsearched.is_empty() && recognized == &[0]), "{outcome:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The overlay text is drawn on the copy where the word was, and may not repeat the word.
     #[test]
     fn overlay_text_marks_each_redaction_and_may_not_repeat_the_word() {
@@ -979,14 +1097,15 @@ mod tests {
     fn a_match_over_a_picture_is_redacted_whole() {
         let page = |at: &str| pdf(&format!("q {at} cm BI /W 1 /H 1 /BPC 8 /CS /G ID A EI Q BT /F1 14 Tf 72 700 Td (SSN 123-45-6789) Tj ET"));
         let dir = folder_with("keep-pictured", &page("400 0 0 60 50 680"));
-        let (_, outcome) = only(&dir, &last_four(&dir, "under", false));
-        assert!(matches!(outcome, Outcome::Redacted { matches: 1, whole: 1, .. }), "{outcome:?}");
+        // Hidden information goes after the redaction, which must not lose what the latter said.
+        let (_, outcome) = only(&dir, &Options { remove_hidden: true, ..last_four(&dir, "under", false) });
+        assert!(matches!(&outcome, Outcome::Redacted { matches: 1, whole: 1, whole_pictures, .. } if whole_pictures == &[0]), "{outcome:?}");
         let said = said_by(&dir.join("under").join("a_Redacted.pdf"));
         assert!(said.contains("SSN") && !said.contains("6789") && !said.contains("123"), "{said}");
 
         std::fs::write(dir.join("in").join("a.pdf"), page("40 0 0 40 500 40")).unwrap();
         let (_, outcome) = only(&dir, &last_four(&dir, "apart", false));
-        assert!(matches!(outcome, Outcome::Redacted { matches: 1, whole: 0, .. }), "{outcome:?}");
+        assert!(matches!(&outcome, Outcome::Redacted { matches: 1, whole: 0, whole_pictures, .. } if whole_pictures.is_empty()), "{outcome:?}");
         assert!(said_by(&dir.join("apart").join("a_Redacted.pdf")).contains("6789"));
         let _ = std::fs::remove_dir_all(&dir);
     }

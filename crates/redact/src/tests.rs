@@ -500,6 +500,7 @@ fn removed_text_kept_for_the_metadata_check_is_bounded_per_document() {
         removed_appearances: HashSet::new(),
         appearance_scan_limit: false,
         pruned_patterns: Vec::new(),
+        pictures: Default::default(),
     };
     let rects = [[5.0, 99.0, 200.0, 102.0]];
     let kept = |a: &Applying| a.removed_text.iter().map(String::len).sum::<usize>();
@@ -7525,4 +7526,134 @@ fn a_layer_a_view_rule_turns_off_is_hidden() {
     remove_hidden(&mut doc, &[Hidden::HiddenLayers]).unwrap();
     let c = content(&doc, 0);
     assert!(!c.contains("ScreenOff") && c.contains("(PrintOff)"), "{c}");
+}
+
+/// A path painted through a tiling pattern that shows a picture goes whole, so a page where it
+/// reached past the marks is named. Not named: marks that cover all of it that is on the page,
+/// and a pattern of plain vectors.
+#[test]
+fn a_pattern_painted_picture_lost_past_the_marks_is_reported() {
+    let lost = |cell: &str, area: [f64; 4]| {
+        let pattern = "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 300 300] /XStep 300 /YStep 300 /Resources << >>";
+        // The painting reaches past the page's right and top edges, as a scan's may.
+        let mut doc = one_page(b"/Pattern cs /P0 scn 0 0 310 310 re f", "/Pattern << /P0 7 0 R >>", vec![stream(pattern, cell.as_bytes())]);
+        mark(&mut doc, 0, &[area], "");
+        apply(&mut doc, None).unwrap().whole_picture_pages
+    };
+    let picture = "q 300 0 0 300 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID A EI Q";
+    assert_eq!(lost(picture, [20.0, 20.0, 60.0, 60.0]), [0]);
+    assert!(lost(picture, [0.0, 0.0, 300.0, 300.0]).is_empty(), "everything shown was marked");
+    assert!(lost("0 0 5 5 re f", [20.0, 20.0, 60.0, 60.0]).is_empty(), "no picture in the cell");
+}
+
+const TILING: &str = "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 300 300] /XStep 300 /YStep 300";
+
+/// The pages named after redacting a corner of `doc`'s first page.
+fn whole_pictures_after_a_corner(mut doc: Document) -> Vec<usize> {
+    mark(&mut doc, 0, &[[20.0, 20.0, 60.0, 60.0]], "");
+    apply(&mut doc, None).unwrap().whole_picture_pages
+}
+
+/// A form entered after the page selects its pattern may name another pattern the same, or none:
+/// the path it paints still paints with the page's, so that is the one to read.
+#[test]
+fn a_pattern_selected_outside_a_form_is_read_where_it_was_selected() {
+    let form =
+        |resources: &str| stream(&format!("/Type /XObject /Subtype /Form /BBox [0 0 300 300] /Resources << {resources} >>"), b"0 0 300 300 re f");
+    let doc = |cell: &[u8], resources: &str| {
+        one_page(
+            b"/Pattern cs /P0 scn /Fm Do",
+            "/Pattern << /P0 7 0 R >> /XObject << /Fm 8 0 R >>",
+            vec![
+                stream(&format!("{TILING} /Resources << >>"), cell),
+                form(resources),
+                stream(&format!("{TILING} /Resources << >>"), b"0 0 5 5 re f"),
+            ],
+        )
+    };
+    // Plain vectors on the page: not a picture, though the form has no pattern of that name.
+    assert!(whole_pictures_after_a_corner(doc(b"0 0 5 5 re f", "")).is_empty());
+    // A picture on the page behind the form's own vectors can't go unsaid: the page's pattern
+    // stays in use by the form's entry, and a retained picture is refused.
+    let mut scan = doc(b"BI /W 1 /H 1 /CS /G /BPC 8 ID A EI", "/Pattern << /P0 9 0 R >>");
+    mark(&mut scan, 0, &[[20.0, 20.0, 60.0, 60.0]], "");
+    assert!(matches!(apply(&mut scan, None), Err(RedactError::Pattern { reason: PatternProblem::Content, .. })));
+}
+
+/// A cell of plain vectors that takes a mebibyte to read: 300 readings pass one page's allowance
+/// of decoded bytes (`pdfcraft_cos::MAX_PAGE_DECODED`).
+fn long_vector_cell() -> Vec<u8> {
+    let mut cell = vec![b'%'; 1 << 20];
+    cell.extend_from_slice(b"\n0 0 5 5 re f");
+    cell
+}
+
+/// Hostile input: many names for one pattern whose cell is long. The pattern is read once, so the
+/// allowance is not spent and the page is not named.
+#[test]
+fn a_pattern_with_many_names_is_read_once() {
+    let names: String = (0..300).map(|i| format!("/P{i} 7 0 R ")).collect();
+    let content: String = (0..300).map(|i| format!("/P{i} scn 0 0 300 300 re f ")).collect();
+    let doc = one_page(
+        format!("/Pattern cs {content}").as_bytes(),
+        &format!("/Pattern << {names}>>"),
+        vec![stream(&format!("{TILING} /Resources << >>"), long_vector_cell())],
+    );
+    assert!(whole_pictures_after_a_corner(doc).is_empty());
+}
+
+/// Hostile input: paint after paint with a long cell that has no resources of its own, so its
+/// answer can't be kept. The readings share one allowance, and once it is spent the pattern counts
+/// as one that may show a picture instead of being read without end.
+#[test]
+fn reading_patterns_again_and_again_stays_within_one_allowance() {
+    let content = format!("/Pattern cs /P0 scn {}", "0 0 300 300 re f ".repeat(300));
+    let doc = one_page(content.as_bytes(), "/Pattern << /P0 7 0 R >>", vec![stream(TILING, long_vector_cell())]);
+    assert_eq!(whole_pictures_after_a_corner(doc), [0]);
+}
+
+/// An image whose pixels can't be cleared goes whole when a mark meets it, and so does an inline
+/// image: each page where one reached past the marks is named, whatever kept it from being
+/// cleared, also inside a form.
+#[test]
+fn an_image_removed_whole_past_the_marks_is_reported() {
+    let grey = "/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace /DeviceGray";
+    let draw: &[u8] = b"q 200 0 0 200 0 0 cm /Im Do Q";
+    let inline = one_page(b"q 200 0 0 200 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID A EI Q", "", vec![]);
+    assert_eq!(whole_pictures_after_a_corner(inline), [0], "inline");
+    for (why, extra) in [
+        ("JPEG", "/Filter /DCTDecode"),
+        ("JPEG 2000", "/Filter /JPXDecode"),
+        ("soft mask", "/SMask 8 0 R"),
+        ("mask", "/Mask [0 0]"),
+        ("data that doesn't decode", "/Filter /FlateDecode"),
+    ] {
+        let image = stream(&format!("{grey} {extra}"), b"not read");
+        let doc = one_page(draw, "/XObject << /Im 7 0 R >>", vec![image, stream(grey, [0; 4])]);
+        assert_eq!(whole_pictures_after_a_corner(doc), [0], "{why}");
+    }
+    let form = stream("/Type /XObject /Subtype /Form /BBox [0 0 300 300] /Resources << /XObject << /Im 8 0 R >> >>", draw);
+    let jpeg = stream(&format!("{grey} /Filter /DCTDecode"), b"not read");
+    assert_eq!(whole_pictures_after_a_corner(one_page(b"/Fm Do", "/XObject << /Fm 7 0 R >>", vec![form, jpeg])), [0], "in a form");
+}
+
+/// Nothing is said of an image whose pixels are cleared, nor of one a mark covers in all the page
+/// shows of it, nor of one no mark meets.
+#[test]
+fn an_image_cleared_or_covered_by_a_mark_is_not_reported() {
+    let grey = "/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace /DeviceGray";
+    let jpeg = format!("{grey} /Filter /DCTDecode");
+    let corner = [20.0, 20.0, 60.0, 60.0];
+    for (why, dict, content, area) in [
+        ("cleared", grey, "q 200 0 0 200 0 0 cm /Im Do Q", corner),
+        ("covered", jpeg.as_str(), "q 30 0 0 30 25 25 cm /Im Do Q", corner),
+        // The 300 x 300 page shows only what the mark holds of this one.
+        ("covered where it is on the page", jpeg.as_str(), "q 80 0 0 80 270 270 cm /Im Do Q", [260.0, 260.0, 300.0, 300.0]),
+        ("not met", jpeg.as_str(), "q 30 0 0 30 200 200 cm /Im Do Q", corner),
+        ("inline covered", grey, "q 30 0 0 30 25 25 cm BI /W 1 /H 1 /CS /G /BPC 8 ID A EI Q", corner),
+    ] {
+        let mut doc = one_page(content.as_bytes(), "/XObject << /Im 7 0 R >>", vec![stream(dict, [0; 4])]);
+        mark(&mut doc, 0, &[area], "");
+        assert!(apply(&mut doc, None).unwrap().whole_picture_pages.is_empty(), "{why}");
+    }
 }

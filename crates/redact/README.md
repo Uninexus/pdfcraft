@@ -61,6 +61,8 @@ clear_marks(&mut doc, None)?;                        // remove marks without app
   filters, decoders and pixels alike) is refused
   and changes nothing: such an image can't be cleared, and removing it whole would take what no mark
   covers with it.
+  When an image is removed whole although the page shows some of it outside the areas,
+  `Report::whole_picture_pages` names the page (see below).
 - **vectors**: covered paths are removed; partly covered paths and shadings are clipped so
   nothing paints inside the areas;
 - **form XObjects**: rewritten recursively into new objects (pages sharing the original keep it);
@@ -128,6 +130,17 @@ clear_marks(&mut doc, None)?;                        // remove marks without app
     stream or rich text stream that can't be read counts as holding it. The walks are bounded: at
     most 100,000 bookmarks and 100,000 name-tree nodes (32 deep) are read, each once, and a walk
     cut short counts one more place.
+
+A path painted with a tiling pattern that may show a picture (a scan painted that way, say) goes
+whole like any other path under an area. `Report::whole_picture_pages` names the pages where such
+a painting, or an image or inline image whose pixels couldn't be cleared, may have shown more than
+the areas cover, so the interface, `redact_apply` and `redact_folder` can say it. It tests the
+painted path's or the image's box within the page's crop box, not the clipping path, and asks
+whether one area holds it all: it can name a page whose clip or whose areas together left nothing
+unmarked, or a turned image whose box reaches further than the image. A form XObject removed
+because it can't be decoded or is nested too deep, and an XObject of unknown subtype, are not
+named: what they drew isn't known. The cells are read within one allowance for the run (`pdfcraft_edit::PatternPictures`);
+once it is spent, a pattern counts as one that may show a picture.
 
 A verification pass re-reads each redacted page and fails the operation if any glyph or inline
 image is still under an area. It checks every content stream the page had, whatever its
@@ -219,4 +232,4 @@ Patterns are heuristic: dates, protocol identifiers and longer number runs are r
 `CustomCodeSet::new(id, name, codes)` validates a user-defined set (id of `a-z0-9-`, up to 256 distinct codes, each a string the redaction overlay can draw: no control, invisible or line-break characters, no leading or trailing space) and gives the same overlay text. Custom sets are per call only; nothing stores them.
 
 Not yet: pattern locales, struct-tree/alt-text cleanup, re-encoding of DCT images (they are removed
-instead).
+instead, and the page is named in `Report::whole_picture_pages`).
