@@ -120,3 +120,63 @@ fn applying_looks_for_the_whole_value_whose_ends_are_kept() {
         ok(&mut a, "doc_close", json!({ "doc": doc, "discard_changes": true }));
     }
 }
+
+/// A one-page PDF drawing `content`, with Helvetica as `/F1`.
+fn page_pdf(content: &str) -> Vec<u8> {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for o in offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+    out
+}
+
+/// A scan with an invisible text layer. The black picture stands for the scanned "123-45", which
+/// reaches x = 160; the layer's glyphs only estimate those places and put the end of "45" short
+/// of it. Cutting the box by the layer would leave part of the scanned digits readable, so the
+/// match is covered whole.
+#[test]
+fn a_match_over_a_scan_is_not_cut_by_its_invisible_text_layer() {
+    const SCAN_END: f64 = 160.0;
+    let (mut a, _, dir) = start("scan", "unused");
+    let scan = "q 55 0 0 20 105 695 cm BI /W 1 /H 1 /BPC 8 /CS /G /F /AHx ID 00> EI Q BT 3 Tr /F1 14 Tf 72 700 Td (SSN 123-45-6789) Tj ET";
+    std::fs::write(dir.join("scan.pdf"), page_pdf(scan)).unwrap();
+    let doc = ok(&mut a, "doc_open", json!({ "path": "scan.pdf" }))["doc"].as_u64().unwrap();
+    let marked = ok(&mut a, "redact_mark", json!({ "doc": doc, "pattern": "ssn", "keep_last": 4 }));
+    let right = ok(&mut a, "comment_list", json!({ "doc": doc }))["comments"][0]["rect"][2].as_f64().unwrap();
+    assert!(right >= SCAN_END, "the scanned digits reach {SCAN_END} but the box ends at {right}");
+    assert_eq!((marked["marked"].clone(), marked["marked_whole"].clone()), (json!(1), json!(1)), "{marked}");
+    assert!(marked["warning"].as_str().unwrap().contains("marked whole"), "{marked}");
+    ok(&mut a, "redact_apply", json!({ "doc": doc }));
+    let text = page_text(&mut a, doc);
+    assert!(text.contains("SSN") && !text.contains("6789"), "{text}");
+
+    // A match with no more characters than are kept is still covered on a scan, not left readable;
+    // a picture elsewhere on the page changes nothing.
+    std::fs::write(dir.join("short.pdf"), page_pdf(scan)).unwrap();
+    let doc = ok(&mut a, "doc_open", json!({ "path": "short.pdf" }))["doc"].as_u64().unwrap();
+    let marked = ok(&mut a, "redact_mark", json!({ "doc": doc, "pattern": "ssn", "keep_last": 64 }));
+    assert_eq!((marked["marked_whole"].clone(), marked["left_readable"].clone()), (json!(1), json!(0)), "{marked}");
+    let apart = "q 40 0 0 40 500 40 cm BI /W 1 /H 1 /BPC 8 /CS /G /F /AHx ID 00> EI Q BT /F1 14 Tf 72 700 Td (SSN 123-45-6789) Tj ET";
+    std::fs::write(dir.join("apart.pdf"), page_pdf(apart)).unwrap();
+    let doc = ok(&mut a, "doc_open", json!({ "path": "apart.pdf" }))["doc"].as_u64().unwrap();
+    let marked = ok(&mut a, "redact_mark", json!({ "doc": doc, "pattern": "ssn", "keep_last": 4 }));
+    assert_eq!((marked["marked_whole"].clone(), marked.get("warning")), (json!(0), None), "{marked}");
+    ok(&mut a, "redact_apply", json!({ "doc": doc }));
+    assert!(page_text(&mut a, doc).contains("6789"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

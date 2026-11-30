@@ -203,6 +203,8 @@ pub struct SearchDraft {
     pub keep_last: usize,
     /// Matches the last search left unmarked because all of each would have stayed readable.
     pub left_readable: usize,
+    /// Matches the last search covered whole although ends were to be kept: on or over a picture.
+    pub marked_whole: usize,
     /// Why the last search was refused (the expression is invalid, too long, matches nothing
     /// but the empty string, or matches too often); nothing was marked then.
     pub error: Option<String>,
@@ -224,6 +226,7 @@ impl Default for SearchDraft {
             keep_first: 0,
             keep_last: 0,
             left_readable: 0,
+            marked_whole: 0,
             error: None,
             found: None,
         }
@@ -257,6 +260,7 @@ impl PdfCraftApp {
         let d = self.redact_search.clone();
         self.redact_search.error = None;
         self.redact_search.left_readable = 0;
+        self.redact_search.marked_whole = 0;
         let needles = match d.mode {
             SearchMode::Phrase if !d.text.trim().is_empty() => vec![d.text.clone()],
             SearchMode::Words => pdfcraft_engine::redact_word_list(&d.words),
@@ -278,6 +282,7 @@ impl PdfCraftApp {
         let mut r = pdfcraft_render::PageRenderer::new(doc.bytes.clone(), config);
         let mut edits = Vec::new();
         let mut left_readable = 0usize;
+        let mut marked_whole = 0usize;
         // Only a pattern's or an expression's matches have ends worth keeping (a typed word would simply show).
         let (keep_first, keep_last) = match d.mode {
             SearchMode::Patterns | SearchMode::Regex => (d.keep_first, d.keep_last),
@@ -299,28 +304,23 @@ impl PdfCraftApp {
                 (SearchMode::Patterns, _) => text.find_with(|c| pdfcraft_engine::find_pattern(d.pattern, c)),
                 _ => needles.iter().flat_map(|w| text.find_opts(w, d.case_sensitive, d.whole_words)).collect(),
             };
+            // Only keeping the ends of matches needs to know where the page's pictures are.
+            let pictures =
+                if (keep_first > 0 || keep_last > 0) && !hits.is_empty() { pdfcraft_engine::redact_keep::picture_areas(doc, page) } else { None };
             for h in hits {
                 let quads_of = |h| text.line_rects(h).into_iter().map(|r| page_info.view_rect_to_quad(r)).collect::<Vec<[f64; 8]>>();
-                let mut matched = Vec::new();
-                let h = if keep_first > 0 || keep_last > 0 {
-                    matched = quads_of(h.clone());
-                    match pdfcraft_engine::redact_keep::trim_kept_ends(&text, h, keep_first, keep_last) {
-                        Some(h) => h,
-                        None => {
-                            left_readable += 1;
-                            continue;
-                        }
-                    }
-                } else {
-                    h
+                let Some(cover) = pdfcraft_engine::redact_keep::cover_match(&text, h, keep_first, keep_last, pictures.as_deref(), quads_of) else {
+                    left_readable += 1;
+                    continue;
                 };
-                let quads = quads_of(h);
-                if !quads.is_empty() {
-                    edits.push(self.redact_prefs.mark_part(page, quads, matched, &author));
+                if !cover.quads.is_empty() {
+                    marked_whole += usize::from(cover.whole);
+                    edits.push(self.redact_prefs.mark_part(page, cover.quads, cover.matched, &author));
                 }
             }
         }
         self.redact_search.left_readable = left_readable;
+        self.redact_search.marked_whole = marked_whole;
         let n = edits.len();
         if n > 0 {
             self.apply_edit(ctx, Edit::Batch { label: "Mark for redaction".into(), edits });
