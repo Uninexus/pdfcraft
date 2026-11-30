@@ -47,6 +47,7 @@ impl Automation {
             output: self.resolve(out, true)?,
             remove_hidden: a.opt_bool("remove_hidden")?.unwrap_or(false),
             recognize_scans: a.opt_bool("recognize_scans")?.unwrap_or(true),
+            overlay: a.opt_str("overlay")?.unwrap_or_default().trim().to_string(),
         };
         let name = |path: &Path| path.strip_prefix(&folder).unwrap_or(path).to_string_lossy().replace('\\', "/");
         let numbered = |pages: &[usize]| pages.iter().map(|p| p.saturating_add(1)).collect::<Vec<_>>();
