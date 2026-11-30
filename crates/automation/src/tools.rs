@@ -945,6 +945,7 @@ fn all_tools() -> Vec<ToolDef> {
                     "recursive": { "type": "boolean", "description": "Also redact the PDFs of sub-folders (default false)." },
                     "remove_hidden": { "type": "boolean", "description": "Also remove all hidden information from the copies (default false)." },
                     "recognize_scans": { "type": "boolean", "description": "Search the pictures of pages by text recognition too (default true)." },
+                    "overlay": { "type": "string", "description": "Text drawn over each redaction, such as an exemption code (one line, at most 200 characters; refused when it holds what is being redacted)." },
                 }),
                 &["folder", "out"],
             )),

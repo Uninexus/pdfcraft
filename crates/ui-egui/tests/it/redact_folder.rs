@@ -35,6 +35,7 @@ fn a_folder_is_redacted_into_copies_and_the_report_names_what_was_not() {
     let dialog = h.state_mut().dialogs.get_mut_by_id::<HostedParamDialog>(dialog_id("redact.folder")).expect("the dialog is open");
     dialog.set_field("words", FieldValue::Text("quick".into()));
     dialog.set_field("hidden", FieldValue::Bool(true));
+    dialog.set_field("overlay", FieldValue::Text("(b)(6)".into()));
     h.run_steps(3);
     h.get_by_role_and_label(Role::Button, "Choose folders").click();
     for _ in 0..4 {
@@ -43,6 +44,11 @@ fn a_folder_is_redacted_into_copies_and_the_report_names_what_was_not() {
     }
     h.run_steps(4);
     assert!(output.join("a_Redacted.pdf").is_file(), "{:?}", shown_notice(&h));
+    let copy = std::fs::read(output.join("a_Redacted.pdf")).unwrap();
+    let mut session = pdfcraft_engine::Session::new();
+    let id = session.open("copy.pdf", None, Arc::new(copy), None).unwrap();
+    let said = pdfcraft_engine::export::Exporter::new(session.get(id).unwrap()).text_of(&[0]).unwrap();
+    assert!(said.contains("(b)(6)"), "the dialog's overlay text is on the copy: {said:?}");
     assert!(!output.join("bad_Redacted.pdf").exists());
     let report = std::fs::read_to_string(output.join("redaction-report.txt")).unwrap();
     assert!(report.contains("NOT REDACTED") && report.contains("bad.pdf") && report.contains("a.pdf"), "{report}");

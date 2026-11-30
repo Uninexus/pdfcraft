@@ -17121,6 +17121,10 @@ fn redact_folder_through_tools() {
     let r = ok(&mut a, "redact_folder", words("out"));
     assert_eq!((r["redacted"].as_u64(), r["skipped"].as_u64()), (Some(1), Some(1)), "{r}");
     assert!(dir.join("out").join("a_Redacted.pdf").is_file(), "{r}");
+    // An overlay that repeats the word is refused.
+    let mut echo = words("echo");
+    echo["overlay"] = json!("Page one");
+    assert!(a.call("redact_folder", &echo).is_err() && !dir.join("echo").exists());
     // With remove_hidden the copy also loses the metadata.
     let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
     ok(&mut a, "doc_set_info", json!({ "doc": doc, "key": "Title", "value": "Quarterly figures" }));

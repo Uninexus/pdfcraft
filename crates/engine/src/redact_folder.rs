@@ -41,6 +41,38 @@ pub struct Options {
     /// Search the pictures of pages that draw any by text recognition too. The copies get no
     /// text layer: the words are only used to find what to black out.
     pub recognize_scans: bool,
+    /// Text drawn over each redaction, such as an exemption code; empty for none. It may not
+    /// hold what is being redacted.
+    pub overlay: String,
+}
+
+/// Longest overlay text of a folder run, in characters.
+pub const MAX_OVERLAY_CHARS: usize = 200;
+
+/// Why `overlay` can't be used for `target`.
+fn check_overlay(overlay: &str, target: &Target) -> Result<(), String> {
+    if overlay.chars().count() > MAX_OVERLAY_CHARS {
+        return Err(format!("the overlay text is longer than {MAX_OVERLAY_CHARS} characters"));
+    }
+    if overlay.chars().any(char::is_control) {
+        return Err("the overlay text must be one line without control characters".into());
+    }
+    if let Some(c) = pdfcraft_fonts::first_undrawable(overlay) {
+        return Err(format!("the overlay text has a character that can't be drawn ({})", c.escape_default()));
+    }
+    let holds = match target {
+        // Matched as pages are searched (invisible characters, spacing, ligatures and letter
+        // case do not hide a word), and more strictly: any case, also inside a longer word.
+        Target::Words { words, .. } => words.iter().any(|w| !pdfcraft_render::text::find_in_text(overlay, w, false, false, 1).is_empty()),
+        Target::Pattern(pattern) => {
+            let seen: Vec<char> = overlay.chars().filter(|c| !matches!(c, '\u{ad}' | '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}')).collect();
+            !find_pattern(*pattern, &seen).is_empty()
+        }
+    };
+    if holds {
+        return Err("the overlay text holds what is being redacted, so every copy would show it".into());
+    }
+    Ok(())
 }
 
 /// What happened to one file.
@@ -102,6 +134,7 @@ pub fn redact_folder(
     {
         return Err("there is nothing to look for: give at least one word or phrase".into());
     }
+    check_overlay(&options.overlay, &options.target)?;
     let mut listing_options = folder_search::Options::new("-");
     listing_options.recursive = options.recursive;
     let listing = folder_search::list_pdfs(folder, &listing_options, cancel)?;
@@ -167,7 +200,6 @@ fn redact_file(
     engines: &mut Engines,
     cancel: &dyn Fn() -> bool,
 ) -> Option<Outcome> {
-    let target = &options.target;
     let (output, destination) = to;
     let skip = |why: &str| Some(Outcome::Skipped(why.into()));
     let bytes = match folder_search::read_capped(root, path, MAX_FILE_BYTES, u64::MAX) {
@@ -220,7 +252,7 @@ fn redact_file(
             unsearched.push(page);
             continue;
         }
-        matches += mark(&mut marks, page, info, &text, target, 0.0);
+        matches += mark(&mut marks, page, info, &text, options, 0.0);
     }
     let mut recognized = Vec::new();
     if options.recognize_scans && !pictured.is_empty() {
@@ -250,7 +282,7 @@ fn redact_file(
                         page.saturating_add(1)
                     )));
                 };
-                matches += mark(&mut marks, page, info, &text, target, SCAN_PADDING);
+                matches += mark(&mut marks, page, info, &text, options, SCAN_PADDING);
             }
         }
         // A page recognition read counts as searched that way, unless it found nothing on a page
@@ -298,9 +330,9 @@ const SCAN_PADDING: f32 = 0.2;
 
 /// Add a redaction mark over each match of `target` in `text`, its boxes widened by `padding`
 /// times their height. Returns how many matches were at places not already marked.
-fn mark(marks: &mut Vec<Edit>, page: usize, info: &pdfcraft_render::PageInfo, text: &PageText, target: &Target, padding: f32) -> usize {
+fn mark(marks: &mut Vec<Edit>, page: usize, info: &pdfcraft_render::PageInfo, text: &PageText, options: &Options, padding: f32) -> usize {
     let mut new = 0;
-    for range in found(text, target) {
+    for range in found(text, &options.target) {
         let quads: Vec<[f64; 8]> = text
             .line_rects(range)
             .into_iter()
@@ -313,11 +345,13 @@ fn mark(marks: &mut Vec<Edit>, page: usize, info: &pdfcraft_render::PageInfo, te
             continue;
         }
         // Marked all the same (the picture's box may reach further than the text's), but a place
-        // already marked is one match.
-        if !quads.iter().all(|q| marks.iter().any(|m| covers(m, page, q))) {
+        // already marked is one match, and its overlay text is drawn once.
+        let again = quads.iter().all(|q| marks.iter().any(|m| covers(m, page, q)));
+        if !again {
             new += 1;
         }
-        let shape = Shape::Redact { quads, overlay: String::new(), look: Default::default() };
+        let overlay = if again { String::new() } else { options.overlay.clone() };
+        let shape = Shape::Redact { quads, overlay, look: Default::default() };
         let style = Style::default_for(&shape);
         marks.push(Edit::AddAnnotation(NewAnnotation { page, shape, style, contents: String::new(), author: String::new() }));
     }
@@ -439,6 +473,7 @@ mod tests {
             output: out.clone(),
             remove_hidden: false,
             recognize_scans: false,
+            overlay: String::new(),
         };
         let run = || {
             let mut results = Vec::new();
@@ -495,6 +530,7 @@ mod tests {
                 output: dir.join(out),
                 remove_hidden,
                 recognize_scans: false,
+                overlay: String::new(),
             };
             redact_folder(&dir.join("in"), &options, &|| false, &mut |_, _| {}).unwrap();
             let copy = std::fs::read(dir.join(out).join("a_Redacted.pdf")).unwrap();
@@ -537,6 +573,7 @@ mod tests {
             output: dir.join("out"),
             remove_hidden: false,
             recognize_scans: true,
+            overlay: String::new(),
         };
         let mut results = Vec::new();
         redact_folder(&dir.join("in"), &options, &|| false, &mut |_, r| results.push(r)).unwrap();
@@ -594,6 +631,7 @@ mod tests {
                 output: dir.join(out),
                 remove_hidden: false,
                 recognize_scans,
+                overlay: String::new(),
             };
             let mut results = Vec::new();
             redact_folder(&dir.join("in"), &options, &|| false, &mut |_, r| results.push(r)).unwrap();
@@ -620,10 +658,47 @@ mod tests {
             output: dir.join("out"),
             remove_hidden: false,
             recognize_scans: false,
+            overlay: String::new(),
         };
         let mut results = Vec::new();
         redact_folder(&dir.join("in"), &options, &|| false, &mut |_, r| results.push(r)).unwrap();
         assert!(matches!(&results[0].outcome, Outcome::NoMatch { unsearched, .. } if unsearched == &[0]), "{results:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The overlay text is drawn on the copy where the word was, and may not repeat the word.
+    #[test]
+    fn overlay_text_marks_each_redaction_and_may_not_repeat_the_word() {
+        let dir = std::env::temp_dir().join(format!("pdfcraft-redact-folder-overlay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("in")).unwrap();
+        std::fs::write(dir.join("in").join("a.pdf"), says("call Zebedee today")).unwrap();
+        let mut options = Options {
+            target: Target::Words { words: vec!["zebedee".into()], case_sensitive: false, whole_words: false },
+            recursive: false,
+            output: dir.join("out"),
+            remove_hidden: false,
+            recognize_scans: false,
+            overlay: "(b)(6)".into(),
+        };
+        redact_folder(&dir.join("in"), &options, &|| false, &mut |_, _| {}).unwrap();
+        let copy = std::fs::read(dir.join("out").join("a_Redacted.pdf")).unwrap();
+        let mut s = Session::new();
+        let id = s.open("x.pdf", None, Arc::new(copy), None).unwrap();
+        let mut renderer = PageRenderer::new(s.get(id).unwrap().bytes.clone(), RenderConfig::default());
+        let text = renderer.render(RenderRequest { page: 0, kind: RequestKind::Text, tile: None, scale: 1.0, tag: 0, preview: false }).text.unwrap();
+        assert!(!text.find_opts("(b)(6)", false, false).is_empty() && text.find_opts("zebedee", false, false).is_empty());
+
+        options.output = dir.join("never");
+        // The word in another case, with an invisible character in the list or in the overlay;
+        // and a character no face here draws.
+        let hidden = "Zebe\u{ad}dee";
+        for (word, overlay) in [("zebedee", "Mr ZEBEDEE"), (hidden, "Zebedee"), ("zebedee", hidden), ("zebedee", "\u{2192}")] {
+            options.target = Target::Words { words: vec![word.into()], case_sensitive: true, whole_words: true };
+            options.overlay = overlay.into();
+            assert!(redact_folder(&dir.join("in"), &options, &|| false, &mut |_, _| {}).is_err(), "{word:?} {overlay:?}");
+        }
+        assert!(!options.output.exists(), "refused before anything is written");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -31,6 +31,8 @@ pub struct RedactFolderRequest {
     pub remove_hidden: bool,
     /// Search scanned pages by text recognition too.
     pub recognize_scans: bool,
+    /// Text drawn over each redaction; empty for none.
+    pub overlay: String,
 }
 
 /// A running redaction: the count the job and the progress card share.
@@ -48,6 +50,7 @@ fn params() -> Vec<Param> {
         Param::new("whole", tl!("Whole words only"), ParamKind::bool(false)).visible_when("mode", "words"),
         Param::new("pattern", tl!("Pattern"), ParamKind::choice(patterns, Some(RedactPattern::Ssn.id().to_string()))).visible_when("mode", "pattern"),
         Param::new("subfolders", tl!("Include subfolders"), ParamKind::bool(true)),
+        Param::new("overlay", tl!("Text over each redaction (optional)"), ParamKind::text("")),
         Param::new("hidden", tl!("Also remove hidden information from the copies"), ParamKind::bool(false)),
         Param::new("scans", tl!("Search scanned pages by text recognition"), ParamKind::bool(true)),
     ]
@@ -69,6 +72,7 @@ fn request(fields: &DialogFields) -> Option<RedactFolderRequest> {
         recursive: fields.bool("subfolders").unwrap_or(true),
         remove_hidden: fields.bool("hidden").unwrap_or(false),
         recognize_scans: fields.bool("scans").unwrap_or(true),
+        overlay: fields.text("overlay").unwrap_or_default().trim().to_string(),
     })
 }
 
@@ -199,6 +203,7 @@ fn run(folder: &Path, request: RedactFolderRequest, output: PathBuf, count: &Job
         output,
         remove_hidden: request.remove_hidden,
         recognize_scans: request.recognize_scans,
+        overlay: request.overlay,
     };
     let mut results = Vec::new();
     let done = redact_folder::redact_folder(folder, &options, &|| count.cancelled(), &mut |total, result| {
