@@ -179,7 +179,7 @@ fn report(results: &[FileResult], summary: &Summary) -> String {
         }
     };
     let mut skipped = Vec::new();
-    // Files whose copy still shows some matches: read before the rest.
+    // Files whose copy still shows some matches, or lost a picture whole: read before the rest.
     let mut partly = Vec::new();
     let mut checked = Vec::new();
     for r in results {
@@ -234,7 +234,7 @@ fn report(results: &[FileResult], summary: &Summary) -> String {
                 }
                 line.push_str(&unsearched(p));
                 line.push_str(&read_scans(r));
-                if *left_readable > 0 { partly.push(line) } else { checked.push(line) }
+                if *left_readable > 0 || !whole_pictures.is_empty() { partly.push(line) } else { checked.push(line) }
             }
         }
     }

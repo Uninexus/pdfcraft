@@ -123,7 +123,7 @@ fn removing_a_jpeg_or_inline_image_whole_is_said_by_apply_and_the_folder_run() {
     }
     let applied = ok(&mut a, "redact_apply", json!({ "doc": doc }));
     assert_eq!(applied["whole_pictures_removed"]["pages"], json!([1, 2]), "{applied}");
-    assert!(applied["warnings"].to_string().contains("whole"), "{applied}");
+    assert!(applied["warnings"].to_string().contains("picture was removed whole"), "{applied}");
 
     let run = ok(&mut a, "redact_folder", json!({ "folder": "in", "out": "out", "words": ["Zebedee"], "recognize_scans": false }));
     assert_eq!(run["files"][0]["outcome"], "redacted", "{run}");
