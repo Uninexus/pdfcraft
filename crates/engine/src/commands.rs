@@ -424,6 +424,8 @@ const ALL_COMMANDS: &[CommandSpec] = &[
     c("edit.edit_text", "Edit text & images", None, None, Modification, "text-cursor-input"),
     c("edit.link", "Add or edit links", None, None, Modification, "link"),
     c("edit.attach", "Attach a file…", EDIT, None, Modification, "paperclip"),
+    c("edit.list_lettered", "Lettered list", EDIT, None, Modification, "list_numbered"),
+    c("edit.list_roman", "Roman numbered list", EDIT, None, Modification, "list_numbered"),
     c("attachment.associate", "Attach as Associated File…", None, None, Modification, "paperclip"),
     c("edit.links_from_urls", "Create links from URLs", None, None, Modification, "link"),
     c("edit.remove_links", "Remove all links", None, None, Modification, "trash-2"),

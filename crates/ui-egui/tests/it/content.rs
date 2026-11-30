@@ -1732,6 +1732,30 @@ fn escape_closing_a_dialog_over_added_text_being_typed_keeps_the_typing() {
     assert!(open || added, "the typing stays");
 }
 
+/// The Lettered list and Roman numbered list commands act on the text being typed.
+#[test]
+fn the_list_commands_letter_and_number_typed_text() {
+    let mut h = harness();
+    assert!(h.execute("edit.text"));
+    h.run_steps(2);
+    let p = at(&h, 40.0, 300.0);
+    click(&mut h, p);
+    h.event(egui::Event::Text("Milk".into()));
+    h.run_steps(3);
+    let text = |h: &Harness<'static, PdfCraftApp>| h.state().views[0].session.content.draft.as_ref().map(|d| d.text.clone()).unwrap_or_default();
+    assert!(h.execute("edit.list_lettered"));
+    h.run_steps(3);
+    assert_eq!(text(&h), "a. Milk");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    h.event(egui::Event::Text("Eggs".into()));
+    h.run_steps(3);
+    assert_eq!(text(&h), "a. Milk\nb. Eggs");
+    assert!(h.execute("edit.list_roman"));
+    h.run_steps(3);
+    assert_eq!(text(&h), "i. Milk\nb. Eggs".replace("b.", "ii."));
+}
+
 /// Format text's list buttons while typing: Enter starts the next item, Enter on an empty one ends
 /// the list, and a button works from the keyboard.
 #[test]

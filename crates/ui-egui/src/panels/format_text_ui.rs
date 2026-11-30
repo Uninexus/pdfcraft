@@ -709,6 +709,23 @@ pub(crate) fn apply(ctx: &egui::Context, app: &mut PdfCraftApp, view: usize, tar
     }
 }
 
+/// The Lettered list and Roman numbered list commands: Format text's list buttons for the two
+/// kinds it has no button for, on the text being typed in the active view.
+pub(crate) fn toggle_typed_list(ctx: &egui::Context, app: &mut PdfCraftApp, kind: ListKind) {
+    let Some(view) = app.active else { return };
+    let Some(slot) = app.views.get_mut(view) else { return };
+    if let Some(draft) = slot.session.content.draft.as_mut() {
+        crate::edit_text_ui::toggle_list(ctx, &mut draft.text, &mut draft.selection, kind);
+        draft.focus = true;
+    } else if let Some(mut ed) = slot.session.line_editor.clone() {
+        ed.toggle_list(ctx, kind);
+        ed.focus = true;
+        app.apply_line_format(ctx, view, ed);
+    } else {
+        app.notify_tr("Type text first: click in a paragraph with Edit text, or add text");
+    }
+}
+
 /// The open paragraph's changes applied to its editor; whether anything changed, so the caller
 /// applies the paragraph.
 fn apply_paragraph(ctx: &egui::Context, app: &mut PdfCraftApp, ed: &mut LineEditor, changes: &[&FormatTextChange]) -> bool {
