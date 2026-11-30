@@ -2092,6 +2092,7 @@ fn pages_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mut egui::Ui) 
     let out = ui
         .push_id(view_key, |ui| {
             PageView::new(tl!("Pages"), &source, state, DataColor::new(paper))
+                .floating_scrollbars()
                 .navigation(navigation)
                 .border(border)
                 .pasteboard(surround)
