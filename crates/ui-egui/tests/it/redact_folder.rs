@@ -9,7 +9,7 @@ use craft::ui::dialog::dialog_id;
 use craft::ui::patterns::form_dialogs::{FieldValue, HostedParamDialog};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 #[test]
 fn a_folder_is_redacted_into_copies_and_the_report_names_what_was_not() {
@@ -57,4 +57,32 @@ fn a_folder_is_redacted_into_copies_and_the_report_names_what_was_not() {
     let said = shown_notice(&h).unwrap_or_default();
     assert!(said.contains("Redacted 1 file(s)") && said.contains("Not redacted: 1"), "{said}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The dialog takes a regular expression, and keeps Choose folders off while it can't be used.
+#[test]
+fn the_dialog_takes_a_regular_expression() {
+    let jobs = Arc::new(ManualJobs::new());
+    let files = Arc::new(ScriptedFiles::answering([]));
+    let app = crate::support::test_app(crate::support::host_with(jobs, files));
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = app;
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app
+    });
+    h.run_steps(4);
+    assert!(h.execute("redact.folder"));
+    h.run_steps(3);
+    let set = |h: &mut Harness<'_, pdfcraft_ui_egui::PdfCraftApp>, name: &str, value: &str| {
+        let dialog = h.state_mut().dialogs.get_mut_by_id::<HostedParamDialog>(dialog_id("redact.folder")).expect("open");
+        dialog.set_field(name, FieldValue::Text(value.into()));
+        h.run_steps(3);
+    };
+    set(&mut h, "mode", "regex");
+    set(&mut h, "regex", "(");
+    assert!(h.get_by_role_and_label(Role::Button, "Choose folders").accesskit_node().is_disabled());
+    h.get_by_label_contains("invalid or too complex regex");
+    set(&mut h, "regex", r"CV-\d+");
+    assert!(!h.get_by_role_and_label(Role::Button, "Choose folders").accesskit_node().is_disabled());
 }

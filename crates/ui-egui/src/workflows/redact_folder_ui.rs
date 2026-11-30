@@ -14,7 +14,7 @@ use craft::ui::dialog::{DialogResult, dialog_id};
 use craft::ui::patterns::form_dialogs::{DialogFields, HostedParamDialog, Param, ParamDialog, ParamKind};
 use craft::ui::runtime::env::Label;
 use pdfcraft_engine::redact_folder::{self, FileResult, Options, Outcome, Summary, Target};
-use pdfcraft_engine::{REDACT_PATTERNS, RedactPattern, redact_word_list};
+use pdfcraft_engine::{REDACT_PATTERNS, RedactPattern, RedactRegex, redact_word_list};
 
 use super::job_count::JobCount;
 use crate::PdfCraftApp;
@@ -41,7 +41,11 @@ pub struct RedactFolderRun {
 }
 
 fn params() -> Vec<Param> {
-    let modes = vec![("words".to_string(), tl!("Words or phrases").into()), ("pattern".to_string(), tl!("Pattern").into())];
+    let modes = vec![
+        ("words".to_string(), tl!("Words or phrases").into()),
+        ("pattern".to_string(), tl!("Pattern").into()),
+        ("regex".to_string(), tl!("Regular expression").into()),
+    ];
     let patterns = REDACT_PATTERNS.iter().map(|p| (p.id().to_string(), tl!(p.label()).into())).collect();
     vec![
         Param::new("mode", tl!("Redact"), ParamKind::radio(modes, Some("words".to_string()))),
@@ -49,6 +53,7 @@ fn params() -> Vec<Param> {
         Param::new("case", tl!("Case-sensitive"), ParamKind::bool(false)).visible_when("mode", "words"),
         Param::new("whole", tl!("Whole words only"), ParamKind::bool(false)).visible_when("mode", "words"),
         Param::new("pattern", tl!("Pattern"), ParamKind::choice(patterns, Some(RedactPattern::Ssn.id().to_string()))).visible_when("mode", "pattern"),
+        Param::new("regex", tl!("Regular expression"), ParamKind::text("")).visible_when("mode", "regex"),
         Param::new("subfolders", tl!("Include subfolders"), ParamKind::bool(true)),
         Param::new("overlay", tl!("Text over each redaction (optional)"), ParamKind::text("")),
         Param::new("hidden", tl!("Also remove hidden information from the copies"), ParamKind::bool(false)),
@@ -58,7 +63,9 @@ fn params() -> Vec<Param> {
 
 /// The request the fields describe, if they name something to look for.
 fn request(fields: &DialogFields) -> Option<RedactFolderRequest> {
-    let target = if fields.text("mode") == Some("pattern") {
+    let target = if fields.text("mode") == Some("regex") {
+        Target::Regex(RedactRegex::new(fields.text("regex").unwrap_or_default(), None).ok()?)
+    } else if fields.text("mode") == Some("pattern") {
         Target::Pattern(fields.text("pattern").and_then(RedactPattern::from_id).unwrap_or(RedactPattern::Ssn))
     } else {
         let words = redact_word_list(fields.text("words").unwrap_or_default());
@@ -234,13 +241,19 @@ impl PdfCraftApp {
         }
         let dialog = HostedParamDialog::new(ctx, KEY, DialogFields::new(), |fields| {
             let ready = request(fields).is_some();
+            // An expression that can't be used says why, where it is typed.
+            let refused = (fields.text("mode") == Some("regex"))
+                .then(|| fields.text("regex").unwrap_or_default())
+                .filter(|source| !source.is_empty())
+                .and_then(|source| RedactRegex::new(source, None).err())
+                .map(|e| e.to_string());
             ParamDialog::new(KEY, tl!("Redact files in a folder"), params())
                 .values(Bind::bound(fields))
                 .ok_label(Label::from(tl!("Choose folders")))
                 .ok_enabled(ready)
-                .footer_note(tl!(
+                .footer_note(refused.unwrap_or_else(|| tl!(
                     "Next you choose the folder with the PDFs, then a folder for the redacted copies. Originals are not changed. Redaction cannot be undone in the copies. Removing hidden information takes metadata, comments, attachments, bookmarks, hidden text and layers, links and scripts from the copies, and flattens form fields."
-                ))
+                ).to_string()))
         });
         crate::dialogs::host::open(self, dialog);
     }
