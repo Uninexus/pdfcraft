@@ -47,6 +47,28 @@ pub fn trim_kept_ends(text: &PageText, range: Range<usize>, first: usize, last: 
     (start < end).then_some(start..end)
 }
 
+/// Where page `page` (0-based) of `doc` draws pictures, as boxes in user space; `None` when that
+/// can't be told.
+pub fn picture_areas(doc: &crate::Document, page: usize) -> Option<Vec<[f64; 4]>> {
+    doc.editor.as_ref().and_then(|e| pdfcraft_edit::picture_areas(&e.cos, page))
+}
+
+/// The box around a quad: [x0, y0, x1, y1].
+pub(crate) fn bounds(q: &[f64; 8]) -> [f64; 4] {
+    let (xs, ys) = ([q[0], q[2], q[4], q[6]], [q[1], q[3], q[5], q[7]]);
+    let low = |v: [f64; 4]| v.into_iter().fold(f64::INFINITY, f64::min);
+    let high = |v: [f64; 4]| v.into_iter().fold(f64::NEG_INFINITY, f64::max);
+    [low(xs), low(ys), high(xs), high(ys)]
+}
+
+/// Whether a match with the boxes `quads` is on or over one of the page's `pictures` (see
+/// [`picture_areas`]), also when those are unknown. A picture's characters have no known places
+/// (an earlier text layer only estimates them): cutting the ends off such a match could leave
+/// more readable than was asked.
+pub fn on_a_picture(quads: &[[f64; 8]], pictures: Option<&[[f64; 4]]>) -> bool {
+    pictures.is_none_or(|areas| quads.iter().map(bounds).any(|q| areas.iter().any(|a| q[0] < a[2] && a[0] < q[2] && q[1] < a[3] && a[1] < q[3])))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
