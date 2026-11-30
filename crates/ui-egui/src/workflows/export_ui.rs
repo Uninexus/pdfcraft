@@ -332,19 +332,33 @@ impl PdfCraftApp {
         let dpi = self.export_draft.dpi;
         let format = self.export_draft.format;
         let min_side = self.export_draft.min_side;
-        let task = move |app: &mut Self, dir: PathBuf| app.submit_export(id, ExportTask_ { src, kind, dpi, format, min_side, pages, stem }, dir);
+        let task = ExportTask_ { src, kind, dpi, format, min_side, pages, stem, note: String::new() };
         // The web has no folder to pick: the files download.
         #[cfg(target_arch = "wasm32")]
-        task(self, PathBuf::new());
+        {
+            let _ = ctx;
+            self.submit_export(id, task, PathBuf::new());
+        }
         #[cfg(not(target_arch = "wasm32"))]
-        self.pick_first(PickRequest::folder("export.folder").title(tl!("Choose a folder for the exported files")), None, move |app, _, dir| {
-            task(app, dir)
-        });
+        {
+            // Scanned pages have no text until it is recognized, which waits for the folder.
+            let scanned = kind == ExportKind::Text
+                && self.ocr_draft.export_scans
+                && self.session.scan_ocr_job_for(id, &task.pages, self.ocr_draft.settings()).is_some();
+            let request = PickRequest::folder("export.folder").title(tl!("Choose a folder for the exported files"));
+            self.pick_first(request, None, move |app, ctx, dir| {
+                if scanned {
+                    app.export_scanned_text(ctx, id, TextExport { task, dir });
+                } else {
+                    app.submit_export(id, task, dir);
+                }
+            });
+        }
     }
 
     /// Submits the export of `task` into `dir` (empty on the web).
-    fn submit_export(&mut self, id: crate::DocId, task: ExportTask_, dir: PathBuf) {
-        let ExportTask_ { src, kind, dpi, format, min_side, pages, stem } = task;
+    pub(crate) fn submit_export(&mut self, id: crate::DocId, task: ExportTask_, dir: PathBuf) {
+        let ExportTask_ { src, kind, dpi, format, min_side, pages, stem, note } = task;
         let count = Arc::new(JobCount::default());
         let job_count = count.clone();
         let host = self.host.clone(); // PLAN: assumed `PdfCraftApp::host: Arc<Host>` (pdf-hub-w1)
@@ -355,7 +369,8 @@ impl PdfCraftApp {
             let sink = |name: &str, bytes: Vec<u8>| {
                 host.files().write(&dir.join(name), &bytes, WriteIntent::SaveAs).map(|_| ()).map_err(|e| format!("{name}: {e}"))
             };
-            let msg = run(ExportTask { src, kind, dpi, format, min_side, pages, stem, status: &job_count, lang }, sink);
+            let mut msg = run(ExportTask { src, kind, dpi, format, min_side, pages, stem, status: &job_count, lang }, sink);
+            msg.push_str(&note);
 
             if shown.is_empty() { msg } else { crate::i18n::fmt(tl!("{msg} to {dir}"), &[("msg", &msg), ("dir", &shown)]) }
         });
@@ -383,12 +398,20 @@ impl PdfCraftApp {
 }
 
 /// What the folder pick carries to the job: the export without its status and language.
-struct ExportTask_ {
-    src: ExportSource,
-    kind: ExportKind,
-    dpi: f64,
-    format: ImageFormat,
-    min_side: u32,
-    pages: Vec<usize>,
-    stem: String,
+pub(crate) struct ExportTask_ {
+    pub(crate) src: ExportSource,
+    pub(crate) kind: ExportKind,
+    pub(crate) dpi: f64,
+    pub(crate) format: ImageFormat,
+    pub(crate) min_side: u32,
+    pub(crate) pages: Vec<usize>,
+    pub(crate) stem: String,
+    /// Added to the notice when the export is done.
+    pub(crate) note: String,
+}
+
+/// A text export waiting for the text of its scanned pages, and the folder it goes to.
+pub struct TextExport {
+    pub(crate) task: ExportTask_,
+    pub(crate) dir: PathBuf,
 }

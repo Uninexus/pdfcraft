@@ -1353,6 +1353,37 @@ impl Automation {
         self.apply(a, edit)
     }
 
+    /// `doc_export_text`: scanned pages are read first, as the app does, unless
+    /// `recognize_scans` is false. The document does not change.
+    fn export_text(&self, a: &Args, pages: &[usize], path: &std::path::Path) -> Result<Value> {
+        let id = self.doc_to_copy(a)?.id;
+        let mut unread = None;
+        let mut found = Vec::new();
+        let mut recognized = None;
+        if a.opt_bool("recognize_scans")?.unwrap_or(true)
+            && let Some(job) = self.session.scan_ocr_job_for(id, pages, pdfcraft_engine::ocr::OcrSettings::default())
+        {
+            match pdfcraft_engine::ocr::recognizers(&job.settings) {
+                Ok(recognizers) => {
+                    found = job.run(&recognizers, |_, _| true);
+                    recognized = Some(found.iter().map(|p| p.words.len()).sum::<usize>());
+                }
+                Err(why) => unread = Some(why),
+            }
+        }
+        let source = self.doc_to_copy(a)?.export_source_with_ocr(&found).map_err(failed)?;
+        let text = pdfcraft_engine::export::Exporter::from_source(source).text_of(pages).map_err(failed)?;
+        write_atomic(path, text.as_bytes())?;
+        let mut out = json!({ "path": path.to_string_lossy(), "pages": pages.len(), "bytes": text.len() });
+        if let Some(words) = recognized {
+            out["recognized_words"] = json!(words);
+        }
+        if let Some(why) = unread {
+            out["warnings"] = json!([format!("scanned pages were not recognized, so their words are missing from the export: {why}")]);
+        }
+        Ok(out)
+    }
+
     pub(crate) fn export(&mut self, tool: &str, a: &Args) -> Result<Value> {
         let doc = self.doc_to_copy(a)?;
         let pages = match a.opt_ints("pages")? {
@@ -1360,13 +1391,11 @@ impl Automation {
             None => (0..doc.info.pages.len()).collect(),
         };
         let stem = doc.name.trim_end_matches(".pdf").trim_end_matches(".PDF").to_string();
-        let mut ex = pdfcraft_engine::export::Exporter::new(doc);
         if tool == "doc_export_text" {
             let path = self.resolve(a.str("path")?, true)?;
-            let text = ex.text_of(&pages).map_err(failed)?;
-            write_atomic(&path, text.as_bytes())?;
-            return Ok(json!({ "path": path.to_string_lossy(), "pages": pages.len(), "bytes": text.len() }));
+            return self.export_text(a, &pages, &path);
         }
+        let mut ex = pdfcraft_engine::export::Exporter::new(doc);
         let folder = self.resolve(a.str("folder")?, true)?;
         // min_size is read before the folder is made.
         if tool == "doc_export_all_images" {

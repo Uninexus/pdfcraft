@@ -19,6 +19,7 @@ use super::job_count::JobCount;
 // PLAN: assumed `crate::notices::{set_progress, end_progress, ProgressKey, ProgressNotice}` from pdf-chrome-w19 (free functions taking the app).
 use crate::PdfCraftApp;
 use crate::compare_ui::{CompareRequest, CompareScans};
+use crate::export_ui::TextExport;
 use crate::notices::{self, ProgressKey, ProgressNotice};
 
 /// Which pages to read.
@@ -217,6 +218,8 @@ pub enum Waiting {
     Export(ScanExport),
     /// Compare Files: read along with the compared documents' own text.
     Compare(Box<CompareRun>),
+    /// Export to text: written to the files, then dropped.
+    Text(Box<TextExport>),
 }
 
 /// A comparison waiting for the text of its documents' scanned pages.
@@ -774,6 +777,53 @@ impl PdfCraftApp {
         self.run_ocr_job(ctx, id, job, settings, count, guard, None, false, Some(Waiting::Export(target)));
     }
 
+    /// Export to text with scanned pages among those chosen: they are read first, in the
+    /// background with progress and a Cancel, and the document does not change.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn export_scanned_text(&mut self, ctx: &egui::Context, id: DocId, mut export: TextExport) {
+        let settings = self.ocr_draft.settings();
+        let busy = self.ocr_run.is_some() || self.ocr_batch_running();
+        let why = if busy { Some(tl!("Text is already being recognized.").to_string()) } else { engine_unavailable_text(settings.engine) };
+        let job = match why {
+            None => self.session.scan_ocr_job_for(id, &export.task.pages, settings),
+            Some(why) => {
+                export.task.note = format!(". {}", crate::i18n::fmt(tl!("Exported without recognizing the scanned pages: {why}"), &[("why", &why)]));
+                None
+            }
+        };
+        let Some(job) = job else {
+            return self.submit_export(id, export.task, export.dir);
+        };
+        let (settings, guard) = (job.settings.clone(), job.guard.clone());
+        let count = Arc::new(JobCount::default());
+        count.set(0, job.pages.len());
+        self.run_ocr_job(ctx, id, job, settings, count, guard, None, false, Some(Waiting::Text(Box::new(export))));
+    }
+
+    /// The recognition a text export waited for has ended: export with the words, unless it was
+    /// cancelled or the document changed under it.
+    fn land_text_export(&mut self, doc: DocId, guard: &OcrGuard, mut export: TextExport, cancelled: bool, result: Result<Vec<OcrPage>, String>) {
+        if cancelled {
+            self.notify_tr("Export cancelled");
+            return;
+        }
+        let found = match result {
+            Ok(found) => found,
+            Err(e) => return self.notify_error(e),
+        };
+        if let Some(why) = self.session.stale_reason(guard) {
+            return self.notify_error(why);
+        }
+        match self.session.get(doc).map(|d| d.export_source_with_ocr(&found)) {
+            Some(Ok(source)) => {
+                export.task.src = source;
+                self.submit_export(doc, export.task, export.dir);
+            }
+            Some(Err(e)) => self.notify_error(e),
+            None => {}
+        }
+    }
+
     /// Compare Files on documents with scanned pages: they are read first, in the background with
     /// progress and a Cancel, and neither document changes. Without an engine, or while another
     /// recognition runs, the files are compared without that text and the notice says why.
@@ -1178,6 +1228,7 @@ impl PdfCraftApp {
         match self.ocr_run.take().and_then(|run| run.waiting) {
             Some(Waiting::Export(target)) => return self.land_export(doc, &guard, &target, count.cancelled(), result),
             Some(Waiting::Compare(run)) => return self.land_compare(ctx, *run, count.cancelled(), result),
+            Some(Waiting::Text(export)) => return self.land_text_export(doc, &guard, *export, count.cancelled(), result),
             None => {}
         }
         self.land_ocr(ctx, doc, guard, auto, editable, result);
@@ -1828,6 +1879,48 @@ mod tests {
         app.apply_edit(&egui::Context::default(), Edit::RotatePages { pages: vec![0], degrees: 90 });
         app.land_export(id, &guard, &target, false, found());
         assert!(!path.exists(), "the pages the words were read from have changed");
+    }
+
+    /// A text export that waited for a scan holds the recognized words; a cancelled or stale one
+    /// writes nothing, and the document is not changed.
+    #[test]
+    fn a_text_export_takes_the_words_recognized_on_a_scan() {
+        let mut app = PdfCraftApp::for_unit_tests();
+        app.open_bytes(&egui::Context::default(), "doc.pdf", None, scan()).unwrap();
+        let id = app.active_ids().unwrap().1;
+        // A word on the page (the picture is a few points a side).
+        let info = &app.session.get(id).unwrap().info.pages[0];
+        let (w, h) = (f64::from(info.width), f64::from(info.height));
+        let mut page = one_word_page(Some(90.0), Vec::new());
+        let word = &mut page.words[0];
+        (word.origin, word.across, word.up) = ([w * 0.1, h * 0.4], [w * 0.8, 0.0], [0.0, h * 0.2]);
+        let found = [page];
+        let source = app.session.get(id).unwrap().export_source_with_ocr(&found).unwrap();
+        let text = pdfcraft_engine::export::Exporter::from_source(source).text_of(&[0]).unwrap();
+        assert!(text.contains("scanned"), "{text:?}");
+        assert_eq!(app.session.get(id).unwrap().can_undo(), None, "the document is not changed");
+
+        let export = |app: &PdfCraftApp| TextExport {
+            task: crate::export_ui::ExportTask_ {
+                src: app.session.get(id).unwrap().export_source(),
+                kind: crate::export_ui::ExportKind::Text,
+                dpi: 72.0,
+                format: pdfcraft_engine::export::ImageFormat::Png,
+                min_side: 0,
+                pages: vec![0],
+                stem: "doc".into(),
+                note: String::new(),
+            },
+            dir: std::env::temp_dir(),
+        };
+        let guard = app.session.ocr_guard(id).unwrap();
+        let waiting = export(&app);
+        app.land_text_export(id, &guard, waiting, true, Ok(found.to_vec()));
+        assert!(app.export_status.is_none(), "cancelled: nothing is exported");
+        app.apply_edit(&egui::Context::default(), Edit::RotatePages { pages: vec![0], degrees: 90 });
+        let waiting = export(&app);
+        app.land_text_export(id, &guard, waiting, false, Ok(found.to_vec()));
+        assert!(app.export_status.is_none(), "the pages the words were read from have changed");
     }
 
     /// A comparison that waited for a scan compares its recognized words with the other file's

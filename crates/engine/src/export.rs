@@ -79,6 +79,22 @@ impl Document {
             sizes: self.info.pages.iter().map(|p| (p.width, p.height)).collect(),
         }
     }
+
+    /// [`Self::export_source`] with the words `found` on scanned pages (what
+    /// [`Session::scan_ocr_job`](crate::Session::scan_ocr_job) read), for a text export. They are
+    /// added to a copy: the document does not change.
+    pub fn export_source_with_ocr(&self, found: &[crate::ocr::OcrPage]) -> Result<ExportSource, String> {
+        let mut words = found.iter().filter(|p| !p.words.is_empty()).peekable();
+        if words.peek().is_none() {
+            return Ok(self.export_source());
+        }
+        let mut cos = self.editor.as_ref().ok_or("this document can't be read for export")?.cos.clone();
+        for page in words {
+            crate::ocr::layer::add_text(&mut cos, page.page, &page.words).map_err(|e| e.to_string())?;
+        }
+        let bytes = pdfcraft_cos::write_incremental(&cos, &pdfcraft_cos::SaveOptions::default()).map_err(|e| e.to_string())?;
+        Ok(ExportSource { bytes: std::sync::Arc::new(bytes), ..self.export_source() })
+    }
 }
 
 /// Export all images: the images `pages` (0-based) use, each once, skipping those under
