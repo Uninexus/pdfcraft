@@ -15,7 +15,7 @@ use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, HostedParamDia
 use craft::ui::runtime::env::Label;
 use pdfcraft_engine::redact_folder::{self, FileResult, Options, Outcome, Summary, Target};
 use pdfcraft_engine::redact_keep::KEEP_MAX;
-use pdfcraft_engine::{REDACT_PATTERNS, RedactPattern, RedactRegex, redact_word_list};
+use pdfcraft_engine::{REDACT_PATTERNS, REDACTION_CODE_SETS, RedactPattern, RedactRegex, RedactionCodeSet, redact_word_list};
 
 use super::job_count::JobCount;
 use crate::PdfCraftApp;
@@ -52,6 +52,23 @@ fn kept(fields: &DialogFields, key: &str) -> usize {
     fields.int(key).map_or(0, |n| usize::try_from(n.max(0)).map_or(0, |n| n.min(KEEP_MAX)))
 }
 
+/// The field of the `i`th code of `set`.
+fn code_key(set: RedactionCodeSet, i: usize) -> String {
+    format!("code:{}:{i}", set.id)
+}
+
+/// The overlay text the fields give: what is typed, or the ticked codes of the chosen set, as
+/// Redaction Tool Properties writes them. `None` when codes are asked for and none is ticked.
+fn overlay_text(fields: &DialogFields) -> Option<String> {
+    if fields.text("overlay_source") != Some("code") {
+        return Some(fields.text("overlay").unwrap_or_default().trim().to_string());
+    }
+    let set = fields.text("code_set").and_then(RedactionCodeSet::from_id)?;
+    let ticked = set.codes.iter().enumerate().filter(|(i, _)| fields.bool(&code_key(set, *i)) == Some(true));
+    let picked: Vec<&str> = ticked.map(|(_, code)| *code).collect();
+    set.overlay(&picked).ok().filter(|text| !text.is_empty())
+}
+
 fn params(fields: &DialogFields) -> Vec<Param> {
     let modes = vec![
         ("words".to_string(), tl!("Words or phrases").into()),
@@ -65,7 +82,15 @@ fn params(fields: &DialogFields) -> Vec<Param> {
             .enabled_when_in("mode", [FieldValue::Text("pattern".into()), FieldValue::Text("regex".into())])
     };
     let keeping = kept(fields, "keep_first") > 0 || kept(fields, "keep_last") > 0;
-    vec![
+    let sources = vec![("text".to_string(), tl!("Custom text:").into()), ("code".to_string(), tl!("Redaction code:").into())];
+    let sets = REDACTION_CODE_SETS.iter().map(|s| (s.id.to_string(), s.name.into())).collect();
+    // One tick box per code, shown for the chosen set only.
+    let codes = REDACTION_CODE_SETS.iter().flat_map(|&set| {
+        set.codes.iter().enumerate().map(move |(i, &code)| {
+            Param::new(code_key(set, i), code, ParamKind::bool(false)).visible_when("overlay_source", "code").visible_when("code_set", set.id)
+        })
+    });
+    let mut rows = vec![
         Param::new("mode", tl!("Redact"), ParamKind::radio(modes, Some("words".to_string()))),
         Param::new("words", tl!("Words or phrases, one per line"), ParamKind::text("")).multiline(4).visible_when("mode", "words"),
         Param::new("case", tl!("Case-sensitive"), ParamKind::bool(false)).visible_when("mode", "words"),
@@ -82,10 +107,17 @@ fn params(fields: &DialogFields) -> Vec<Param> {
         .full_width()
         .shown(keeping),
         Param::new("subfolders", tl!("Include subfolders"), ParamKind::bool(true)),
-        Param::new("overlay", tl!("Text over each redaction (optional)"), ParamKind::text("")),
+        Param::new("overlay_source", tl!("Overlay text source"), ParamKind::radio(sources, Some("text".to_string()))),
+        Param::new("overlay", tl!("Text over each redaction (optional)"), ParamKind::text("")).visible_when("overlay_source", "text"),
+        Param::new("code_set", tl!("Code set"), ParamKind::choice(sets, Some(REDACTION_CODE_SETS[0].id.to_string())))
+            .visible_when("overlay_source", "code"),
+    ];
+    rows.extend(codes);
+    rows.extend([
         Param::new("hidden", tl!("Also remove hidden information from the copies"), ParamKind::bool(false)),
         Param::new("scans", tl!("Search scanned pages by text recognition"), ParamKind::bool(true)),
-    ]
+    ]);
+    rows
 }
 
 /// The request the fields describe, if they name something to look for.
@@ -106,7 +138,7 @@ fn request(fields: &DialogFields) -> Option<RedactFolderRequest> {
         recursive: fields.bool("subfolders").unwrap_or(true),
         remove_hidden: fields.bool("hidden").unwrap_or(false),
         recognize_scans: fields.bool("scans").unwrap_or(true),
-        overlay: fields.text("overlay").unwrap_or_default().trim().to_string(),
+        overlay: overlay_text(fields)?,
         keep_first: kept(fields, "keep_first"),
         keep_last: kept(fields, "keep_last"),
     })
@@ -325,7 +357,9 @@ impl PdfCraftApp {
                 .then(|| fields.text("regex").unwrap_or_default())
                 .filter(|source| !source.is_empty())
                 .and_then(|source| RedactRegex::new(source, None).err())
-                .map(|e| e.to_string());
+                .map(|e| e.to_string())
+                // Codes asked for and none ticked: say why Choose folders is off.
+                .or_else(|| overlay_text(fields).is_none().then(|| tl!("Tick at least one redaction code.").to_string()));
             ParamDialog::new(KEY, tl!("Redact files in a folder"), params(fields))
                 .values(Bind::bound(fields))
                 .ok_label(Label::from(tl!("Choose folders")))

@@ -17658,6 +17658,42 @@ fn redact_folder_keeps_the_ends_of_a_match() {
     assert!(!dir.join("never").exists());
 }
 
+/// Codes of a built-in set become the text over a folder run's redactions, checked as
+/// `redact_mark` checks them.
+#[test]
+fn redact_folder_takes_redaction_codes() {
+    let dir = workdir("redact-folder-codes");
+    let mut a = auto(&dir);
+    std::fs::create_dir_all(dir.join("in")).unwrap();
+    std::fs::copy(dir.join("a.pdf"), dir.join("in").join("a.pdf")).unwrap();
+    let with = |extra: Value| {
+        let mut args = json!({ "folder": "in", "out": "out", "words": ["Page"] });
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        args
+    };
+    for bad in [
+        json!({ "code_set": "foia" }),
+        json!({ "code_set": "foia", "codes": [] }),
+        json!({ "code_set": "foia", "codes": ["(k)(1)"] }),
+        json!({ "code_set": "gdpr", "codes": ["(b)(6)"] }),
+        json!({ "codes": ["(b)(6)"] }),
+        json!({ "code_set": "foia", "codes": ["(b)(6)"], "overlay": "x" }),
+        json!({ "codes": ["(b)(6)"], "overlay": "x" }),
+    ] {
+        assert!(matches!(a.call("redact_folder", &with(bad.clone())), Err(ToolError::InvalidArgs(_))), "{bad}");
+    }
+    // A code that repeats what is being redacted is refused, as typed text is.
+    let mut echo = with(json!({ "code_set": "foia", "codes": ["(b)(6)"] }));
+    echo["words"] = json!(["(b)"]);
+    assert!(a.call("redact_folder", &echo).is_err() && !dir.join("out").exists());
+    ok(&mut a, "redact_folder", with(json!({ "code_set": "foia", "codes": ["(b)(7)(C)", "(b)(6)"] })));
+    let copy = ok(&mut a, "doc_open", json!({ "path": "out/a_Redacted.pdf" }))["doc"].as_u64().unwrap();
+    let said = page_text(&mut a, copy).join(" ");
+    assert!(said.contains("(b)(6), (b)(7)(C)"), "{said}");
+}
+
 /// Security policies through the tools: save, list without any password, protect with one, delete.
 #[test]
 fn security_policies_through_tools() {

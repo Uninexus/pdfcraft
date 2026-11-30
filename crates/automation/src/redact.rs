@@ -12,13 +12,13 @@ use crate::comments::parse_color;
 use crate::{Args, Automation, Result, ToolError, failed};
 
 /// User text echoed in an error: quoted, at most 64 characters.
-fn shown(s: &str) -> String {
+pub(crate) fn shown(s: &str) -> String {
     let head: String = s.chars().take(64).collect();
     if head.len() < s.len() { format!("{head:?}…") } else { format!("{head:?}") }
 }
 
 /// The allowed codes for an error: the first 20, then how many more.
-fn allowed_codes<S: AsRef<str>>(codes: &[S]) -> String {
+pub(crate) fn allowed_codes<S: AsRef<str>>(codes: &[S]) -> String {
     let head: Vec<&str> = codes.iter().take(20).map(AsRef::as_ref).collect();
     match codes.len().saturating_sub(20) {
         0 => head.join(", "),
