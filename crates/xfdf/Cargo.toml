@@ -9,7 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-craft-xfdf = { git = "https://github.com/Uninexus/craft-libs", rev = "5eb56bbb576df3aa8ea4ad0efd6752853ee6e72f", version = "0.1.0" }
+craft-xfdf = { git = "https://github.com/Uninexus/craft-libs", rev = "606b5aeffba7ec3e87bbeee581bf7d4870db14aa", version = "0.1.0" }
 pdfcraft-cos = { workspace = true }
 pdfcraft-annot = { workspace = true }
 pdfcraft-forms = { workspace = true }

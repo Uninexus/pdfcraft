@@ -1,5 +1,5 @@
-//! Issue #295: quick clicks on text widen the selection, as in Acrobat: two clicks select a
-//! word, three the line, four all the text on the page.
+//! Issue #295: quick clicks on text widen the selection: two clicks select a word, three the
+//! line, four the paragraph, five all the text on the page.
 
 use egui::{Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, TouchPhase};
 use egui_kittest::Harness;
@@ -141,6 +141,26 @@ fn text_back(h: &mut Harness<'static, PdfCraftApp>, g: usize) {
         h.run_steps(1);
     }
     panic!("the text layer did not come back within the multi-click window");
+}
+
+/// Two clicks copy the word, three the line, four the paragraph, five all the text on the page.
+#[test]
+fn quick_clicks_copy_the_word_the_line_the_paragraph_or_the_page() {
+    let clipboard = RecordingClipboard::default();
+    let content = "BT /F1 14 Tf 20 150 Td (The quick brown fox) Tj 0 -18 Td (jumps over the dog) Tj 0 -54 Td (Another paragraph) Tj ET";
+    let (mut h, at) = harness_clip(text_pdf(content), clipboard.clone(), readable_zoom);
+    let paragraph = "The quick brown fox\njumps over the dog";
+    let page = format!("{paragraph}\nAnother paragraph");
+    for (clicks, want) in [(2, "quick"), (3, "The quick brown fox"), (4, paragraph), (5, page.as_str())] {
+        // Past the multi-click window, so these clicks start a run of their own.
+        h.run_steps(60);
+        for _ in 0..clicks {
+            click(&mut h, at);
+        }
+        assert!(h.execute("edit.copy"));
+        h.step();
+        assert_eq!(clipboard.copied().as_deref(), Some(want), "{clicks} quick clicks");
+    }
 }
 
 /// Review of #5017: with a markup tool, a third quick press after a double-click starts over
