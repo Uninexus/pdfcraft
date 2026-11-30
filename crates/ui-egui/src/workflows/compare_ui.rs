@@ -18,7 +18,8 @@ use craft::ui::primitives::IconSpec;
 use craft::ui::style::DataColor;
 use egui::Color32;
 use pdfcraft_engine::DocId;
-use pdfcraft_engine::compare::{ChangeKinds, Comparison, Kind, PageRange, WordOptions};
+use pdfcraft_engine::compare::{ChangeKinds, Comparison, Kind, PageRange, ScanText, WordOptions};
+use pdfcraft_engine::ocr::OcrGuard;
 
 use crate::{PdfCraftApp, RightPanel};
 
@@ -52,6 +53,27 @@ pub struct CompareState {
     pub kinds: ChangeKinds,
     /// The word differences the comparison left out (the dialog's Ignore checkboxes). Mark as
     /// comments and the report run with the same ones, so they match the list.
+    pub options: WordOptions,
+    /// The text recognized on scanned pages, when the comparison read any.
+    pub scans: Option<CompareScans>,
+}
+
+/// Text recognized on the compared documents' scanned pages, and what each document was like
+/// when it was read: the words stand only while it still is.
+#[derive(Clone)]
+pub struct CompareScans {
+    pub text: ScanText,
+    pub old: OcrGuard,
+    pub new: OcrGuard,
+}
+
+/// What a comparison was asked for, kept while scanned pages are being read.
+#[derive(Clone, Copy)]
+pub struct CompareRequest {
+    pub old: DocId,
+    pub new: DocId,
+    pub old_range: Option<PageRange>,
+    pub new_range: Option<PageRange>,
     pub options: WordOptions,
 }
 
@@ -98,6 +120,7 @@ pub(crate) fn open_compare_dialog(app: &mut PdfCraftApp, ctx: &egui::Context) {
     for (key, on) in kind_values(app.compare_kinds) {
         fields.set(key, on);
     }
+    fields.set(RECOGNIZE_SCANS, app.compare_recognize_scans);
     fields.set(IGNORE_CASE, app.compare_ignore_case);
     fields.set(IGNORE_PUNCTUATION, app.compare_ignore_punctuation);
     // Passed inline: a closure made apart from the call gets one lifetime for its argument and result.
@@ -108,7 +131,7 @@ pub(crate) fn open_compare_dialog(app: &mut PdfCraftApp, ctx: &egui::Context) {
         let problems = range_messages(errors);
         let kinds = kinds_of(fields);
         let options = others.iter().map(|(key, name, _)| (key.clone(), name.clone().into())).collect();
-        let params = vec![
+        let mut params = vec![
             Param::new("old", tl!("Old file:").to_string(), ParamKind::choice(options, chosen.clone())),
             Param::new("old_pages", tl!("Old file pages:").to_string(), ParamKind::text(String::new()))
                 .hint(whole_document_hint(old_count, tl!("Choose the old file first"))),
@@ -123,6 +146,11 @@ pub(crate) fn open_compare_dialog(app: &mut PdfCraftApp, ctx: &egui::Context) {
             Param::new(IGNORE_CASE, tl!("Letter case").to_string(), ParamKind::bool(false)),
             Param::new(IGNORE_PUNCTUATION, tl!("Punctuation").to_string(), ParamKind::bool(false)),
         ];
+        // The web build does not read scans here.
+        if cfg!(not(target_arch = "wasm32")) {
+            let scans = Param::new(RECOGNIZE_SCANS, tl!("Recognize text in scanned pages").to_string(), ParamKind::bool(true));
+            params.insert(4, scans);
+        }
         let reason = match problems.first() {
             Some(problem) => problem.clone(),
             None if chosen.is_none() => tl!("Open the older version first").to_string(),
@@ -161,6 +189,9 @@ pub(crate) fn open_compare_dialog(app: &mut PdfCraftApp, ctx: &egui::Context) {
 /// The dialog's keys of the four kinds of change, in the order of [`ChangeKinds::NAMES`].
 const KIND_KEYS: [&str; 4] = ["kind_replaced", "kind_inserted", "kind_deleted", "kind_visual"];
 
+/// The dialog's key of the check box that reads scanned pages.
+const RECOGNIZE_SCANS: &str = "recognize_scans";
+
 /// The dialog's keys of the two Ignore checkboxes.
 const IGNORE_CASE: &str = "ignore_case";
 const IGNORE_PUNCTUATION: &str = "ignore_punctuation";
@@ -183,12 +214,13 @@ pub(crate) fn pass(app: &mut PdfCraftApp, ctx: &egui::Context) {
     let Some(old) = app.views.iter().map(|v| v.id).find(|id| option_key(*id) == chosen) else { return };
     app.compare_old = Some(old);
     app.compare_kinds = kinds_of(&result.fields);
+    app.compare_recognize_scans = result.fields.bool(RECOGNIZE_SCANS).unwrap_or(app.compare_recognize_scans);
     app.compare_ignore_case = result.fields.bool(IGNORE_CASE).unwrap_or(false);
     app.compare_ignore_punctuation = result.fields.bool(IGNORE_PUNCTUATION).unwrap_or(false);
     app.compare_old_pages = result.fields.text("old_pages").unwrap_or_default().to_owned();
     app.compare_pages = result.fields.text("pages").unwrap_or_default().to_owned();
     app.compare_fields_for = app.active_ids().map(|(_, new)| (new, Some(old)));
-    app.run_compare(ctx);
+    app.start_compare(ctx);
 }
 
 /// The text a change shows in the list.
@@ -260,6 +292,9 @@ pub(crate) fn panel(ui: &mut egui::Ui, state: &Option<CompareState>, id: DocId) 
         Segmented::new(tl!("Layout").to_string(), Bind::bound(&mut side), &entries).show(ui);
         if side != s.side_by_side {
             action = Some(PanelAction::SideBySide(side));
+        }
+        if s.scans.is_some() {
+            Text::new(tl!("Text on scanned pages was read by text recognition, which can misread.").to_string()).shade(Shade::Muted).show(ui);
         }
         Row::new().show(ui, |ui, _| {
             // With no kind ticked there is nothing to mark or report.
@@ -423,16 +458,50 @@ impl PdfCraftApp {
         }
     }
 
-    /// Compare the chosen older document with the active one and show the differences.
-    pub fn run_compare(&mut self, ctx: &egui::Context) {
-        let Some((i, new)) = self.active_ids() else { return };
-        let Some(old) = self.compare_old else { return };
+    /// The comparison of the chosen older document with the active one, as set up now.
+    fn compare_request(&mut self) -> Option<CompareRequest> {
+        let (_, new) = self.active_ids()?;
+        let old = self.compare_old?;
         let (old_range, new_range) = match ranges(self, old, new) {
             Ok(ranges) => ranges,
-            Err(message) => return self.notify_error(message),
+            Err(message) => {
+                self.notify_error(message);
+                return None;
+            }
         };
         let options = WordOptions { ignore_case: self.compare_ignore_case, ignore_punctuation: self.compare_ignore_punctuation };
-        match self.session.compare_in_options(old, new, old_range, new_range, options) {
+        Some(CompareRequest { old, new, old_range, new_range, options })
+    }
+
+    /// Compare the chosen older document with the active one and show the differences, reading
+    /// only the text the documents have.
+    pub fn run_compare(&mut self, ctx: &egui::Context) {
+        if let Some(request) = self.compare_request() {
+            self.finish_compare(ctx, request, None);
+        }
+    }
+
+    /// The Compare Files dialog's OK: as [`Self::run_compare`], but scanned pages are read first
+    /// (in the background) unless that was turned off.
+    pub(crate) fn start_compare(&mut self, ctx: &egui::Context) {
+        let Some(request) = self.compare_request() else { return };
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.compare_recognize_scans {
+            return self.compare_scanned(ctx, request);
+        }
+        self.finish_compare(ctx, request, None);
+    }
+
+    /// Show the comparison `request` asks for, with the words of `scans` read as well.
+    pub(crate) fn finish_compare(&mut self, ctx: &egui::Context, request: CompareRequest, scans: Option<CompareScans>) {
+        let CompareRequest { old, new, old_range, new_range, options } = request;
+        // The tab may have changed while the pages were being read.
+        let Some(i) = self.views.iter().position(|v| v.id == new) else { return };
+        self.active = Some(i);
+        self.combine_tab.focused = false;
+        let none = ScanText::default();
+        let text = scans.as_ref().map_or(&none, |s| &s.text);
+        match self.session.compare_in_scans(old, new, old_range, new_range, options, text) {
             Ok(result) => {
                 // The pages of the two ranges are paired by position, as `doc_compare` does.
                 let visual = self.session.compare_visual_in(old, new, 72.0, old_range, new_range).unwrap_or_default();
@@ -451,6 +520,7 @@ impl PdfCraftApp {
                     views: Default::default(),
                     kinds: self.compare_kinds,
                     options,
+                    scans,
                 });
                 self.shade_compare(i);
                 self.set_right(Some(RightPanel::Compare));
@@ -469,6 +539,15 @@ impl PdfCraftApp {
     pub(crate) fn compare_action(&mut self, ctx: &egui::Context, index: usize, a: PanelAction) {
         let Some(s) = self.compare.as_mut() else { return };
         let (old, new, old_range, new_range, kinds, options) = (s.old, s.new, s.old_range, s.new_range, s.kinds, s.options);
+        // Mark and Report read the files again, so they need the words recognized on scans, which
+        // stand only while both files are what was read.
+        let scans = s.scans.as_ref().filter(|_| matches!(a, PanelAction::Mark | PanelAction::Report)).cloned();
+        if let Some(scans) = &scans
+            && self.session.stale_reason(&scans.old).or_else(|| self.session.stale_reason(&scans.new)).is_some()
+        {
+            return self.notify_tr("The files changed since they were compared. Compare them again.");
+        }
+        let scans = scans.map(|s| s.text);
         match a {
             PanelAction::Select(i) => {
                 s.selected = Some(i);
@@ -493,29 +572,38 @@ impl PdfCraftApp {
                 s.kinds = shown;
                 self.shade_compare(index);
             }
-            PanelAction::Mark => match self.session.mark_differences_in_options(old, new, old_range, new_range, kinds, options) {
-                Ok(n) => {
-                    if let Some(info) = self.session.get(new).map(|d| d.info.clone()) {
-                        self.views[index].document_changed(ctx, &info);
+            PanelAction::Mark => {
+                match self.session.mark_differences_in_scans(old, new, (old_range, new_range), kinds, options, &scans.unwrap_or_default()) {
+                    Ok(n) => {
+                        // The comments are our own change: the words read from the scans still stand.
+                        let guard = self.session.ocr_guard(new);
+                        if let (Some(guard), Some(scans)) = (guard, self.compare.as_mut().and_then(|s| s.scans.as_mut())) {
+                            scans.new = guard;
+                        }
+                        if let Some(info) = self.session.get(new).map(|d| d.info.clone()) {
+                            self.views[index].document_changed(ctx, &info);
+                        }
+                        self.notify(if n == 0 && !(kinds.replaced || kinds.inserted || kinds.deleted) {
+                            tl!("No comments added: visual differences are shaded, not marked as comments").to_string()
+                        } else if n == 1 {
+                            tl!("Added 1 comment").to_string()
+                        } else {
+                            crate::i18n::fmt(tl!("Added {n} comments"), &[("n", &n.to_string())])
+                        });
                     }
-                    self.notify(if n == 0 && !(kinds.replaced || kinds.inserted || kinds.deleted) {
-                        tl!("No comments added: visual differences are shaded, not marked as comments").to_string()
-                    } else if n == 1 {
-                        tl!("Added 1 comment").to_string()
-                    } else {
-                        crate::i18n::fmt(tl!("Added {n} comments"), &[("n", &n.to_string())])
-                    });
+                    Err(e) => self.notify_error(e),
                 }
-                Err(e) => self.notify_error(e),
-            },
-            PanelAction::Report => match self.session.compare_report_in_options(old, new, old_range, new_range, kinds, options) {
-                Ok(bytes) => {
-                    if let Err(e) = self.open_bytes(ctx, "Compare Report.pdf", None, bytes.to_vec()) {
-                        self.notify_error(e);
+            }
+            PanelAction::Report => {
+                match self.session.compare_report_in_scans(old, new, (old_range, new_range), kinds, options, &scans.unwrap_or_default()) {
+                    Ok(bytes) => {
+                        if let Err(e) = self.open_bytes(ctx, "Compare Report.pdf", None, bytes.to_vec()) {
+                            self.notify_error(e);
+                        }
                     }
+                    Err(e) => self.notify_error(e),
                 }
-                Err(e) => self.notify_error(e),
-            },
+            }
             PanelAction::Clear => {
                 self.compare = None;
                 self.views[index].session.compare_marks.clear();

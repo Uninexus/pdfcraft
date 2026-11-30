@@ -17028,6 +17028,37 @@ fn office_export_recognizes_scanned_pages() {
     assert!(out["recognized_words"].is_null(), "{out}");
 }
 
+/// Compare files reads a scanned file first, so a scan can be compared with a typed one.
+#[test]
+fn compare_recognizes_scanned_pages() {
+    let dir = workdir("compare-scan");
+    let mut a = auto(&dir);
+    if ok(&mut a, "ocr_status", json!({}))["available"] != true {
+        eprintln!("skipped: OCR models not installed");
+        return;
+    }
+    let text = |a: &mut Automation, words: &str| ok(a, "doc_create", json!({ "from": "text", "text": words }))["doc"].as_u64().unwrap();
+    let signed = text(&mut a, "Payment is due within thirty days");
+    ok(&mut a, "doc_export_images", json!({ "doc": signed, "folder": "scan", "dpi": 150, "pages": [1] }));
+    let png = std::fs::read_dir(dir.join("scan")).unwrap().next().unwrap().unwrap().path();
+    let scan = ok(&mut a, "doc_create", json!({ "from": "images", "paths": [png.to_string_lossy()] }))["doc"].as_u64().unwrap();
+    let draft = text(&mut a, "Payment is due within ninety days");
+
+    let args = json!({ "doc": draft, "other": scan, "ignore_case": true, "ignore_punctuation": true });
+    let read = ok(&mut a, "doc_compare", args.clone());
+    assert!(read["recognized_words"].as_u64().unwrap() >= 5, "{read}");
+    let changes = read["changes"].to_string().to_lowercase();
+    assert!(changes.contains("thirty") && changes.contains("ninety"), "{read}");
+    let mut unread = args;
+    unread["recognize_scans"] = json!(false);
+    let unread = ok(&mut a, "doc_compare", unread);
+    assert!(unread["recognized_words"].is_null() && unread["old_words"] == 0, "{unread}");
+    let report = ok(&mut a, "doc_compare_report", json!({ "doc": draft, "other": scan, "path": "r.pdf" }));
+    assert!(report["recognized_words"].as_u64().unwrap() >= 5, "{report}");
+    let marked = ok(&mut a, "doc_compare_mark", json!({ "doc": draft, "other": scan }));
+    assert!(marked["comments"].as_u64().unwrap() >= 1, "{marked}");
+}
+
 /// Flatten transparency through the tools: only the page that paints transparently is turned
 /// into a picture, also in a document just protected with a password.
 #[test]

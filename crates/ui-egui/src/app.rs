@@ -461,6 +461,7 @@ impl PdfCraftApp {
             compare_kinds: pdfcraft_engine::compare::ChangeKinds::all(),
             compare_ignore_case: false,
             compare_ignore_punctuation: false,
+            compare_recognize_scans: true,
             compare: None,
             ai_open: false,
             ai: Default::default(),

@@ -9930,11 +9930,11 @@ title = "Compare scanned documents via OCR"
 area = "N"
 tier = "P2"
 milestone = "M12"
-status = "planned"
-commands = []
-tools = []
-evidence = []
-notes = ""
+status = "partial"
+commands = ["doc.compare"]
+tools = ["doc_compare", "doc_compare_report", "doc_compare_mark"]
+evidence = ["crates/engine/src/tests.rs::compare_reads_the_text_recognized_on_a_scan", "crates/automation/tests/it/automation.rs::compare_recognizes_scanned_pages", "crates/ui-egui/src/workflows/ocr_ui.rs::a_comparison_takes_the_words_recognized_on_a_scan"]
+notes = "Compare Files has Recognize text in scanned pages (on at first, remembered): pages that are a picture without text of their own are read in the background, with progress and Cancel, before the comparison; neither document changes. The panel and the report say that recognized text can misread; Mark as comments and Report use the same words and are refused once a file has changed. Headless: doc_compare, doc_compare_report and doc_compare_mark read scans unless recognize_scans is false, and return recognized_words. Without an OCR engine, or while another recognition runs, the files are compared without that text and a notice or warning says why. Not on the web build. Pages that mix text and pictures are not read."
 
 [[feature]]
 id = "misc.action-wizard-run"

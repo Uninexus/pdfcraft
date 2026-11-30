@@ -739,6 +739,8 @@ pub struct PdfCraftApp {
     /// sentence punctuation. Both off at first; remembered with the settings.
     pub compare_ignore_case: bool,
     pub compare_ignore_punctuation: bool,
+    /// Compare Files reads the text of scanned pages first.
+    pub compare_recognize_scans: bool,
     pub compare: Option<compare_ui::CompareState>,
     /// The AI Assistant window is open (`dialogs::ai_ui`).
     pub ai_open: bool,

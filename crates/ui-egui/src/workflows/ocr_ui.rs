@@ -18,6 +18,7 @@ use pdfcraft_engine::ocr::{EngineChoice, LANGUAGES, MergeStrategy, OcrGuard, Ocr
 use super::job_count::JobCount;
 // PLAN: assumed `crate::notices::{set_progress, end_progress, ProgressKey, ProgressNotice}` from pdf-chrome-w19 (free functions taking the app).
 use crate::PdfCraftApp;
+use crate::compare_ui::{CompareRequest, CompareScans};
 use crate::notices::{self, ProgressKey, ProgressNotice};
 
 /// Which pages to read.
@@ -210,9 +211,27 @@ pub struct ScanExport {
     pub path: std::path::PathBuf,
 }
 
+/// What the words of a run are for when they are not for the document itself.
+pub enum Waiting {
+    /// An export: written to the file, then dropped.
+    Export(ScanExport),
+    /// Compare Files: read along with the compared documents' own text.
+    Compare(Box<CompareRun>),
+}
+
+/// A comparison waiting for the text of its documents' scanned pages.
+pub struct CompareRun {
+    pub request: CompareRequest,
+    pub scans: CompareScans,
+    /// Whether the run in progress reads the older file.
+    pub reading_old: bool,
+    /// The newer file's pages, still to be read after the older one's.
+    pub next: Option<pdfcraft_engine::ocr::OcrJob>,
+}
+
 pub struct OcrRun {
-    /// The words are for an export, not for the document: written to the file, then dropped.
-    pub export: Option<ScanExport>,
+    /// The words are for something else than the document, which is not changed.
+    pub waiting: Option<Waiting>,
     pub doc: DocId,
     /// Pages done and total, and the cancel request the job reads between pages.
     pub count: Arc<JobCount>,
@@ -686,7 +705,7 @@ impl PdfCraftApp {
         #[cfg(target_arch = "wasm32")]
         {
             let web = Some(crate::ocr_web::Pages::new(job.steps()));
-            self.ocr_run = Some(OcrRun { export: None, doc: id, count, guard, automatic: auto, editable, web, web_result: None });
+            self.ocr_run = Some(OcrRun { waiting: None, doc: id, count, guard, automatic: auto, editable, web, web_result: None });
             self.poll_ocr(ctx);
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -707,7 +726,7 @@ impl PdfCraftApp {
         guard: OcrGuard,
         auto: Option<AutoOcr>,
         editable: bool,
-        export: Option<ScanExport>,
+        waiting: Option<Waiting>,
     ) {
         let reading = count.clone();
         let wake = self.wake.clone();
@@ -725,7 +744,7 @@ impl PdfCraftApp {
                 })
             })
         });
-        self.ocr_run = Some(OcrRun { export, doc: id, count, guard, automatic: auto, editable });
+        self.ocr_run = Some(OcrRun { waiting, doc: id, count, guard, automatic: auto, editable });
         self.poll_ocr(ctx);
     }
 
@@ -752,7 +771,69 @@ impl PdfCraftApp {
         let (settings, guard) = (job.settings.clone(), job.guard.clone());
         let count = Arc::new(JobCount::default());
         count.set(0, job.pages.len());
-        self.run_ocr_job(ctx, id, job, settings, count, guard, None, false, Some(target));
+        self.run_ocr_job(ctx, id, job, settings, count, guard, None, false, Some(Waiting::Export(target)));
+    }
+
+    /// Compare Files on documents with scanned pages: they are read first, in the background with
+    /// progress and a Cancel, and neither document changes. Without an engine, or while another
+    /// recognition runs, the files are compared without that text and the notice says why.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn compare_scanned(&mut self, ctx: &egui::Context, request: CompareRequest) {
+        let settings = self.ocr_draft.settings();
+        let old = self.session.scan_ocr_job(request.old, settings.clone());
+        let new = self.session.scan_ocr_job(request.new, settings.clone());
+        if old.is_none() && new.is_none() {
+            return self.finish_compare(ctx, request, None);
+        }
+        let busy = self.ocr_run.is_some() || self.ocr_batch_running();
+        let why = if busy { Some(tl!("Text is already being recognized.").to_string()) } else { engine_unavailable_text(settings.engine) };
+        if let Some(why) = why {
+            self.finish_compare(ctx, request, None);
+            return self.notify_fmt("Compared without recognizing the scanned pages: {why}", &[("why", &why)]);
+        }
+        let (Some(old_guard), Some(new_guard)) = (self.session.ocr_guard(request.old), self.session.ocr_guard(request.new)) else { return };
+        let scans = CompareScans { text: Default::default(), old: old_guard, new: new_guard };
+        let (first, next, reading_old) = match (old, new) {
+            (Some(old), new) => (old, new, true),
+            (None, Some(new)) => (new, None, false),
+            (None, None) => return,
+        };
+        self.read_for_compare(ctx, first, CompareRun { request, scans, reading_old, next });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn read_for_compare(&mut self, ctx: &egui::Context, job: pdfcraft_engine::ocr::OcrJob, run: CompareRun) {
+        let id = if run.reading_old { run.request.old } else { run.request.new };
+        let (settings, guard) = (job.settings.clone(), job.guard.clone());
+        let count = Arc::new(JobCount::default());
+        count.set(0, job.pages.len());
+        self.run_ocr_job(ctx, id, job, settings, count, guard, None, false, Some(Waiting::Compare(Box::new(run))));
+    }
+
+    /// One of the files a comparison waited for has been read: read the other, or compare.
+    fn land_compare(&mut self, ctx: &egui::Context, mut run: CompareRun, cancelled: bool, result: Result<Vec<OcrPage>, String>) {
+        if cancelled {
+            self.notify_tr("Comparison cancelled");
+            return;
+        }
+        let found = match result {
+            Ok(found) => found,
+            Err(e) => return self.notify_error(e),
+        };
+        if run.reading_old {
+            run.scans.text.old = found;
+        } else {
+            run.scans.text.new = found;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(job) = run.next.take() {
+            run.reading_old = false;
+            return self.read_for_compare(ctx, job, run);
+        }
+        if let Some(why) = self.session.stale_reason(&run.scans.old).or_else(|| self.session.stale_reason(&run.scans.new)) {
+            return self.notify_error(why);
+        }
+        self.finish_compare(ctx, run.request, Some(run.scans));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1094,9 +1175,10 @@ impl PdfCraftApp {
         if !automatic {
             notices::end_progress(self, ProgressKey::Ocr);
         }
-        let export = self.ocr_run.take().and_then(|run| run.export);
-        if let Some(target) = export {
-            return self.land_export(doc, &guard, &target, count.cancelled(), result);
+        match self.ocr_run.take().and_then(|run| run.waiting) {
+            Some(Waiting::Export(target)) => return self.land_export(doc, &guard, &target, count.cancelled(), result),
+            Some(Waiting::Compare(run)) => return self.land_compare(ctx, *run, count.cancelled(), result),
+            None => {}
         }
         self.land_ocr(ctx, doc, guard, auto, editable, result);
     }
@@ -1347,7 +1429,7 @@ mod tests {
         let doc = app.active_ids().unwrap().1;
         let generation = app.session.get(doc).unwrap().edit_generation();
         OcrRun {
-            export: None,
+            waiting: None,
             doc,
             count: Arc::default(),
             guard: app.session.ocr_guard(doc).unwrap(),
@@ -1746,6 +1828,52 @@ mod tests {
         app.apply_edit(&egui::Context::default(), Edit::RotatePages { pages: vec![0], degrees: 90 });
         app.land_export(id, &guard, &target, false, found());
         assert!(!path.exists(), "the pages the words were read from have changed");
+    }
+
+    /// A comparison that waited for a scan compares its recognized words with the other file's
+    /// text; a cancelled one shows nothing, and the report is refused once a file has changed.
+    #[test]
+    fn a_comparison_takes_the_words_recognized_on_a_scan() {
+        let ctx = egui::Context::default();
+        let mut app = PdfCraftApp::for_unit_tests();
+        app.open_bytes(&ctx, "scan.pdf", None, scan()).unwrap();
+        let old = app.active_ids().unwrap().1;
+        let typed = app.session.create_from_text("t", "scanned today").unwrap();
+        app.open_bytes(&ctx, "typed.pdf", None, typed.to_vec()).unwrap();
+        let new = app.active_ids().unwrap().1;
+        let request = CompareRequest { old, new, old_range: None, new_range: None, options: Default::default() };
+        let run = |app: &PdfCraftApp| CompareRun {
+            request,
+            scans: CompareScans { text: Default::default(), old: app.session.ocr_guard(old).unwrap(), new: app.session.ocr_guard(new).unwrap() },
+            reading_old: true,
+            next: None,
+        };
+        let found = || Ok(vec![one_word_page(Some(90.0), Vec::new())]);
+
+        let waiting = run(&app);
+        app.land_compare(&ctx, waiting, true, found());
+        assert!(app.compare.is_none(), "cancelled: nothing is compared");
+
+        let waiting = run(&app);
+        app.active = Some(0);
+        app.land_compare(&ctx, waiting, false, found());
+        let state = app.compare.as_ref().unwrap();
+        assert_eq!((state.result.old_words, state.result.changes.len()), (1, 1), "{:?}", state.result);
+        assert_eq!(state.result.changes[0].new.text, "today");
+        assert!(state.scans.is_some());
+        assert_eq!(app.active_ids().unwrap().1, new, "the newer file is shown again");
+        assert_eq!(app.session.get(old).unwrap().can_undo(), None, "the scan is not changed");
+
+        // Marking is our own change: a report can still follow it.
+        app.compare_action(&ctx, 1, crate::compare_ui::PanelAction::Mark);
+        app.compare_action(&ctx, 1, crate::compare_ui::PanelAction::Report);
+        assert_eq!(app.views.len(), 3, "{}", posted(&mut app));
+
+        app.active = Some(1);
+        app.apply_edit(&ctx, Edit::RotatePages { pages: vec![0], degrees: 90 });
+        app.compare_action(&ctx, 1, crate::compare_ui::PanelAction::Report);
+        assert_eq!(app.views.len(), 3, "no report from words read before the change");
+        assert!(posted(&mut app).contains("Compare them again"));
     }
 
     /// The setting is on unless it was turned off, and is remembered.

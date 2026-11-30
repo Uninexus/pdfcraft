@@ -148,6 +148,7 @@ pub struct Behavior {
     /// The Compare Files dialog's Ignore checkboxes.
     pub compare_ignore_case: Option<bool>,
     pub compare_ignore_punctuation: Option<bool>,
+    pub compare_recognize_scans: Option<bool>,
     /// The Print readiness thresholds (`ink_limit`, `min_bleed_mm`, `min_ppi`); absent is the default.
     pub readiness_ink_limit: Option<f64>,
     pub readiness_min_bleed_mm: Option<f64>,
@@ -690,6 +691,7 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
             redact_prefs: r.text("redact_prefs"),
             compare_ignore_case: r.bool("compare_ignore_case").or_else(|| ignore("case")),
             compare_ignore_punctuation: r.bool("compare_ignore_punctuation").or_else(|| ignore("punctuation")),
+            compare_recognize_scans: r.bool("compare_recognize_scans"),
             readiness_ink_limit: r.f64("readiness_ink_limit").or_else(|| readiness("ink_limit")),
             readiness_min_bleed_mm: r.f64("readiness_min_bleed_mm").or_else(|| readiness("min_bleed_mm")),
             readiness_min_ppi: r.f64("readiness_min_ppi").or_else(|| readiness("min_ppi")),

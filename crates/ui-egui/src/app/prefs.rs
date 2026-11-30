@@ -249,6 +249,7 @@ impl PdfCraftApp {
             redact_prefs: json_text(&self.redact_defaults.to_json()),
             compare_ignore_case: Some(self.compare_ignore_case),
             compare_ignore_punctuation: Some(self.compare_ignore_punctuation),
+            compare_recognize_scans: Some(self.compare_recognize_scans),
             // A default threshold is left out, so it does not overwrite a choice made since.
             readiness_ink_limit: self.readiness_options.ink_limit,
             readiness_min_bleed_mm: self.readiness_options.min_bleed_mm,
@@ -685,6 +686,9 @@ impl PdfCraftApp {
         // the current choice.
         if let Some(on) = b.compare_ignore_case {
             self.compare_ignore_case = on;
+        }
+        if let Some(on) = b.compare_recognize_scans {
+            self.compare_recognize_scans = on;
         }
         if let Some(on) = b.compare_ignore_punctuation {
             self.compare_ignore_punctuation = on;

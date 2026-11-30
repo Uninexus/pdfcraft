@@ -16766,3 +16766,46 @@ fn the_check_before_signing_finds_media_and_does_not_count_links_as_comments() {
     let count = |id: &str| found.iter().find(|f| f.id == id).map_or(0, |f| f.count);
     assert_eq!((count("media"), count("link_actions"), count("comments")), (2, 1, 0), "{found:?}");
 }
+
+/// The text recognized on a scanned page is compared with the other file's own text, in the
+/// list, the report and the marks; the scan itself is not changed.
+#[test]
+fn compare_reads_the_text_recognized_on_a_scan() {
+    use ocr::{OcrPage, PlacedWord};
+    let mut s = Session::new().with_clock(|| 1_700_000_000);
+    let typed = s.create_from_text("t", "delivery within three days").unwrap();
+    let new = s.open("typed.pdf", None, typed, None).unwrap();
+    let old = s.open("scan.pdf", None, scanned_form(Scan::Straight), None).unwrap();
+    let words = ["delivery", "within", "five", "days"]
+        .iter()
+        .enumerate()
+        .map(|(i, text)| PlacedWord {
+            text: (*text).into(),
+            origin: [40.0 + 60.0 * i as f64, 40.0],
+            across: [50.0, 0.0],
+            up: [0.0, 12.0],
+            confidence: None,
+            source: "ocrs".into(),
+        })
+        .collect();
+    let scans = compare::ScanText { old: vec![OcrPage { page: 0, words, already_on_page: 0, skipped: None, notes: Vec::new() }], new: Vec::new() };
+    let all = compare::ChangeKinds::all();
+    let options = compare::WordOptions::default();
+
+    let unread = s.compare_in_options(old, new, None, None, options).unwrap();
+    assert_eq!(unread.old_words, 0, "a scan has no text of its own: {unread:?}");
+
+    let c = s.compare_in_scans(old, new, None, None, options, &scans).unwrap();
+    assert_eq!((c.old_words, c.changes.len()), (4, 1), "{c:?}");
+    assert_eq!((c.changes[0].old.text.as_str(), c.changes[0].new.text.as_str()), ("five", "three"));
+    assert_eq!(c.changes[0].old.rects, [[160.0, 40.0, 210.0, 52.0]]);
+
+    let report = s.compare_report_in_scans(old, new, (None, None), all, options, &scans).unwrap();
+    let id = s.open("report.pdf", None, report, None).unwrap();
+    let said = page_texts(&s, id).join(" ");
+    assert!(said.contains("five") && said.contains("text recognition"), "{said}");
+
+    assert_eq!(s.mark_differences_in_scans(old, new, (None, None), all, options, &scans).unwrap(), 1);
+    assert_eq!(s.get(new).unwrap().info.annotations.len(), 1);
+    assert_eq!(s.get(old).unwrap().can_undo(), None);
+}
