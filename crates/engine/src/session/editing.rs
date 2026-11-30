@@ -375,6 +375,7 @@ impl Session {
         cx.renamed_fields.clear();
         cx.redaction_overlays.clear();
         cx.redaction_marks.clear();
+        cx.redaction_whole_pictures.clear();
         // `next` is a copy: if the edit fails or crashes, the document is unchanged.
         run_checked_edit(&mut next, &edit, &mut cx)?;
         // The values of fields a signature locks stay as signed, however the edit would change them (typing, reset,
@@ -542,6 +543,11 @@ impl Session {
             return Err(EditError::SignedRewrite(edit.label().to_string()));
         }
         let mut notices = edit_notices(&edit, &editor.cos, &next);
+        // A picture applied redactions took out past its marks.
+        if !cx.redaction_whole_pictures.is_empty() {
+            let pages = cx.redaction_whole_pictures.iter().copied().collect();
+            notices.insert(0, EditNotice::RedactionWholePictures { pages });
+        }
         // Places applied redactions left that still hold the removed text, and what became of
         // the PDF/A or PDF/UA identification in the XMP they removed: said, not silent.
         notices.extend(cx.redaction_elsewhere.filter(|e| e.total() > 0 || e.unsearched).map(EditNotice::RedactionElsewhere));

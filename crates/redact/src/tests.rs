@@ -7526,3 +7526,21 @@ fn a_layer_a_view_rule_turns_off_is_hidden() {
     let c = content(&doc, 0);
     assert!(!c.contains("ScreenOff") && c.contains("(PrintOff)"), "{c}");
 }
+
+/// A path painted through a tiling pattern that shows a picture goes whole, so a page where it
+/// reached past the marks is named. Not named: marks that cover all of it that is on the page,
+/// and a pattern of plain vectors.
+#[test]
+fn a_pattern_painted_picture_lost_past_the_marks_is_reported() {
+    let lost = |cell: &str, area: [f64; 4]| {
+        let pattern = "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 300 300] /XStep 300 /YStep 300 /Resources << >>";
+        // The painting reaches past the page's right and top edges, as a scan's may.
+        let mut doc = one_page(b"/Pattern cs /P0 scn 0 0 310 310 re f", "/Pattern << /P0 7 0 R >>", vec![stream(pattern, cell.as_bytes())]);
+        mark(&mut doc, 0, &[area], "");
+        apply(&mut doc, None).unwrap().whole_picture_pages
+    };
+    let picture = "q 300 0 0 300 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID A EI Q";
+    assert_eq!(lost(picture, [20.0, 20.0, 60.0, 60.0]), [0]);
+    assert!(lost(picture, [0.0, 0.0, 300.0, 300.0]).is_empty(), "everything shown was marked");
+    assert!(lost("0 0 5 5 re f", [20.0, 20.0, 60.0, 60.0]).is_empty(), "no picture in the cell");
+}

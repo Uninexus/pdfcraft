@@ -395,9 +395,10 @@ pub(crate) fn finish_apply(ctx: &egui::Context, app: &mut PdfCraftApp) {
     // became of a PDF/A or PDF/UA claim in the document XMP it removed: said in the
     // same notification, so neither can replace the first sentence.
     let doc = app.active_ids().and_then(|(_, id)| app.session.get(id));
+    let whole = doc.map(|d| d.redaction_whole_pictures()).filter(|p| !p.is_empty()).map(whole_pictures_note);
     let left = doc.and_then(|d| d.redaction_elsewhere()).and_then(|e| still_holding_note(&e));
     let id = doc.and_then(|d| d.redaction_identification()).and_then(|id| identification_note(&id));
-    let message = [Some(applied), left, id].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    let message = [Some(applied), whole, left, id].into_iter().flatten().collect::<Vec<_>>().join(" ");
     app.notify(message);
 }
 
@@ -409,6 +410,16 @@ pub(crate) fn finish_sanitize(ctx: &egui::Context, app: &mut PdfCraftApp) {
         }
         app.notify_tr("Document sanitized. Save to finish: saving rewrites the whole file.");
     }
+}
+
+/// The sentence telling the user that applying redactions removed a pattern-painted picture whole
+/// on `pages` (0-based, ascending), past the marks.
+pub(crate) fn whole_pictures_note(pages: &[usize]) -> String {
+    crate::marks_ui::pages_phrase(
+        pages,
+        tl!("A picture painted through a pattern on page {pages} was removed whole, including the parts outside the marks. Undo brings it back."),
+        tl!("Pictures painted through patterns on pages {pages} were removed whole, including the parts outside the marks. Undo brings them back."),
+    )
 }
 
 /// The sentence telling the user where the removed text is still held that applying redactions

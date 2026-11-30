@@ -129,6 +129,12 @@ clear_marks(&mut doc, None)?;                        // remove marks without app
     most 100,000 bookmarks and 100,000 name-tree nodes (32 deep) are read, each once, and a walk
     cut short counts one more place.
 
+A path painted with a tiling pattern that may show a picture (a scan painted that way, say) goes
+whole like any other path under an area. `Report::whole_picture_pages` names the pages where such
+a painting showed more than the areas cover, so the interface and `redact_apply` can say it. It
+tests the painted path's box within the page's crop box, not the clipping path, and asks whether
+one area holds it all: it can name a page whose clip or whose areas together left nothing unmarked.
+
 A verification pass re-reads each redacted page and fails the operation if any glyph or inline
 image is still under an area. It checks every content stream the page had, whatever its
 dictionary calls it; only the overlay streams this `apply` added (`Report::overlays`) are skipped.

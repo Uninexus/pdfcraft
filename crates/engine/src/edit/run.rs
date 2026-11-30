@@ -321,6 +321,9 @@ pub(crate) struct EditCtx {
     /// What became of the PDF/A and PDF/UA identification when the edit's applied redactions
     /// removed the catalog's XMP packet.
     pub(crate) redaction_identification: pdfcraft_redact::Identification,
+    /// Pages where the edit's applied redactions removed a pattern-painted picture whole
+    /// ([`pdfcraft_redact::Report::whole_picture_pages`]).
+    pub(crate) redaction_whole_pictures: std::collections::BTreeSet<usize>,
     /// What [`Edit::PrepareText`] prepared, repaired and left grouped, for
     /// [`Session::prepare_text`](crate::Session::prepare_text).
     pub(crate) prepared: Option<pdfcraft_edit::text::forms::Preparation>,
@@ -392,6 +395,7 @@ impl EditCtx {
             redaction_marks: Vec::new(),
             redaction_elsewhere: None,
             redaction_identification: pdfcraft_redact::Identification::default(),
+            redaction_whole_pictures: Default::default(),
             prepared: None,
             substituted: Vec::new(),
         }
@@ -1159,6 +1163,7 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             cx.redaction_overlays.extend(report.overlays);
             cx.redaction_elsewhere = Some(report.still_holding);
             cx.redaction_identification = report.identification;
+            cx.redaction_whole_pictures.extend(report.whole_picture_pages);
         }
         Edit::ClearRedactions => {
             pdfcraft_redact::clear_marks(doc, None)?;

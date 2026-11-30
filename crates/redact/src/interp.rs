@@ -194,6 +194,12 @@ pub(crate) struct Scope<'a> {
     /// Bytes of removed text this scope may still keep: what is left of the document's
     /// [`MAX_REMOVED_BYTES`] (see [`Scope::with_removed_room`]).
     pub removed_room: usize,
+    /// The page's visible box: what a removed painting covered outside it was never shown.
+    /// `None` = not known.
+    pub visible: Option<[f64; 4]>,
+    /// Apply: a painting with a pattern that may show a picture was removed although it reaches
+    /// past the regions ([`Report::whole_picture_pages`]).
+    pub lost_picture: bool,
     /// The run being collected, and where its last glyph ended (device space) with its height.
     run: String,
     run_end: Option<((f64, f64), f64)>,
@@ -231,6 +237,8 @@ impl<'a> Scope<'a> {
             removed_text: Vec::new(),
             removed_cut: false,
             removed_room: MAX_REMOVED_BYTES,
+            visible: None,
+            lost_picture: false,
             run: String::new(),
             run_end: None,
             removed: None,
@@ -517,6 +525,8 @@ struct Walk {
     /// This scope's pattern names, which a Type 3 glyph without resources may paint with.
     patterns: Vec<Vec<u8>>,
     fallback: Rc<Metrics>,
+    /// Whether each pattern a removed path painted with may show a picture, read once.
+    picture_patterns: HashMap<Vec<u8>, bool>,
     /// The current path: its operators, its bounding box in user space, and whether it clips.
     path: Vec<Op>,
     path_box: Option<[f64; 4]>,
@@ -543,6 +553,7 @@ impl Walk {
             xobjects: res_dict(doc, resources, b"XObject"),
             patterns: res_dict(doc, resources, b"Pattern").iter().map(|(n, _)| n.to_vec()).collect(),
             fallback: Rc::new(Metrics::fallback()),
+            picture_patterns: HashMap::new(),
             path: Vec::new(),
             path_box: None,
             clip: false,
@@ -560,7 +571,7 @@ impl Walk {
             return;
         }
         if matches!(o, b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"n") {
-            self.paint_path(scope, op, piece);
+            self.paint_path(doc, scope, resources, op, piece);
             return;
         }
         if !self.path.is_empty() && matches!(o, b"w" | b"M" | b"j" | b"J" | b"d" | b"gs") {
@@ -674,7 +685,7 @@ impl Walk {
     }
 
     /// A painting operator ends the path; one under a region is removed (or kept as a clip).
-    fn paint_path(&mut self, scope: &mut Scope<'_>, op: Op, piece: &mut Piece) {
+    fn paint_path(&mut self, doc: &Document, scope: &mut Scope<'_>, resources: &Dict, op: Op, piece: &mut Piece) {
         let strokes = matches!(op.op.as_slice(), b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*");
         // A `W`/`W*` makes the path as constructed the clip; the stroke expansion only describes
         // what the painting itself covers.
@@ -699,6 +710,7 @@ impl Walk {
         let b = bbox.unwrap_or_default();
         piece.changed = true;
         scope.report.paths_removed += 1;
+        self.note_lost_picture(doc, scope, resources, op.op.as_slice(), b);
         if scope.covered(path_box.unwrap_or(b)) && clips {
             // Everything this clip lets through is under a mark, so an empty clip hides the same
             // content. The original outline is confidential and must not stay in the stream.
@@ -712,6 +724,25 @@ impl Walk {
         }
         // Partial vector redaction must not retain underlying drawing commands
         // behind clipping (F-008). Refuse partial clip retention and remove the path.
+    }
+
+    /// A path painted with `o` over `b` is about to go whole. Note it when it painted a picture
+    /// through a pattern and showed some of it outside the regions.
+    fn note_lost_picture(&mut self, doc: &Document, scope: &mut Scope<'_>, resources: &Dict, o: &[u8], b: [f64; 4]) {
+        let shown = match scope.visible {
+            Some(v) => [b[0].max(v[0]), b[1].max(v[1]), b[2].min(v[2]), b[3].min(v[3])],
+            None => b,
+        };
+        if scope.lost_picture || shown[0] >= shown[2] || shown[1] >= shown[3] || scope.covered(shown) {
+            return;
+        }
+        let fills = matches!(o, b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*");
+        let strokes = matches!(o, b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*");
+        let used = [self.gs.fill_pattern.as_ref().filter(|_| fills), self.gs.stroke_pattern.as_ref().filter(|_| strokes)];
+        for name in used.into_iter().flatten() {
+            scope.lost_picture |=
+                *self.picture_patterns.entry(name.clone()).or_insert_with(|| pdfcraft_edit::pattern_may_show_picture(doc, resources, name));
+        }
     }
 
     fn graphics_state(&mut self, doc: &Document, scope: &mut Scope<'_>, op: &Op) {

@@ -1209,6 +1209,11 @@ pub fn draws_pattern_picture(doc: &Document, page: usize) -> bool {
     walk_images(doc, page).map_or(true, |(_, other)| other.pattern)
 }
 
+/// Whether the tiling pattern `name` of `resources` may show a picture ([`PatternReads`]).
+pub fn pattern_may_show_picture(doc: &Document, resources: &Dict, name: &[u8]) -> bool {
+    PatternReads::new().may_show(doc, resources, name, 0)
+}
+
 /// What [`walk_images`] meets besides image XObjects.
 #[derive(Default)]
 struct OtherPictures {

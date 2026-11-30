@@ -339,6 +339,9 @@ impl Automation {
         };
         let id = self.doc(a)?.redaction_identification().unwrap_or_default();
         out["identification"] = json!({ "pdfa": claim(id.pdfa), "pdfua": claim(id.pdfua) });
+        // Pictures that went whole, past their marks (`warnings` says it in words).
+        let whole: Vec<usize> = self.doc(a)?.redaction_whole_pictures().iter().map(|p| p + 1).collect();
+        out["whole_pictures_removed"] = json!({ "count": whole.len(), "pages": whole });
         // The name to save the redacted copy under, as Save does in the app.
         out["save_as"] = json!(redacted_file_name(&self.doc(a)?.name));
         Ok(out)

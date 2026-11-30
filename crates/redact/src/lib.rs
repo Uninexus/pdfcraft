@@ -283,6 +283,10 @@ pub struct Report {
     /// told; Remove hidden information removes them. See [`Elsewhere`] for when the counts are
     /// of every place holding any text.
     pub still_holding: Elsewhere,
+    /// Pages (0-based, ascending) where a path painted with a tiling pattern that may show a
+    /// picture was removed whole although it reaches past the marks, so more of the picture is
+    /// gone than was marked. Nothing here changes what is removed; callers say it.
+    pub whole_picture_pages: Vec<usize>,
 }
 
 pub(crate) fn rect_of(doc: &Document, o: Option<&Object>) -> Option<[f64; 4]> {
@@ -1008,8 +1012,12 @@ fn redact_page_content(
     // What the walk leaves of the page's allowance, the cleanups below spend.
     let (out, mut budget) = {
         let mut scope = Scope::new(rects, Mode::Apply, report, budget, images).with_removed_room(*removed_room);
+        scope.visible = Some(page.crop(doc));
         let out = process(doc, &mut scope, &data, &resources, pdfcraft_content::Matrix::IDENTITY);
         scope.flush();
+        if scope.lost_picture {
+            scope.report.whole_picture_pages.push(pi);
+        }
         removed_text.append(&mut scope.removed_text);
         *removed_cut |= scope.removed_cut;
         *removed_room = scope.removed_room;
