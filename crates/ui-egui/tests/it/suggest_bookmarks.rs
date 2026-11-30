@@ -165,13 +165,13 @@ fn suggested_headings_are_reviewed_by_keyboard_and_added_as_one_step() {
     for title in ["Include Introduction", "Include Background", "Include Results"] {
         h.get_by_role_and_label(Role::CheckBox, title);
     }
-    assert!(shows(&h, "3 of 3 selected"));
+    assert!(shows(&h, "3 of 3 checked"));
     assert_eq!(outline(&h).len(), 1, "nothing is added before Add bookmarks");
 
     // The list has the keyboard: Space clears the first heading's box.
     press(&mut h, Key::Home);
     press(&mut h, Key::Space);
-    assert!(shows(&h, "2 of 3 selected"));
+    assert!(shows(&h, "2 of 3 checked"));
     // Tab leaves the list for the buttons.
     for _ in 0..6 {
         if focused(&h) == "Add bookmarks" {
@@ -203,7 +203,7 @@ fn cancelling_adds_nothing_and_with_every_heading_unchecked_there_is_nothing_to_
     h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowDown);
     h.run_steps(3);
     press(&mut h, Key::Space);
-    assert!(shows(&h, "0 of 3 selected"));
+    assert!(shows(&h, "0 of 3 checked"));
     h.get_by_role_and_label(Role::Button, "Add bookmarks").click();
     h.run_steps(3);
     assert!(support::dialog_open(&h), "there is nothing to add");
@@ -246,4 +246,66 @@ trailer << /Root 1 0 R >>
     assert!(shows(&h, "allow copying"));
     assert!(!shows(&h, "Introduction"), "none of the document's text is listed");
     assert!(h.query_by_label("Add bookmarks").is_none());
+}
+
+#[test]
+fn an_edit_under_the_review_keeps_the_check_boxes_and_add_refuses() {
+    let jobs = Arc::new(ManualJobs::new());
+    let mut h = harness(report(), &jobs);
+    suggest(&mut h, &jobs);
+    press(&mut h, Key::Home);
+    press(&mut h, Key::Space);
+    assert!(shows(&h, "2 of 3 checked"));
+
+    let ctx_h = h.ctx.clone();
+    assert!(h.state_mut().apply_edit(&ctx_h, Edit::RotatePages { pages: vec![0], degrees: 90 }));
+    run(&mut h, &jobs);
+    assert!(shows(&h, "2 of 3 checked"), "the review is kept");
+    assert!(!shows(&h, "Looking for headings"));
+
+    h.get_by_role_and_label(Role::Button, "Add bookmarks").click();
+    h.run_steps(3);
+    assert!(!support::dialog_open(&h));
+    assert!(outline(&h).is_empty());
+    assert!(support::shown_notice(&h).is_some_and(|said| said.contains("changed")), "it says why nothing was added");
+}
+
+#[test]
+fn closing_the_document_closes_the_review() {
+    let jobs = Arc::new(ManualJobs::new());
+    let mut h = harness(report(), &jobs);
+    suggest(&mut h, &jobs);
+    assert!(support::dialog_open(&h));
+    h.state_mut().close_tab(0);
+    run(&mut h, &jobs);
+    assert!(h.state().views.is_empty());
+    assert!(!support::dialog_open(&h));
+}
+
+/// A tagged page: A (level 1), B (2) with C and D (3) under it, then E (2).
+fn nested() -> Vec<u8> {
+    let mut objs: Vec<String> = vec![
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 4 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 300 400] >>".into(),
+        "<< /Type /Page /Parent 2 0 R >>".into(),
+        "<< /Type /StructTreeRoot /K [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R] >>".into(),
+    ];
+    let headings = [(1, "A"), (2, "B"), (3, "C"), (3, "D"), (2, "E")];
+    objs.extend(headings.iter().map(|(level, title)| format!("<< /S /H{level} /Pg 3 0 R /ActualText ({title}) >>")));
+    pdf(&objs)
+}
+
+#[test]
+fn unchecking_a_middle_level_moves_its_headings_up_under_the_one_above() {
+    let jobs = Arc::new(ManualJobs::new());
+    let mut h = harness(nested(), &jobs);
+    suggest(&mut h, &jobs);
+    press(&mut h, Key::Home);
+    press(&mut h, Key::ArrowDown);
+    press(&mut h, Key::Space);
+    assert!(shows(&h, "4 of 5 checked"));
+    h.get_by_role_and_label(Role::Button, "Add bookmarks").click();
+    h.run_steps(3);
+    let found: Vec<(String, usize)> = outline(&h).into_iter().map(|(title, _, depth)| (title, depth)).collect();
+    assert_eq!(found, [("A".into(), 0), ("C".into(), 1), ("D".into(), 1), ("E".into(), 1)]);
 }

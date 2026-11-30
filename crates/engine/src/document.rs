@@ -264,8 +264,10 @@ pub struct SuggestOutlineJob {
 }
 
 impl SuggestOutlineJob {
-    pub fn run(self) -> crate::suggest_outline::OutlineSuggestion {
-        crate::suggest_outline::suggest(&self.cos)
+    /// Reads no further page once `cancelled` answers true, for a caller that no longer wants
+    /// the result.
+    pub fn run(self, cancelled: &dyn Fn() -> bool) -> crate::suggest_outline::OutlineSuggestion {
+        crate::suggest_outline::suggest_until(&self.cos, cancelled)
     }
 }
 

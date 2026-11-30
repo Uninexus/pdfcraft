@@ -98,12 +98,18 @@ pub(crate) fn structure_entries(doc: &Document) -> (Vec<OutlineEntry>, bool) {
 /// first [`MAX_PAGES`](crate::text_style_bookmarks::MAX_PAGES) pages' text. Empty when neither
 /// finds a heading.
 pub fn suggest(doc: &Document) -> OutlineSuggestion {
+    suggest_until(doc, &|| false)
+}
+
+/// [`suggest`], reading no further page once `cancelled` answers true; what it then returns
+/// covers only the pages read.
+pub(crate) fn suggest_until(doc: &Document, cancelled: &dyn Fn() -> bool) -> OutlineSuggestion {
     let pages = pdfcraft_organize::page_count(doc).unwrap_or(0);
     let (tagged, cut) = structure_entries(doc);
     if !tagged.is_empty() {
         return OutlineSuggestion { source: OutlineSource::Structure, entries: tagged, pages, pages_read: pages, truncated: cut };
     }
-    let (lines, pages_read) = read_lines(doc);
+    let (lines, pages_read) = read_lines(doc, cancelled);
     let (entries, capped) = inferred(lines);
     OutlineSuggestion { source: OutlineSource::Layout, entries, pages, pages_read, truncated: cut || capped || pages_read < pages }
 }

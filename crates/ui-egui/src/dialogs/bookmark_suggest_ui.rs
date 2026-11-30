@@ -1,7 +1,9 @@
 //! Suggest bookmarks (#6020): the bookmark tree the engine proposes from the document's headings
 //! ([`pdfcraft_engine::suggest_outline`]), listed for review with a check box per heading.
 //! Add bookmarks writes the checked ones after the existing bookmarks as one undo step. The
-//! headings are looked for on the host's job queue; closing the dialog drops the queue.
+//! headings are looked for on the host's job queue; closing the dialog drops the queue, which
+//! cancels the search. A review stays as it is if the document changes under it, and Add
+//! bookmarks then adds nothing and says why.
 
 use std::borrow::Cow;
 
@@ -120,8 +122,9 @@ impl DisplayOrder<usize> for Review {
         (*key < self.rows.len()).then_some(*key)
     }
 
+    /// The level the list reports; only the indent drawn is capped.
     fn depth(&self, at: usize) -> usize {
-        self.rows.get(at).map_or(0, |r| r.depth.min(MAX_INDENT))
+        self.rows.get(at).map_or(0, |r| r.depth)
     }
 
     fn text(&self, at: usize) -> Option<Cow<'_, str>> {
@@ -155,7 +158,7 @@ pub(crate) struct Chosen {
 pub(crate) struct SuggestBookmarksDialog {
     id: DialogId,
     doc: DocId,
-    /// The document's edit generation the running or finished search is for.
+    /// The document's edit generation the running or finished search read.
     generation: Option<u64>,
     /// Jobs are keyed by the generation they read; a result of any other is stale.
     queue: JobQueue<u64, OutlineSuggestion>,
@@ -167,17 +170,18 @@ pub(crate) struct SuggestBookmarksDialog {
 }
 
 impl SuggestBookmarksDialog {
-    /// Starts a search when the document is not the one searched, and takes the result that arrived.
+    /// Starts the search, and takes its result when it arrives. A document that changes while it
+    /// is searched is searched again; a finished review, with its check boxes, is kept.
     fn update(&mut self, doc: &pdfcraft_engine::Document) {
         let generation = doc.edit_generation();
         self.has_bookmarks = !doc.info.outline.is_empty();
-        if self.generation != Some(generation) {
+        if self.generation != Some(generation) && matches!(self.state, State::Looking) {
             self.queue.reprioritize(|_, _| None);
             self.generation = Some(generation);
             self.state = if !doc.allows_copying() {
                 State::Refused(tl!("The document's security settings don't allow copying text and images"))
             } else if let Some(job) = doc.suggest_outline_job() {
-                self.queue.submit(generation, Priority::VISIBLE, move |_: &Cancel| job.run());
+                self.queue.submit(generation, Priority::VISIBLE, move |cancel: &Cancel| job.run(&|| cancel.is_cancelled()));
                 State::Looking
             } else {
                 State::Refused(tl!("This document can't be read for editing, so no bookmarks can be suggested."))
@@ -186,6 +190,8 @@ impl SuggestBookmarksDialog {
         if !matches!(self.state, State::Looking) {
             return;
         }
+        // Waiting work whose lane the host dropped gets another.
+        self.queue.resume();
         // Asked before draining: a job that ends in between has left its result to take.
         let pending = self.queue.contains(&generation);
         while let Some(finished) = self.queue.try_recv() {
@@ -280,7 +286,7 @@ fn review_body(ui: &mut Ui, review: &mut Review, has_bookmarks: bool, take_focus
             heading.checked = cell.on;
         }
     }
-    Text::new(crate::i18n::fmt(tl!("{n} of {total} selected"), &[("n", &review.checked().to_string()), ("total", &review.rows.len().to_string())]))
+    Text::new(crate::i18n::fmt(tl!("{n} of {total} checked"), &[("n", &review.checked().to_string()), ("total", &review.rows.len().to_string())]))
         .shade(Shade::Muted)
         .show(ui);
 }
