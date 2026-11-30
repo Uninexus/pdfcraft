@@ -58,6 +58,38 @@ pub struct VisualRegion {
 /// Most comment annotations of one page that Compare files matches between the two files.
 pub const MAX_COMPARED_ANNOTATIONS: usize = 2000;
 
+/// Text recognized on the scanned pages of the two compared documents
+/// ([`Session::scan_ocr_job`](crate::Session::scan_ocr_job)), which the comparison reads along
+/// with each document's own text. Neither document is changed. The default reads none.
+#[derive(Clone, Debug, Default)]
+pub struct ScanText {
+    pub old: Vec<crate::ocr::OcrPage>,
+    pub new: Vec<crate::ocr::OcrPage>,
+}
+
+impl ScanText {
+    /// Whether any word was recognized in either document.
+    pub fn is_empty(&self) -> bool {
+        self.old.iter().chain(&self.new).all(|p| p.words.is_empty())
+    }
+}
+
+/// `words` with those recognized in `found` put on their pages (a recognized page has no text of
+/// its own, so each page keeps its reading order).
+fn with_scan_words(mut words: Vec<pdfcraft_compare::Word>, found: &[crate::ocr::OcrPage]) -> Vec<pdfcraft_compare::Word> {
+    for page in found {
+        words.extend(page.words.iter().map(|w| {
+            let [x, y] = w.origin;
+            let corners = [[x, y], [x + w.across[0], y + w.across[1]], [x + w.up[0], y + w.up[1]]];
+            let far = [x + w.across[0] + w.up[0], y + w.across[1] + w.up[1]];
+            let rect = corners.iter().fold([far[0], far[1], far[0], far[1]], |r, c| [r[0].min(c[0]), r[1].min(c[1]), r[2].max(c[0]), r[3].max(c[1])]);
+            pdfcraft_compare::Word { text: w.text.clone(), page: page.page, rect }
+        }));
+    }
+    words.sort_by_key(|w| w.page);
+    words
+}
+
 /// A 1-based, inclusive range of pages of one document for Compare files ("Pages N to M").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PageRange {
@@ -249,6 +281,19 @@ impl Session {
         new_range: Option<PageRange>,
         options: WordOptions,
     ) -> Result<Comparison, EditError> {
+        self.compare_in_scans(old, new, old_range, new_range, options, &ScanText::default())
+    }
+
+    /// [`Session::compare_in_options`] that also reads the text recognized on scanned pages.
+    pub fn compare_in_scans(
+        &self,
+        old: DocId,
+        new: DocId,
+        old_range: Option<PageRange>,
+        new_range: Option<PageRange>,
+        options: WordOptions,
+        scans: &ScanText,
+    ) -> Result<Comparison, EditError> {
         let a = self.get(old).ok_or(EditError::NoDocument)?;
         let b = self.get(new).ok_or(EditError::NoDocument)?;
         let old_pages = old_range.map(|r| r.resolve(a.info.pages.len())).transpose()?;
@@ -261,7 +306,8 @@ impl Session {
             }
             words
         };
-        let (old_words, new_words) = (within(a.words(), old_pages.clone()), within(b.words(), new_pages.clone()));
+        let (old_words, new_words) = (with_scan_words(a.words(), &scans.old), with_scan_words(b.words(), &scans.new));
+        let (old_words, new_words) = (within(old_words, old_pages.clone()), within(new_words, new_pages.clone()));
         let mut c = pdfcraft_compare::compare_options(&old_words, &new_words, options);
         // A range without words has no neighbour to place a change by: put it on the range's
         // first page rather than page 1.
@@ -404,7 +450,7 @@ impl Session {
     /// [`Session::compare_report`] of the changes on `pages` ([`Session::compare_pages`]).
     pub fn compare_report_of(&self, old: DocId, new: DocId, pages: &[usize]) -> Result<Arc<Vec<u8>>, EditError> {
         let c = self.compare_pages(old, new, pages)?;
-        self.compare_report_for(&c, old, new, (None, None), ChangeKinds::all(), WordOptions::default())
+        self.compare_report_for(&c, old, new, ((None, None), false), ChangeKinds::all(), WordOptions::default())
     }
 
     /// [`Session::compare_report`] of [`Session::compare_in`]: only the pages in each range. The
@@ -446,11 +492,25 @@ impl Session {
         kinds: ChangeKinds,
         options: WordOptions,
     ) -> Result<Arc<Vec<u8>>, EditError> {
+        self.compare_report_in_scans(old, new, (old_range, new_range), kinds, options, &ScanText::default())
+    }
+
+    /// [`Session::compare_report_in_options`] that also reads the text recognized on scanned
+    /// pages; the report says that it did.
+    pub fn compare_report_in_scans(
+        &self,
+        old: DocId,
+        new: DocId,
+        (old_range, new_range): (Option<PageRange>, Option<PageRange>),
+        kinds: ChangeKinds,
+        options: WordOptions,
+        scans: &ScanText,
+    ) -> Result<Arc<Vec<u8>>, EditError> {
         if kinds.is_empty() {
             return Err(ChangeKinds::empty_error());
         }
-        let c = self.compare_in_options(old, new, old_range, new_range, options)?;
-        self.compare_report_for(&c, old, new, (old_range, new_range), kinds, options)
+        let c = self.compare_in_scans(old, new, old_range, new_range, options, scans)?;
+        self.compare_report_for(&c, old, new, ((old_range, new_range), !scans.is_empty()), kinds, options)
     }
 
     fn compare_report_for(
@@ -458,7 +518,7 @@ impl Session {
         c: &Comparison,
         old: DocId,
         new: DocId,
-        (old_range, new_range): (Option<PageRange>, Option<PageRange>),
+        ((old_range, new_range), recognized): ((Option<PageRange>, Option<PageRange>), bool),
         kinds: ChangeKinds,
         options: WordOptions,
     ) -> Result<Arc<Vec<u8>>, EditError> {
@@ -471,6 +531,9 @@ impl Session {
             }
         };
         let mut notes = Vec::new();
+        if recognized {
+            notes.push("Text on scanned pages was read by text recognition, which can misread: check each difference against the pages.".to_string());
+        }
         if options != WordOptions::default() {
             let mut ignored = Vec::new();
             if options.ignore_case {
@@ -556,10 +619,24 @@ impl Session {
         kinds: ChangeKinds,
         options: WordOptions,
     ) -> Result<usize, EditError> {
+        self.mark_differences_in_scans(old, new, (old_range, new_range), kinds, options, &ScanText::default())
+    }
+
+    /// [`Session::mark_differences_in_options`] that also reads the text recognized on scanned
+    /// pages.
+    pub fn mark_differences_in_scans(
+        &mut self,
+        old: DocId,
+        new: DocId,
+        (old_range, new_range): (Option<PageRange>, Option<PageRange>),
+        kinds: ChangeKinds,
+        options: WordOptions,
+        scans: &ScanText,
+    ) -> Result<usize, EditError> {
         if kinds.is_empty() {
             return Err(ChangeKinds::empty_error());
         }
-        let c = kinds.filter(self.compare_in_options(old, new, old_range, new_range, options)?);
+        let c = kinds.filter(self.compare_in_scans(old, new, old_range, new_range, options, scans)?);
         self.mark_comparison(new, &c)
     }
 

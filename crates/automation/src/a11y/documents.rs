@@ -1,5 +1,24 @@
 use super::{Args, Automation, Result, ToolError, Value, child, failed, json, with_warnings, write_atomic};
 
+/// What reading the scanned pages of two compared documents found.
+#[derive(Default)]
+struct ComparedScans {
+    text: pdfcraft_engine::compare::ScanText,
+    /// Words recognized; `None` when no page was read.
+    words: Option<usize>,
+    warnings: Vec<String>,
+}
+
+impl ComparedScans {
+    /// `out` with the count of recognized words and what could not be read.
+    fn told(&self, mut out: Value) -> Value {
+        if let (Some(words), Some(map)) = (self.words, out.as_object_mut()) {
+            map.insert("recognized_words".into(), json!(words));
+        }
+        with_warnings(out, self.warnings.clone())
+    }
+}
+
 impl Automation {
     pub(crate) fn doc_export_office(&self, a: &Args) -> Result<Value> {
         let path = self.resolve(a.str("path")?, true)?;
@@ -345,6 +364,37 @@ impl Automation {
         Ok((annotation, other))
     }
 
+    /// The text recognized on the scanned pages of two documents to be compared, unless
+    /// `recognize_scans` is false. Neither document changes.
+    fn compare_scans(&self, a: &Args, old: pdfcraft_engine::DocId, new: pdfcraft_engine::DocId) -> Result<ComparedScans> {
+        let mut scans = ComparedScans::default();
+        if !a.opt_bool("recognize_scans")?.unwrap_or(true) {
+            return Ok(scans);
+        }
+        let mut recognizers = None;
+        for (id, older) in [(old, true), (new, false)] {
+            let Some(job) = self.session.scan_ocr_job(id, pdfcraft_engine::ocr::OcrSettings::default()) else { continue };
+            if recognizers.is_none() {
+                match pdfcraft_engine::ocr::recognizers(&job.settings) {
+                    Ok(loaded) => recognizers = Some(loaded),
+                    Err(why) => {
+                        scans.warnings.push(format!("compared without recognizing the scanned pages: {why}"));
+                        return Ok(scans);
+                    }
+                }
+            }
+            let Some(loaded) = &recognizers else { continue };
+            let found = job.run(loaded, |_, _| true);
+            scans.words = Some(scans.words.unwrap_or(0) + found.iter().map(|p| p.words.len()).sum::<usize>());
+            if older {
+                scans.text.old = found;
+            } else {
+                scans.text.new = found;
+            }
+        }
+        Ok(scans)
+    }
+
     pub(crate) fn doc_compare(&self, a: &Args) -> Result<Value> {
         use pdfcraft_engine::compare::Kind;
         let (old, new) = self.compare_ids(a)?;
@@ -355,7 +405,8 @@ impl Automation {
             ignore_case: a.opt_bool("ignore_case")?.unwrap_or(false),
             ignore_punctuation: a.opt_bool("ignore_punctuation")?.unwrap_or(false),
         };
-        let full = self.session.compare_in_options(old, new, old_range, new_range, options).map_err(failed)?;
+        let scans = self.compare_scans(a, old, new)?;
+        let full = self.session.compare_in_scans(old, new, old_range, new_range, options, &scans.text).map_err(failed)?;
         let hidden = |k: Kind| if kinds.wants(k) { 0 } else { full.count(k) };
         let hidden_counts = json!({ "replaced": hidden(Kind::Replaced), "inserted": hidden(Kind::Inserted), "deleted": hidden(Kind::Deleted) });
         let identical = full.identical();
@@ -395,7 +446,7 @@ impl Automation {
         } else {
             Vec::new()
         };
-        Ok(json!({
+        let out = json!({
             "visual": visual,
             "kinds": kinds.names(),
             "hidden": hidden_counts,
@@ -407,25 +458,32 @@ impl Automation {
             "old_words": c.old_words,
             "new_words": c.new_words,
             "changes": list,
-        }))
+        });
+        Ok(scans.told(out))
     }
 
     pub(crate) fn doc_compare_report(&self, a: &Args) -> Result<Value> {
         let (old, new) = self.compare_ids(a)?;
         let (old_range, new_range) = (self.compare_range(a, "other", old)?, self.compare_range(a, "doc", new)?);
         let kinds = Self::compare_kinds(a)?;
-        let bytes = self.session.compare_report_in_kinds(old, new, old_range, new_range, kinds).map_err(failed)?;
+        let scans = self.compare_scans(a, old, new)?;
+        let options = pdfcraft_engine::compare::WordOptions::default();
+        let bytes = self.session.compare_report_in_scans(old, new, (old_range, new_range), kinds, options, &scans.text).map_err(failed)?;
         let path = self.resolve(a.str("path")?, true)?;
         write_atomic(&path, &bytes)?;
-        Ok(json!({ "path": path.to_string_lossy(), "bytes": bytes.len() }))
+        Ok(scans.told(json!({ "path": path.to_string_lossy(), "bytes": bytes.len() })))
     }
 
     pub(crate) fn doc_compare_mark(&mut self, a: &Args) -> Result<Value> {
         let (old, new) = self.compare_ids(a)?;
         let (old_range, new_range) = (self.compare_range(a, "other", old)?, self.compare_range(a, "doc", new)?);
         let kinds = Self::compare_kinds(a)?;
-        let (n, out) =
-            self.session.with_own_js_output(new, |s| s.mark_differences_in_kinds(old, new, old_range, new_range, kinds)).map_err(failed)?;
-        Ok(with_warnings(json!({ "comments": n }), out.errors))
+        let scans = self.compare_scans(a, old, new)?;
+        let options = pdfcraft_engine::compare::WordOptions::default();
+        let (n, out) = self
+            .session
+            .with_own_js_output(new, |s| s.mark_differences_in_scans(old, new, (old_range, new_range), kinds, options, &scans.text))
+            .map_err(failed)?;
+        Ok(with_warnings(scans.told(json!({ "comments": n })), out.errors))
     }
 }

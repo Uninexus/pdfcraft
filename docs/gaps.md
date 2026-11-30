@@ -566,7 +566,10 @@ update the numbers.
   otherwise `other`; form fields, links, popups and media are not looked at, and at most 2,000
   comments per page are matched. `doc_compare` takes `causes` to return only the regions of one
   cause (the rest are counted in `hidden_visual`; headless only). `doc_compare` takes `ignore_case` (words that differ only in
-  letter case are not text changes; text comparison only, headless only).
+  letter case are not text changes; text comparison only, headless only). Scanned pages (a picture
+  with no text of their own) are read by text recognition before comparing (dialog check box,
+  on at first; `recognize_scans` on the three tools); neither document changes. Pages that mix
+  text and pictures are not read, and not on the web build.
 - **Missing:** telling images, formatting and background/header-footer changes apart, and using
   the annotation cause as a filter in the dialog, the report or Mark as comments (only `doc_compare` has one) (the comparison
   reads words and pixels, so all of them are Visual, which is shaded and counted
