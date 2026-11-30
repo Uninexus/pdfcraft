@@ -9203,6 +9203,30 @@ fn lines_and_corners_are_held_level_or_plumb_through_the_tool() {
     assert!(matches!(refused, Err(ToolError::InvalidArgs(_))), "ortho is for lines and corners: {refused:?}");
 }
 
+/// sign_document's background is drawn behind the signature, and refused for an invisible one.
+#[test]
+fn signing_with_a_background_logo_through_tools() {
+    let dir = workdir("signing-background");
+    let rgba: Vec<u8> = (0..40 * 20).flat_map(|_| [220, 0, 0, 255]).collect();
+    std::fs::write(dir.join("logo.png"), encode_png(40, 20, craft_image_codecs::ChannelLayout::Rgba, rgba)).unwrap();
+    let mut a = auto(&dir);
+    ok(&mut a, "sign_id_create", json!({ "name": "Ada Lovelace", "key": "p256", "password": "secret12", "path": "ada.p12" }));
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    let mut args = json!({ "doc": doc, "id": "ada.p12", "password": "secret12", "background": "logo.png", "out": "s.pdf" });
+    let refused = a.call("sign_document", &args);
+    assert!(matches!(refused, Err(ToolError::InvalidArgs(_))), "{refused:?}");
+    assert!(!dir.join("s.pdf").exists());
+
+    args["page"] = json!(1);
+    args["rect"] = json!([20.0, 200.0, 180.0, 280.0]);
+    ok(&mut a, "sign_document", args);
+    let shown = a.call("page_render", &json!({ "doc": doc, "page": 1, "dpi": 72 })).unwrap();
+    let Content::Png { data, .. } = &shown[0] else { panic!("expected an image") };
+    let (_, _, buf) = decode_rgba(data);
+    let (pixels, _) = buf.as_chunks::<4>();
+    assert!(pixels.iter().any(|p| p[0] > 230 && (180..230).contains(&p[1]) && (180..230).contains(&p[2])), "the faded logo is on the page");
+}
+
 /// A visible signature drawn from an image, typed text or strokes through sign_document; bad
 /// graphics are refused before anything is written.
 #[test]

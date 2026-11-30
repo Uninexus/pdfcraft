@@ -16897,3 +16897,24 @@ fn detecting_radio_buttons_makes_one_field_for_a_group() {
     s.apply(id, Edit::SetFieldValue { name: "Smoker".into(), value: pdfcraft_forms::FieldValue::Radio(Some("No".into())) }).unwrap();
     assert_eq!(s.get(id).unwrap().form[0].value, ["No"]);
 }
+
+/// A signature's background logo is on the page, pale, and the words are drawn over it.
+#[test]
+fn a_signature_background_shows_faded_behind_the_words() {
+    let p12 = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../sign/tests/data/ec-p256.p12")).unwrap();
+    let digital_id = sign::pkcs12::open(&p12, "test").unwrap();
+    let red = sign::Graphic::Image { width: 20, height: 10, rgba: Arc::new([200, 0, 0, 255].repeat(200)) };
+    let mut session = Session::new().with_clock(|| 1_800_000_000);
+    let blank = session.create_blank(200.0, 100.0, 1).unwrap();
+    let id = session.open_new("contract.pdf", blank).unwrap();
+    // The picture's proportions, so it covers the box but for the margin.
+    let opts = SignOptions { page: 0, rect: Some([0.0, 0.0, 200.0, 100.0]), background: Some(red), ..SignOptions::default() };
+    let signed = session.sign(id, &digital_id, opts).unwrap();
+    let reopened = session.open("signed.pdf", None, signed, None).unwrap();
+    let rendered = render_page(&session, reopened);
+    let (pixels, _) = rendered.rgba.as_chunks::<4>();
+    let pale = |p: &[u8; 4]| p[0] > 230 && (180..230).contains(&p[1]) && (180..230).contains(&p[2]);
+    assert!(pixels.iter().filter(|p| pale(p)).count() > pixels.len() / 2, "the faded picture fills most of the box");
+    assert!(!pixels.iter().any(|p| p[0] > 150 && p[1] < 60 && p[2] < 60), "never at full strength");
+    assert!(pixels.iter().any(|p| p[0] < 80 && p[1] < 80 && p[2] < 80), "the words are drawn over it");
+}

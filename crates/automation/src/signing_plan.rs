@@ -379,7 +379,7 @@ impl Automation {
         // Sign, as an incremental update on the document as it is (the earlier signatures' bytes
         // stay in front), but write nothing yet: the validator reads the result first.
         let mut args = serde_json::Map::new();
-        for key in ["doc", "id", "password", "reason", "location", "contact", "appearance", "labels", "graphic"] {
+        for key in ["doc", "id", "password", "reason", "location", "contact", "appearance", "labels", "graphic", "background"] {
             if let Some(v) = a.get(key) {
                 args.insert(key.to_string(), v.clone());
             }

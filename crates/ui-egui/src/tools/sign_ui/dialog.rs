@@ -5,8 +5,8 @@ use std::borrow::Cow;
 
 use craft::behavior::{DisplayOrder, ItemSource, Selection, SelectionChange};
 use craft::host::PickRequest;
-use craft::review::SavedSignature;
 use craft::review::ui::signature::paint_signature;
+use craft::review::{SavedSignature, SignatureImage};
 use craft::theme::variant::Tone;
 use craft::ui::buttons::Button;
 use craft::ui::choice::{Checkbox, Radio, RadioGroup};
@@ -51,7 +51,7 @@ impl PdfCraftApp {
         if name.is_empty() {
             return;
         }
-        let preset = SignPreset::new(name, &d.appearance, d.graphic.clone());
+        let preset = SignPreset::new(name, &d.appearance, d.graphic.clone(), d.background.clone());
         if let Some(kept) = self.sign_presets.iter_mut().find(|p| p.name == preset.name) {
             *kept = preset;
         } else if self.sign_presets.len() < MAX_SIGN_PRESETS {
@@ -89,6 +89,8 @@ struct Asked {
     browse: bool,
     /// Choose image…
     image: bool,
+    /// Choose background image…
+    background: bool,
     /// Enter in the password field.
     submit: bool,
     /// Save appearance: keep what is chosen under the name typed.
@@ -213,7 +215,10 @@ fn run(ctx: &egui::Context, app: &mut PdfCraftApp, step: SignStep, picked: Optio
         );
     }
     if asked.image {
-        app.pick_sign_graphic_image();
+        app.pick_sign_graphic_image(false);
+    }
+    if asked.background {
+        app.pick_sign_graphic_image(true);
     }
     if let Some(at) = asked.delete_preset
         && at < app.sign_presets.len()
@@ -412,6 +417,13 @@ pub(super) fn graphic_of(signature: Option<&SavedSignature>, g: &SignGraphic) ->
     }
 }
 
+/// `image` as pale as signing draws a background, for the preview.
+fn faded(image: &SignatureImage) -> SignatureImage {
+    let [w, h] = [image.width(), image.height()];
+    let rgba = image.rgba().chunks(4).flat_map(|p| p.iter().enumerate().map(|(i, v)| if i == 3 { v / 5 } else { *v })).collect();
+    SignatureImage::new(w, h, rgba)
+}
+
 /// The words of a visible signature's labels in `lang`, and whether they fell back to English.
 ///
 /// The labels are stamped into the document, so they are all in `lang` or all in English, never a
@@ -492,19 +504,22 @@ pub(super) fn detail_lines(
 
 /// The signature as it will look: the graphic (or the name in the signature face) on white paper, left of
 /// the details `lines`, from [`detail_lines`] with the labels signing will stamp.
-fn preview(ui: &mut egui::Ui, name: &str, a: &Appearance, lines: &[String], graphic: Option<SavedSignature>) {
+fn preview(ui: &mut egui::Ui, name: &str, a: &Appearance, lines: &[String], graphic: Option<SavedSignature>, background: Option<&SignatureImage>) {
     let shown = graphic.or_else(|| a.name.then(|| SavedSignature::Typed(name.to_string())));
-    if shown.is_none() && lines.is_empty() {
+    let behind = background.map(|image| SavedSignature::Image(faded(image)));
+    if shown.is_none() && lines.is_empty() && behind.is_none() {
         return;
     }
     let ctx = ui.ctx().clone();
     Row::new().show(ui, |ui, _| {
-        if let Some(saved) = &shown {
+        if shown.is_some() || behind.is_some() {
             Picture::painter(tl!("Signature preview"), ThumbAspect::new(2, 1), |pcx, rect| {
                 // The page's paper, not a theme colour: the signature shows as it will print.
                 pcx.with_draw(|draw| {
                     draw.data_fill(&PaintShape::Rect(rect, egui::CornerRadius::ZERO), DataColor::new(egui::Color32::WHITE));
-                    paint_signature(&ctx, draw, rect, saved, DataColor::new(egui::Color32::BLACK));
+                    for saved in behind.iter().chain(&shown) {
+                        paint_signature(&ctx, draw, rect, saved, DataColor::new(egui::Color32::BLACK));
+                    }
                 });
             })
             .extent(PictureSize::Sample(ThumbSize::Medium))
@@ -523,7 +538,7 @@ fn preview(ui: &mut egui::Ui, name: &str, a: &Appearance, lines: &[String], grap
 /// Pick a saved appearance, save the one chosen under a name, or delete the one picked. The picked one is whichever
 /// saved appearance matches what is chosen now, so changing a box shows that it is no longer that one.
 fn saved_appearances(ui: &mut egui::Ui, d: &mut SignDraft, presets: &[SignPreset], has_fill_sign: bool, asked: &mut Asked) {
-    let matching = presets.iter().position(|p| p.appearance() == d.appearance && p.graphic == d.graphic);
+    let matching = presets.iter().position(|p| p.appearance() == d.appearance && p.graphic == d.graphic && p.background == d.background);
     if !presets.is_empty() {
         let mut entries: Vec<Entry<Option<usize>>> = vec![Entry::new(None, tl!("Not saved").to_owned())];
         entries.extend(presets.iter().enumerate().map(|(at, p)| Entry::new(Some(at), p.name.clone())));
@@ -542,6 +557,7 @@ fn saved_appearances(ui: &mut egui::Ui, d: &mut SignDraft, presets: &[SignPreset
             if let SignGraphic::Image(image) = &preset.graphic {
                 d.image = Some(image.clone());
             }
+            d.background = preset.background.clone();
             d.preset_name = preset.name.clone();
         }
     }
@@ -614,7 +630,7 @@ fn sign_as(ui: &mut egui::Ui, d: &mut SignDraft, ids: &[DigitalIdEntry], kept: K
         let graphic = graphic_of(saved, &d.graphic);
         let (labels, in_english) = appearance_labels(crate::i18n::current());
         let lines = detail_lines(&d.appearance, &labels, [&entry.name, &entry.subject], &d.reason, &d.location, date);
-        preview(ui, &entry.name, &d.appearance, &lines, graphic);
+        preview(ui, &entry.name, &d.appearance, &lines, graphic, d.background.as_ref());
         if in_english && d.appearance.labels {
             caption(english_note).show(ui);
         }
@@ -649,6 +665,17 @@ fn sign_as(ui: &mut egui::Ui, d: &mut SignDraft, ids: &[DigitalIdEntry], kept: K
         };
         if Button::new(tl!("Choose image…")).show(ui).clicked() {
             asked.image = true;
+        }
+        Row::new().wrap(true).show(ui, |ui, _| {
+            if Button::new(tl!("Choose background image…")).show(ui).clicked() {
+                asked.background = true;
+            }
+            if Button::new(tl!("Remove background")).enabled(d.background.is_some()).show(ui).clicked() {
+                d.background = None;
+            }
+        });
+        if d.background.is_some() {
+            caption(tl!("The background image is shown faded behind the whole signature.")).show(ui);
         }
         saved_appearances(ui, d, presets, saved.is_some(), asked);
     } else {

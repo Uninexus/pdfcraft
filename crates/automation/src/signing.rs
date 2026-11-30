@@ -331,6 +331,16 @@ impl Automation {
             Some(g) => Some(self.signature_graphic(g)?),
         };
         let visible = rect.is_some() || field.is_some();
+        let background = match a.get("background") {
+            None | Some(Value::Null) => None,
+            Some(_) if !visible => return Err(bad("background needs a visible signature: pass rect or field")),
+            Some(v) => {
+                let path = v.as_str().ok_or_else(|| bad("background must be a PNG or JPEG path"))?;
+                let path = self.resolve(path, false)?;
+                let file = std::fs::File::open(&path).map_err(|e| bad(format!("background {}: {e}", path.display())))?;
+                Some(pdfcraft_engine::SignatureImage::read(file).map_err(|e| bad(e.to_string()))?.graphic())
+            }
+        };
         let appearance = match a.get("appearance") {
             None | Some(Value::Null) => sign::Appearance::default(),
             Some(_) if !visible => return Err(bad("appearance needs a visible signature: pass rect or field")),
@@ -389,6 +399,7 @@ impl Automation {
             appearance,
             appearance_labels,
             graphic,
+            background,
             ..SignOptions::default()
         };
         let signed = self.session.sign(doc_id, &id, opts).map_err(|e| match e {
