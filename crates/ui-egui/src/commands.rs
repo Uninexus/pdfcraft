@@ -781,6 +781,7 @@ impl PdfCraftApp {
                 }
             }
             "page.insert" => self.insert_from_file_dialog(),
+            "page.insert_range" => self.insert_range_dialog(),
             "page.insert_clipboard" => self.insert_from_clipboard(ctx),
             "page.replace" => self.replace_pages_dialog(),
             "page.copy" => self.copy_pages(ctx, false),

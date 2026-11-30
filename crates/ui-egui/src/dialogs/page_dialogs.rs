@@ -26,6 +26,7 @@ const EXTRACT: &str = "page.extract";
 const ROTATE: &str = "page.rotate_dialog";
 const NUMBER: &str = "page.number";
 const REPLACE: &str = "page.replace";
+const INSERT_RANGE: &str = "page.insert_range";
 
 /// `(id, label)` options of a radio or choice row.
 fn options(items: &[(&str, &str)]) -> Vec<(String, Label)> {
@@ -323,6 +324,36 @@ fn number_dialog<'b>(fields: &'b mut DialogFields, count: usize) -> ParamDialog<
         .values(Bind::bound(fields))
 }
 
+/// The file and document an Insert page range dialog was opened for.
+pub(crate) struct InsertSource {
+    name: String,
+    bytes: Arc<Vec<u8>>,
+    src_pages: usize,
+    /// The document the pages go into, as it was when the dialog opened.
+    target: Option<PickTarget>,
+}
+
+impl InsertSource {
+    /// The pages typed (0-based, in the order typed, each once); all of them when none are.
+    fn pages(&self, fields: &DialogFields) -> Result<Vec<usize>, String> {
+        pages_to_extract(fields.text("pages").unwrap_or_default(), (0..self.src_pages).collect(), self.src_pages)
+    }
+
+    fn dialog<'b>(&self, fields: &'b mut DialogFields) -> ParamDialog<'b> {
+        let chosen = self.pages(fields);
+        let ready = chosen.is_ok();
+        let note = match chosen {
+            Ok(pages) => fmt(
+                tl!("{name} has {m} pages. Pages to insert after the selection: {n}."),
+                &[("name", &self.name), ("m", &self.src_pages.to_string()), ("n", &pages.len().to_string())],
+            ),
+            Err(e) => e,
+        };
+        let params = vec![Param::new("pages", tl!("Pages (such as 1-3, 6; empty for all)"), ParamKind::text(""))];
+        ParamDialog::new(INSERT_RANGE, tl!("Insert Pages"), params).ok_enabled(ready).footer_note(note).values(Bind::bound(fields))
+    }
+}
+
 /// The file and document a Replace dialog was opened for; the dialog's rows hold only the page numbers.
 pub(crate) struct ReplaceSource {
     name: String,
@@ -451,6 +482,23 @@ impl PdfCraftApp {
         self.open_page_dialog(ctx, NUMBER, seeds, move |fields| number_dialog(fields, count));
     }
 
+    /// Open the Insert Pages dialog for `bytes`, to choose which of its pages go in.
+    pub fn start_insert_range(&mut self, ctx: &egui::Context, name: String, bytes: Vec<u8>) {
+        let Some((_, id)) = self.active_ids() else { return };
+        let (src_pages, bytes) = match self.session.insert_source_inline(id, &name, &Arc::new(bytes)) {
+            Ok(source) => source,
+            Err(e) => {
+                self.notify_fmt("Couldn't use {name}: {e}", &[("name", &name), ("e", &e.to_string())]);
+                return;
+            }
+        };
+        let target = self.pick_target(Some(id));
+        let source = Arc::new(InsertSource { name, bytes, src_pages, target });
+        self.insert_source = Some(source.clone());
+        // The pages typed for another file don't carry over.
+        self.open_page_dialog(ctx, INSERT_RANGE, vec![("pages", FieldValue::from(""))], move |fields| source.dialog(fields));
+    }
+
     /// Open the Replace Pages dialog for `bytes`, replacing the selection (or the current page).
     pub fn start_replace(&mut self, ctx: &egui::Context, name: String, bytes: Vec<u8>) {
         let Some((i, id)) = self.active_ids() else { return };
@@ -527,6 +575,16 @@ impl PdfCraftApp {
                     first: result.fields.int("start").map_or(1, |n| n.max(1) as u32),
                 },
             );
+        }
+        if let Some(done) = self.dialogs.take_by_id::<HostedParamDialog>(dialog_id(INSERT_RANGE)) {
+            let source = self.insert_source.take();
+            if let (DialogResult::Ok(result), Some(source)) = (done, source)
+                // The pages go into the document the dialog was opened on (#167).
+                && self.still_pick_target(source.target)
+                && let Ok(pages) = source.pages(&result.fields)
+            {
+                self.insert_pages_of(ctx, source.name.clone(), source.bytes.clone(), pages);
+            }
         }
         if let Some(done) = self.dialogs.take_by_id::<HostedParamDialog>(dialog_id(REPLACE)) {
             let source = self.replace_source.take();

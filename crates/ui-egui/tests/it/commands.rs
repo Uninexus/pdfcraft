@@ -98,6 +98,7 @@ const PICKERS: &[&str] = &[
     "file.open",
     "page.combine",
     "page.insert",
+    "page.insert_range",
     "file.save_as",
     "create.file",
     "create.images",
