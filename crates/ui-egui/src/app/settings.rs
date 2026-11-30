@@ -201,6 +201,8 @@ impl Comment {
 pub struct Signature {
     pub signatures: Option<craft::review::ui::signature::SignatureSettings>,
     pub sign_graphic: Option<crate::sign_ui::SignGraphic>,
+    /// The signature background: one image, or none.
+    pub sign_background: Option<Vec<craft::review::SignatureImage>>,
     pub digital_ids: Option<Vec<crate::DigitalIdEntry>>,
     /// PEM text of each trusted certificate.
     pub trusted: Option<Vec<String>>,
@@ -726,6 +728,7 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
         Signature {
             signatures,
             sign_graphic,
+            sign_background: None,
             digital_ids: r.list("digital_ids"),
             trusted: r.list("trusted"),
             custom_stamps: r.text("custom_stamps"),

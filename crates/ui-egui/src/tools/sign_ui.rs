@@ -131,10 +131,13 @@ pub struct SignPreset {
     pub show_distinguished_name: bool,
     pub show_labels: bool,
     pub graphic: SignGraphic,
+    /// The logo or watermark behind the signature.
+    #[serde(default)]
+    pub background: Option<SignatureImage>,
 }
 
 impl SignPreset {
-    pub(crate) fn new(name: String, shown: &Appearance, graphic: SignGraphic) -> Self {
+    pub(crate) fn new(name: String, shown: &Appearance, graphic: SignGraphic, background: Option<SignatureImage>) -> Self {
         Self {
             name,
             show_name: shown.name,
@@ -144,6 +147,7 @@ impl SignPreset {
             show_distinguished_name: shown.distinguished_name,
             show_labels: shown.labels,
             graphic,
+            background,
         }
     }
 
@@ -182,6 +186,8 @@ pub struct SignDraft {
     pub graphic: SignGraphic,
     /// The image the dialog holds (remembered or chosen), so Image can be chosen again.
     pub image: Option<SignatureImage>,
+    /// The logo or watermark shown faded behind the signature.
+    pub background: Option<SignatureImage>,
     /// The name typed to save the appearance under.
     pub preset_name: String,
     pub new_id: NewIdDraft,
@@ -209,6 +215,7 @@ impl SignDraft {
             appearance: Appearance::default(),
             graphic: SignGraphic::Name,
             image: None,
+            background: None,
             preset_name: String::new(),
             new_id: NewIdDraft::default(),
             error: None,
@@ -348,6 +355,7 @@ impl PdfCraftApp {
         if let SignGraphic::Image(image) = &self.sign_graphic {
             draft.image = Some(image.clone());
         }
+        draft.background = self.sign_background.clone();
         self.sign_draft = Some(draft);
         // A dynamic form's preSign scripts run now, as signing the field begins, so what they
         // change and say shows before the signer confirms (DA 31's date the signature and lock the
@@ -559,6 +567,13 @@ impl PdfCraftApp {
             _ => None,
         };
         let choice = d.graphic.clone();
+        let behind = d.background.clone();
+        let background = match &behind {
+            Some(image) if d.rect.is_some() || d.field.is_some() => {
+                Some(crate::fill_sign::graphic(&SavedSignature::Image(image.clone())).ok_or("The background image has nothing to draw.")?)
+            }
+            _ => None,
+        };
         let opts = SignOptions {
             field: d.field.clone(),
             page: d.page,
@@ -574,6 +589,7 @@ impl PdfCraftApp {
             // The labels the preview shows: in the interface language, or all in English.
             appearance_labels: appearance_labels(crate::i18n::current()).0,
             graphic,
+            background,
             ..SignOptions::default()
         };
         // Signing saves, as in Acrobat: choose where (a cancelled save cancels signing). The
@@ -615,6 +631,7 @@ impl PdfCraftApp {
             #[cfg(target_os = "macos")]
             crate::macos_association::repair(&path);
             app.sign_graphic = choice;
+            app.sign_background = behind;
             if let Some(view) = app.views.iter_mut().find(|v| v.id == doc_id) {
                 view.invalidate_content();
             }
@@ -649,10 +666,11 @@ impl PdfCraftApp {
         graphic_of(self.signature.as_ref(), g)
     }
 
-    /// Sign as ▸ Choose image…: answered only into the signing dialog that asked.
-    pub(crate) fn pick_sign_graphic_image(&mut self) {
+    /// Sign as ▸ Choose image… (or, with `background`, Choose background image…): answered only
+    /// into the signing dialog that asked.
+    pub(crate) fn pick_sign_graphic_image(&mut self, background: bool) {
         let request = PickRequest::open(FilePurpose::SignGraphic.key()).filter(tl!("Image"), &["png", "jpg", "jpeg"]);
-        self.pick_first(request, None, |app: &mut Self, _: &egui::Context, path: PathBuf| {
+        self.pick_first(request, None, move |app: &mut Self, _: &egui::Context, path: PathBuf| {
             if app.sign_draft.is_none() {
                 return;
             }
@@ -667,8 +685,12 @@ impl PdfCraftApp {
                 });
             match (image, app.sign_draft.as_mut()) {
                 (Ok(image), Some(d)) => {
-                    d.graphic = SignGraphic::Image(image.clone());
-                    d.image = Some(image);
+                    if background {
+                        d.background = Some(image);
+                    } else {
+                        d.graphic = SignGraphic::Image(image.clone());
+                        d.image = Some(image);
+                    }
                     d.error = None;
                 }
                 (Ok(_), None) => {}

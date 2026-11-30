@@ -1,5 +1,6 @@
 use super::listing::{mk_rotation, nums, sig_fields, text, walk_sig_fields};
 use super::{Certificate, Dict, DigestAlg, DigitalId, Document, HashSet, Object, PdfString, SaveOptions, SignError, SignedData, Stream};
+use pdfcraft_cos::ObjRef;
 
 // ── signing ─────────────────────────────────────────────────────────────────────────────────
 
@@ -94,7 +95,12 @@ pub struct SignOptions {
     pub appearance_labels: AppearanceLabels,
     /// A drawing, typed signature or image shown where the large name would be.
     pub graphic: Option<crate::graphic::Graphic>,
+    /// A logo or watermark shown faded behind everything else in the visible signature.
+    pub background: Option<crate::graphic::Graphic>,
 }
+
+/// How opaque [`SignOptions::background`] is, so the words over it stay readable.
+const BACKGROUND_OPACITY: f64 = 0.2;
 
 /// The names to lock when only some fields are to be: each must be a form field that is not a
 /// signature field, so a mistyped name is refused instead of locking nothing.
@@ -540,6 +546,37 @@ pub fn display_date(pdf: &str) -> String {
     format!("{}.{}.{} {}:{}:{}{tz}", g(0..4), g(4..6), g(6..8), g(8..10), g(10..12), g(12..14))
 }
 
+/// Draw `background` faded into `area`, ahead of everything else; the image it names `/Bg`.
+fn draw_background(doc: &mut Document, background: &crate::graphic::Graphic, area: [f64; 4], out: &mut Vec<u8>) -> Result<Option<ObjRef>, SignError> {
+    let (ops, image) = background.draw(doc, area, "Bg")?;
+    out.extend_from_slice(b"q /Faded gs\n");
+    out.extend(ops.bytes());
+    out.extend_from_slice(b"Q\n");
+    Ok(image)
+}
+
+/// The pictures the visible signature names, and the opacity of a faded background.
+fn picture_resources(res: &mut Dict, image: Option<ObjRef>, behind: Option<ObjRef>, faded: bool) {
+    let mut xobjects = Dict::new();
+    for (name, picture) in [("Im1", image), ("Bg", behind)] {
+        if let Some(picture) = picture {
+            xobjects.set(name.as_bytes().to_vec(), Object::Ref(picture));
+        }
+    }
+    if image.is_some() || behind.is_some() {
+        res.set(b"XObject".to_vec(), Object::Dict(xobjects));
+    }
+    if faded {
+        let mut state = Dict::new();
+        state.set(b"Type".to_vec(), Object::name("ExtGState"));
+        state.set(b"ca".to_vec(), Object::Real(BACKGROUND_OPACITY));
+        state.set(b"CA".to_vec(), Object::Real(BACKGROUND_OPACITY));
+        let mut states = Dict::new();
+        states.set(b"Faded".to_vec(), Object::Dict(state));
+        res.set(b"ExtGState".to_vec(), Object::Dict(states));
+    }
+}
+
 /// The visible signature: the signer's name large on the left, or the graphic in its place, and
 /// the details on the right (Acrobat's standard layout), in Helvetica, or in the bundled Inter
 /// font when a detail needs characters beyond Western European. A graphic with no details beside
@@ -650,8 +687,12 @@ fn appearance(doc: &mut Document, rect: [f64; 4], turn: i64, name: &str, cert: &
         |s: &str, sz: f64, max_w: f64| -> Vec<String> { if needs_unicode { wrap_with(s, sz, max_w, inter_width) } else { wrap(s, sz, max_w) } };
     let encode_line =
         |l: &str| -> Vec<u8> { if let Some(m) = &metrics { literal(&m.encode(l).unwrap_or_else(|| win_ansi(l))) } else { literal(&win_ansi(l)) } };
+    let mut behind = None;
     if w > 1.0 && h > 1.0 {
         let pad = (h * 0.06).clamp(1.0, 6.0);
+        if let Some(g) = &opts.background {
+            behind = draw_background(doc, g, [pad, pad, (w - 2.0 * pad).max(0.0), (h - 2.0 * pad).max(0.0)], &mut out)?;
+        }
         let (left_w, right_x) = match (&opts.graphic, a.name) {
             (Some(_), _) if lines.is_empty() => (w, pad),
             (Some(_), _) | (None, true) => (w * 0.5, w * 0.5 + pad),
@@ -659,7 +700,7 @@ fn appearance(doc: &mut Document, rect: [f64; 4], turn: i64, name: &str, cert: &
         };
         let right_w = (w - right_x - pad).max(1.0);
         if let Some(g) = &opts.graphic {
-            let (ops, im) = g.draw(doc, [pad, pad, (left_w - 2.0 * pad).max(0.0), (h - 2.0 * pad).max(0.0)])?;
+            let (ops, im) = g.draw(doc, [pad, pad, (left_w - 2.0 * pad).max(0.0), (h - 2.0 * pad).max(0.0)], "Im1")?;
             out.extend(ops.bytes());
             image = im;
         }
@@ -714,11 +755,7 @@ fn appearance(doc: &mut Document, rect: [f64; 4], turn: i64, name: &str, cert: &
     }
     let mut res = Dict::new();
     res.set(b"Font".to_vec(), Object::Dict(fonts));
-    if let Some(im) = image {
-        let mut xobjects = Dict::new();
-        xobjects.set(b"Im1".to_vec(), Object::Ref(im));
-        res.set(b"XObject".to_vec(), Object::Dict(xobjects));
-    }
+    picture_resources(&mut res, image, behind, opts.background.is_some() && w > 1.0 && h > 1.0);
     d.set(b"Resources".to_vec(), Object::Dict(res));
     Ok(Stream::flate(d, &out))
 }

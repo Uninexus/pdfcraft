@@ -922,6 +922,8 @@ pub struct PdfCraftApp {
     pub initials: Option<craft::review::SavedSignature>,
     /// What visible digital signatures show on their left.
     pub sign_graphic: sign_ui::SignGraphic,
+    /// The logo or watermark last signed with behind the signature.
+    pub sign_background: Option<craft::review::SignatureImage>,
     /// Signature appearances saved by name in the signing dialog.
     pub sign_presets: Vec<sign_ui::SignPreset>,
     /// The Comment Properties dialog, while it is open.

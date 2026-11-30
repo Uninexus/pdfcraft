@@ -96,8 +96,8 @@ impl Graphic {
     }
 
     /// Check the graphic and draw it into `area` (`[x, y, w, h]` in the appearance's space):
-    /// content operators, and the image XObject added to `doc` that they name `/Im1`.
-    pub(crate) fn draw(&self, doc: &mut Document, area: [f64; 4]) -> Result<(String, Option<ObjRef>), SignError> {
+    /// content operators, and the image XObject added to `doc` that they name `/{name}`.
+    pub(crate) fn draw(&self, doc: &mut Document, area: [f64; 4], name: &str) -> Result<(String, Option<ObjRef>), SignError> {
         self.check()?;
         let n = crate::pdf::fmt;
         match self {
@@ -148,7 +148,7 @@ impl Graphic {
                 let (w, h) = (f64::from(*width), f64::from(*height));
                 let (k, x, y) = fit([0.0, 0.0, w, h], area);
                 let image = image_xobject(doc, *width, *height, rgba);
-                Ok((format!("q {} 0 0 {} {} {} cm /Im1 Do Q\n", n(w * k), n(h * k), n(x), n(y)), Some(image)))
+                Ok((format!("q {} 0 0 {} {} {} cm /{name} Do Q\n", n(w * k), n(h * k), n(x), n(y)), Some(image)))
             }
         }
     }

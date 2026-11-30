@@ -1320,6 +1320,7 @@ fn all_tools() -> Vec<ToolDef> {
                     "reason": { "type": "string" },
                     "location": { "type": "string" },
                     "contact": { "type": "string" },
+                    "background": { "type": "string", "description": "As sign_document: a PNG or JPEG logo shown faded behind the visible signature." },
                     "graphic": { "type": "object", "description": "As sign_document: exactly one of image, text or strokes; needs the field to be visible.", "minProperties": 1, "maxProperties": 1 },
                     "appearance": { "type": "object", "description": "As sign_document: what a visible signature shows." },
                     "labels": { "type": "object", "description": "As sign_document: the words of a visible signature's labels." }
@@ -1380,6 +1381,7 @@ fn all_tools() -> Vec<ToolDef> {
                     "location": { "type": "string" },
                     "contact": { "type": "string" },
                     "certify": { "type": "string", "enum": ["no_changes", "form_fill", "comments"] }, "lock_fields": { "type": ["boolean", "array"], "items": { "type": "string" } },
+                    "background": { "type": "string", "description": "A PNG or JPEG logo or watermark shown faded behind the visible signature (needs rect or a visible field)." },
                     "graphic": {
                         "type": "object",
                         "description": "Exactly one of image, text or strokes.",
