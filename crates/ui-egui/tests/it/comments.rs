@@ -5167,10 +5167,9 @@ fn a_replys_menu_sets_its_status() {
     let status = |text: &str| states.statuses(all.iter().find(|a| a.contents.as_deref() == Some(text)).expect("there"));
     assert_eq!(status("Wrong reply"), [("Tester", "Completed")]);
     assert_eq!(status("The comment"), [("Ben", "Accepted")], "as it was");
-    // The card has no badge for a reply's status: its menu names it.
-    reply_options(&h, "Wrong reply").click();
-    h.run_steps(2);
-    h.get_by_label("Tester: Completed");
+    // The reply wears the status, as a comment does.
+    let badge = h.get_by_label("Tester: Completed").rect();
+    assert!(reply_row(&h, "Wrong reply").rect().contains(badge.center()), "{badge:?}");
 }
 
 /// What the Comments panel's cards and menus give the engine: an `Add` and a `Reply` from the
