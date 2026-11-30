@@ -2,6 +2,8 @@ use super::annotations::{FieldWalk, MAX_LINK_ATTACHMENT_TEXT_BYTES};
 use super::model::{Attachment, AttachmentSource, PageInfo, Portfolio, PortfolioView, Xfa};
 use super::navigation::{NameTreeSeen, text_string};
 use super::resources::{FONT_ENTRY_COST, FONT_LIST_WARNING, MAX_FONT_FIELD_BYTES, MAX_FONT_WALK_BYTES};
+use std::collections::HashSet;
+
 use super::{
     Arc, AssertUnwindSafe, Dictionary, DocInfo, Document, HashMap, LazyStructure, LoadOptions, Object, ObjectId, OnceCell, OpenError, Structure,
     catch_unwind,

@@ -1058,6 +1058,8 @@ fn a_saved_attachment_carries_the_documents_zone() {
         }
 
         fn write(&self, path: &std::path::Path, bytes: &[u8], intent: craft::host::WriteIntent) -> Result<bool, craft::host::FileError> {
+            // On disk too: a zone is only given to a file that is there.
+            std::fs::write(path, bytes).expect("the saved file");
             craft::host::NoPickFiles::default().write(path, bytes, intent)
         }
 
@@ -1077,9 +1079,7 @@ fn a_saved_attachment_carries_the_documents_zone() {
         let chosen = dir.0.join(format!("saved{i}.exe"));
         h.state_mut().attachment_action(&ctx, id, 0, false);
         h.answer(Picked::Paths(vec![chosen.clone()]));
-        // The host's file service keeps what it is given in memory; only the Mark-of-the-Web
-        // stream of the same name reaches the disk (and makes an empty file there).
-        assert_eq!(h.files.file(&chosen).as_deref(), Some(&b"hello notes"[..]));
+        assert_eq!(std::fs::read(&chosen).unwrap(), b"hello notes");
         assert_eq!(zone_of(&chosen).as_deref(), Some(expected.as_bytes()), "document {i}");
     }
 }

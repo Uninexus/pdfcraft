@@ -67,7 +67,6 @@ impl PdfCraftApp {
             }
         }
     }
-}
 
     fn sync_host_locale(&mut self) {
         let Some(catalogs) = self.host.i18n() else { return };

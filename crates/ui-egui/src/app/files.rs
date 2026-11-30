@@ -863,7 +863,7 @@ impl PdfCraftApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn open_path_at_page(&mut self, path: &str, page: usize) -> OpenOutcome {
         let destination = pdfcraft_render::RemoteDestination::Page { page, view: pdfcraft_render::DestView::Top };
-        self.open_file_request(path, Some(destination), None, None)
+        self.open_file_request(path, Some(destination), None, None, None)
     }
 
     #[cfg(not(target_arch = "wasm32"))]

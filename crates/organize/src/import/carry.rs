@@ -325,7 +325,7 @@ mod tests {
         for (order, truncated) in [("BE", [0xfe, 0xff, 0x00, 0x41, 0x00].as_slice()), ("LE", [0xff, 0xfe, 0x41, 0x00, 0x00].as_slice())] {
             let mut doc = build(&bodies);
             set_attachments(&mut doc, vec![(truncated.to_vec(), Object::Null), (truncated.to_vec(), Object::Null)]).unwrap();
-            let entries = crate::attachments::entries(&doc);
+            let entries = crate::attachments::entries(&doc).0;
             let names: Vec<String> = entries.iter().map(|(k, _)| key_text(k)).collect();
             assert_eq!(names, ["A", "A (2)"], "{order}");
             let renamed = entries.iter().map(|(k, _)| k).find(|k| key_text(k) == "A (2)").expect("{order}: renamed key");
