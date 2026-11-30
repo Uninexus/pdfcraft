@@ -212,18 +212,10 @@ fn annotation_at(info: &DocInfo, key: (usize, usize)) -> Option<&Annotation> {
     info.annotations.iter().find(|a| (a.page, a.index) == key)
 }
 
-/// The statuses of a reply and Set status, for its menu: a card shows no badge on a reply, so the
-/// menu names each reviewer's. `author` is who a new status is by, `None` when none can be set.
-fn status_rows(states: &ReviewStates<'_>, a: &Annotation, author: Option<&str>) -> Vec<Entry<CardRow>> {
-    let statuses = reviewer_statuses(states, a);
-    let mut rows: Vec<Entry<CardRow>> = statuses
-        .iter()
-        .filter(|s| s.status != ReviewStatus::None)
-        .map(|s| Entry::heading(format!("{}: {}", s.reviewer, status_word(review_state(s.status)))))
-        .collect();
-    let Some(author) = author else { return rows };
-    let mine = statuses.iter().find(|s| s.reviewer.trim() == author.trim()).map_or(ReviewState::None, |s| review_state(s.status));
-    rows.push(Entry::heading(tl!("Set status").to_string()));
+/// Set status for a reply's menu, `author`'s own status checked.
+fn status_rows(states: &ReviewStates<'_>, a: &Annotation, author: &str) -> Vec<Entry<CardRow>> {
+    let mine = reviewer_statuses(states, a).iter().find(|s| s.reviewer.trim() == author.trim()).map_or(ReviewState::None, |s| review_state(s.status));
+    let mut rows = vec![Entry::heading(tl!("Set status").to_string())];
     for state in [ReviewState::None, ReviewState::Accepted, ReviewState::Cancelled, ReviewState::Completed, ReviewState::Rejected] {
         rows.push(Entry::new(CardRow::Status(state), status_word(state).to_string()).checked(state == mine));
     }
@@ -241,7 +233,7 @@ fn status_word(state: ReviewState) -> &'static str {
 }
 
 /// The rows a comment's card menu adds: its attachment, checkmark, copy and properties. A reply
-/// adds its statuses and Set status; `replies` holds the lead card's, found once for the pass.
+/// adds Set status, when comments can be made; `replies` holds the replies, found once for the pass.
 fn card_rows(
     doc: &pdfcraft_engine::Document,
     map: &ThreadMap,
@@ -254,7 +246,7 @@ fn card_rows(
     let info = &doc.info;
     let Some(key) = map.key(thread.id, index) else { return Vec::new() };
     if index > 0 {
-        return replies.get(&key).map_or_else(Vec::new, |a| status_rows(states, a, author));
+        return replies.get(&key).zip(author).map_or_else(Vec::new, |(a, author)| status_rows(states, a, author));
     }
     let Some(a) = annotation_at(info, key) else { return Vec::new() };
     let mut rows = Vec::new();
@@ -339,11 +331,8 @@ pub(crate) fn show(
     }
     let states = ReviewStates::new(&info.annotations);
     let status_author = allowed.then_some(prefs.author.as_str());
-    // Only the lead card has menus, and they are asked for every pass.
-    let lead_members: std::collections::HashSet<(usize, usize)> =
-        view.session.comments.panel.selected.lead.and_then(|id| map.keys.get(&id)).into_iter().flatten().copied().collect();
-    let lead_replies: HashMap<(usize, usize), &Annotation> =
-        info.annotations.iter().filter(|a| lead_members.contains(&(a.page, a.index))).map(|a| ((a.page, a.index), a)).collect();
+    // Badges and menu rows are asked for reply by reply, every pass.
+    let replies: HashMap<(usize, usize), &Annotation> = info.annotations.iter().filter(|a| a.is_reply()).map(|a| ((a.page, a.index), a)).collect();
     let output = CommentsPanel::new(tl!("Comments"), &list, &mut view.session.comments.panel)
         .header(CommentsHeader::Hosted)
         .page_order(PageOrder::Document)
@@ -352,7 +341,10 @@ pub(crate) fn show(
         .read_only(!allowed)
         .now(now_seconds())
         .page_label(|page| info.pages.get(page).map_or("?", |p| p.label.as_str()).to_owned())
-        .card_rows(|thread, index| card_rows(doc, &map, thread, index, &states, &lead_replies, status_author))
+        .card_rows(|thread, index| card_rows(doc, &map, thread, index, &states, &replies, status_author))
+        .reply_badges(|thread, index| {
+            map.key(thread.id, index).and_then(|key| replies.get(&key)).map_or_else(Vec::new, |a| reviewer_statuses(&states, a))
+        })
         .show(ui);
     // Picking a card in the panel (even one already selected on the page) acts on the card's
     // comment, forgetting any group subordinate a page click remembered (#4358).
