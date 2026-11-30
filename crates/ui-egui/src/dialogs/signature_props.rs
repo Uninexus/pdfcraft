@@ -1,5 +1,6 @@
 //! Signature properties: one signature's verdict and details in a dialog, from `sign.properties` or the signature in
-//! the Signatures panel. It reads what validation already found and changes nothing.
+//! the Signatures panel. It reads what validation already found; the one thing it changes is the trust store, when
+//! Add to trusted certificates is pressed for a signer whose validity is unknown.
 
 use craft::ui::buttons::Button;
 use craft::ui::contract::{Bind, Entry, Show as _, ShowContainer as _};
@@ -28,6 +29,8 @@ pub(crate) struct SignaturePropsDialog {
     signatures: Vec<SignatureInfo>,
     /// Show certificate… was clicked: the chain to open the viewer on.
     certificate: Option<Vec<sign::Certificate>>,
+    /// Add to trusted certificates was clicked: the signer's certificate to trust.
+    trust: Option<sign::Certificate>,
 }
 
 fn signed(signatures: &[SignatureInfo]) -> Vec<SignatureInfo> {
@@ -103,7 +106,7 @@ impl PdfCraftApp {
         let field = field.filter(|f| signatures.iter().any(|s| s.field == *f)).unwrap_or_else(|| first.field.clone());
         crate::dialogs::host::open(
             self,
-            SignaturePropsDialog { id: dialog_id("signature-properties"), chosen: Chosen { field }, signatures, certificate: None },
+            SignaturePropsDialog { id: dialog_id("signature-properties"), chosen: Chosen { field }, signatures, certificate: None, trust: None },
         );
     }
 
@@ -115,6 +118,10 @@ impl PdfCraftApp {
             self.dialogs.cancel::<SignaturePropsDialog>(ctx);
             crate::sign_ui::cert_viewer::open(self, chain);
             return;
+        }
+        // The dialog stays: the signatures read below are the ones validated with it.
+        if let Some(certificate) = dialog.trust.take() {
+            self.trust_certificate(certificate);
         }
         let signatures = self.active_ids().and_then(|(_, id)| self.session.get(id)).map(|d| signed(&d.signatures)).unwrap_or_default();
         if signatures.is_empty() {
@@ -133,7 +140,7 @@ impl StackDialog for SignaturePropsDialog {
     }
 
     fn show(&mut self, ui: &mut Ui, _: &DialogStack) -> Option<DialogResult<()>> {
-        let SignaturePropsDialog { chosen, signatures, certificate, .. } = self;
+        let SignaturePropsDialog { chosen, signatures, certificate, trust, .. } = self;
         let close = FooterButton::new(tl!("Close").to_string(), DialogRole::Cancel);
         let out =
             FormDialog::new(tl!("Signature properties").to_string(), Bind::bound(chosen)).shaped(|d| d.buttons([close])).show(ui, |ui, _, c| {
@@ -169,6 +176,14 @@ impl StackDialog for SignaturePropsDialog {
                     && Button::new(tl!("Show certificate…")).show(ui).clicked()
                 {
                     *certificate = Some(crate::sign_ui::panel::certificate_chain(s, signer));
+                    ui.ctx().request_repaint();
+                }
+                // As in the Signatures panel: exactly the signer shown, only while its validity is unknown.
+                if let Some(signer) = &s.certificate
+                    && s.status == SignatureStatus::Unknown
+                    && Button::new(tl!("Add to trusted certificates")).show(ui).clicked()
+                {
+                    *trust = Some(signer.clone());
                     ui.ctx().request_repaint();
                 }
                 true
