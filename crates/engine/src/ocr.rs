@@ -974,8 +974,15 @@ impl Session {
     /// [`Document::export_office_with_ocr`](crate::Document::export_office_with_ocr) exports the
     /// words without changing the document.
     pub fn scan_ocr_job(&self, id: DocId, settings: OcrSettings) -> Option<OcrJob> {
+        self.scan_ocr_job_for(id, &[], settings)
+    }
+
+    /// [`Session::scan_ocr_job`] reading only `pages` (0-based; empty = all).
+    pub fn scan_ocr_job_for(&self, id: DocId, pages: &[usize], settings: OcrSettings) -> Option<OcrJob> {
         let doc = self.get(id)?;
-        let pictured: Vec<usize> = (0..doc.info.pages.len()).filter(|&p| !doc.page_images(p).is_empty()).collect();
+        let wanted: Option<std::collections::HashSet<usize>> = (!pages.is_empty()).then(|| pages.iter().copied().collect());
+        let pictured: Vec<usize> =
+            (0..doc.info.pages.len()).filter(|p| wanted.as_ref().is_none_or(|w| w.contains(p))).filter(|&p| !doc.page_images(p).is_empty()).collect();
         // No pages at all would mean every page.
         if pictured.is_empty() {
             return None;

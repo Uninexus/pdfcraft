@@ -17045,6 +17045,11 @@ fn office_export_recognizes_scanned_pages() {
     let out = ok(&mut a, "doc_export_office", json!({ "doc": scan, "path": "unread.md", "recognize_scans": false }));
     assert!(out["recognized_words"].is_null(), "{out}");
     assert!(!said("unread.md").contains("searchable"));
+    // Plain text is read the same way.
+    let out = ok(&mut a, "doc_export_text", json!({ "doc": scan, "path": "read.txt" }));
+    assert!(out["recognized_words"].as_u64().unwrap() >= 4 && said("read.txt").contains("searchable"), "{out}");
+    let out = ok(&mut a, "doc_export_text", json!({ "doc": scan, "path": "unread.txt", "recognize_scans": false }));
+    assert!(out["recognized_words"].is_null() && !said("unread.txt").contains("searchable"), "{out}");
     // The words went into the file only: the scan still has none to find.
     assert!(ok(&mut a, "ocr_recognize", json!({ "doc": scan, "pages": [1] }))["pages"][0]["skipped"].is_null());
     // A document with its own text has nothing to read.
