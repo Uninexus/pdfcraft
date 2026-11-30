@@ -29,6 +29,8 @@ pub struct RedactFolderRequest {
     pub recursive: bool,
     /// Also remove hidden information from the copies.
     pub remove_hidden: bool,
+    /// Search scanned pages by text recognition too.
+    pub recognize_scans: bool,
 }
 
 /// A running redaction: the count the job and the progress card share.
@@ -47,6 +49,7 @@ fn params() -> Vec<Param> {
         Param::new("pattern", tl!("Pattern"), ParamKind::choice(patterns, Some(RedactPattern::Ssn.id().to_string()))).visible_when("mode", "pattern"),
         Param::new("subfolders", tl!("Include subfolders"), ParamKind::bool(true)),
         Param::new("hidden", tl!("Also remove hidden information from the copies"), ParamKind::bool(false)),
+        Param::new("scans", tl!("Search scanned pages by text recognition"), ParamKind::bool(true)),
     ]
 }
 
@@ -61,7 +64,12 @@ fn request(fields: &DialogFields) -> Option<RedactFolderRequest> {
         }
         Target::Words { words, case_sensitive: fields.bool("case").unwrap_or(false), whole_words: fields.bool("whole").unwrap_or(false) }
     };
-    Some(RedactFolderRequest { target, recursive: fields.bool("subfolders").unwrap_or(true), remove_hidden: fields.bool("hidden").unwrap_or(false) })
+    Some(RedactFolderRequest {
+        target,
+        recursive: fields.bool("subfolders").unwrap_or(true),
+        remove_hidden: fields.bool("hidden").unwrap_or(false),
+        recognize_scans: fields.bool("scans").unwrap_or(true),
+    })
 }
 
 /// Pages (0-based, ascending) as "1-3, 5".
@@ -84,7 +92,18 @@ fn report(results: &[FileResult], summary: &Summary) -> String {
             String::new()
         } else {
             let list = page_list(p);
-            format!(" {}", crate::i18n::fmt(tl!("NOT SEARCHED, no text on page(s) {p}: check these by eye."), &[("p", &list)]))
+            format!(" {}", crate::i18n::fmt(tl!("NOT SEARCHED, no text or an unread picture on page(s) {p}: check these by eye."), &[("p", &list)]))
+        }
+    };
+    let read_scans = |p: &[usize]| {
+        if p.is_empty() {
+            String::new()
+        } else {
+            let list = page_list(p);
+            format!(
+                " {}",
+                crate::i18n::fmt(tl!("Pictures on page(s) {p} searched by text recognition, which can miss: check these by eye."), &[("p", &list)])
+            )
         }
     };
     let mut skipped = Vec::new();
@@ -93,8 +112,10 @@ fn report(results: &[FileResult], summary: &Summary) -> String {
         let name = r.path.display().to_string();
         match &r.outcome {
             Outcome::Skipped(why) => skipped.push(format!("{name}: {} {why}", tl!("NOT REDACTED:"))),
-            Outcome::NoMatch { unsearched: p } => checked.push(format!("{name}: {}{}", tl!("no match, no copy written."), unsearched(p))),
-            Outcome::Redacted { output, matches, still_holding, unsearched: p } => {
+            Outcome::NoMatch { unsearched: p, recognized: r } => {
+                checked.push(format!("{name}: {}{}{}", tl!("no match, no copy written."), unsearched(p), read_scans(r)))
+            }
+            Outcome::Redacted { output, matches, still_holding, unsearched: p, recognized: r } => {
                 let mut line = format!(
                     "{name}: {}",
                     crate::i18n::fmt(tl!("{n} match(es) redacted into {o}."), &[("n", &matches.to_string()), ("o", &output.display().to_string())])
@@ -107,6 +128,7 @@ fn report(results: &[FileResult], summary: &Summary) -> String {
                     ));
                 }
                 line.push_str(&unsearched(p));
+                line.push_str(&read_scans(r));
                 checked.push(line);
             }
         }
@@ -114,6 +136,9 @@ fn report(results: &[FileResult], summary: &Summary) -> String {
     let mut out = Vec::new();
     if summary.cancelled {
         out.push(tl!("The run was cancelled: files not listed here were not looked at.").to_string());
+    }
+    if let Some(why) = &summary.unrecognized {
+        out.push(crate::i18n::fmt(tl!("Scanned pages were not recognized, so they were not searched: {why}"), &[("why", why)]));
     }
     if summary.capped {
         out.push(tl!("The folder holds more than one run takes: files not listed here were not looked at.").to_string());
@@ -127,7 +152,7 @@ fn report(results: &[FileResult], summary: &Summary) -> String {
 fn message(results: &[FileResult], summary: &Summary, report: Option<&Path>) -> String {
     let unsearched = results
         .iter()
-        .filter(|r| matches!(&r.outcome, Outcome::Redacted { unsearched, .. } | Outcome::NoMatch { unsearched } if !unsearched.is_empty()))
+        .filter(|r| matches!(&r.outcome, Outcome::Redacted { unsearched, .. } | Outcome::NoMatch { unsearched, .. } if !unsearched.is_empty()))
         .count();
     let counts =
         [("r", summary.redacted.to_string()), ("m", summary.no_match.to_string()), ("s", summary.skipped.to_string()), ("u", unsearched.to_string())];
@@ -136,6 +161,14 @@ fn message(results: &[FileResult], summary: &Summary, report: Option<&Path>) -> 
         crate::i18n::fmt(tl!("Redacted {r} file(s). No match: {m}. Not redacted: {s}. With pages that could not be searched: {u}."), &counts);
     if summary.cancelled {
         out = format!("{} {out}", tl!("Cancelled."));
+    }
+    let read = results
+        .iter()
+        .filter(|r| matches!(&r.outcome, Outcome::Redacted { recognized, .. } | Outcome::NoMatch { recognized, .. } if !recognized.is_empty()))
+        .count();
+    if read > 0 {
+        out.push(' ');
+        out.push_str(&crate::i18n::fmt(tl!("With scanned pages searched by recognition, to check by eye: {n}."), &[("n", &read.to_string())]));
     }
     out.push(' ');
     match report {
@@ -160,7 +193,13 @@ fn write_report(dir: &Path, text: &str) -> Option<PathBuf> {
 
 /// The whole run, on a worker thread; the result is what the notice says.
 fn run(folder: &Path, request: RedactFolderRequest, output: PathBuf, count: &JobCount, wake: &dyn Fn()) -> String {
-    let options = Options { target: request.target, recursive: request.recursive, output, remove_hidden: request.remove_hidden };
+    let options = Options {
+        target: request.target,
+        recursive: request.recursive,
+        output,
+        remove_hidden: request.remove_hidden,
+        recognize_scans: request.recognize_scans,
+    };
     let mut results = Vec::new();
     let done = redact_folder::redact_folder(folder, &options, &|| count.cancelled(), &mut |total, result| {
         results.push(result);

@@ -46,28 +46,36 @@ impl Automation {
             recursive: a.opt_bool("recursive")?.unwrap_or(false),
             output: self.resolve(out, true)?,
             remove_hidden: a.opt_bool("remove_hidden")?.unwrap_or(false),
+            recognize_scans: a.opt_bool("recognize_scans")?.unwrap_or(true),
         };
         let name = |path: &Path| path.strip_prefix(&folder).unwrap_or(path).to_string_lossy().replace('\\', "/");
         let numbered = |pages: &[usize]| pages.iter().map(|p| p.saturating_add(1)).collect::<Vec<_>>();
         let mut files = Vec::new();
         let summary = redact_folder::redact_folder(&folder, &options, &|| false, &mut |_, file| {
             let mut entry = match &file.outcome {
-                Outcome::Redacted { output, matches, still_holding, unsearched } => json!({ "outcome": "redacted",
-                    "output": output.to_string_lossy(), "matches": matches, "still_holding": still_holding, "unsearched_pages": numbered(unsearched) }),
-                Outcome::NoMatch { unsearched } => json!({ "outcome": "no_match", "unsearched_pages": numbered(unsearched) }),
+                Outcome::Redacted { output, matches, still_holding, unsearched, recognized } => json!({ "outcome": "redacted",
+                    "output": output.to_string_lossy(), "matches": matches, "still_holding": still_holding,
+                    "unsearched_pages": numbered(unsearched), "recognized_pages": numbered(recognized) }),
+                Outcome::NoMatch { unsearched, recognized } => {
+                    json!({ "outcome": "no_match", "unsearched_pages": numbered(unsearched), "recognized_pages": numbered(recognized) })
+                }
                 Outcome::Skipped(reason) => json!({ "outcome": "skipped", "reason": reason }),
             };
             entry["file"] = json!(name(&file.path));
             files.push(entry);
         })
         .map_err(failed)?;
-        Ok(json!({
+        let mut result = json!({
             "files_found": summary.files_found,
             "redacted": summary.redacted,
             "no_match": summary.no_match,
             "skipped": summary.skipped,
             "capped": summary.capped,
             "files": files,
-        }))
+        });
+        if let Some(why) = &summary.unrecognized {
+            result["warnings"] = json!([format!("scanned pages were not recognized, so they were not searched: {why}")]);
+        }
+        Ok(result)
     }
 }

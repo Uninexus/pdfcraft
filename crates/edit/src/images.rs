@@ -283,6 +283,18 @@ impl ImageState {
     }
 }
 
+/// Whether page `page` (0-based) may show a picture: an image or Form it draws, or an inline
+/// image. True also when its content can't be read, so a caller who must not overlook a
+/// picture (a search through scans) does not.
+pub fn draws_picture(doc: &Document, page: usize) -> bool {
+    if page_images(doc, page).map_or(true, |images| !images.is_empty()) {
+        return true;
+    }
+    let Ok(p) = page_of(doc, page) else { return true };
+    let Ok(streams) = content_streams(doc, &p.dict) else { return true };
+    joined(&streams).parse().ops.iter().any(|op| op.op.as_slice() == b"BI")
+}
+
 /// The images and Form artwork page `page` (0-based) draws, in drawing order.
 /// Forms stay intact: no traversal or rewriting of their internal objects is needed.
 pub fn page_images(doc: &Document, page: usize) -> Result<Vec<PageImage>, EditError> {
