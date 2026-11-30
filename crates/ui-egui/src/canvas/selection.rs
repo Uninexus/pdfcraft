@@ -95,6 +95,10 @@ impl PageTextSource for AppText<'_> {
         self.text.line_at(glyph).map(|(first, last)| first..last.saturating_add(1))
     }
 
+    fn paragraph_at(&self, glyph: usize) -> Option<Range<usize>> {
+        self.text.paragraph_at(glyph).map(|(first, last)| first..last.saturating_add(1))
+    }
+
     fn text_of(&self, glyphs: Range<usize>) -> String {
         self.text.text_of(glyphs)
     }

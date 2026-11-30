@@ -6,7 +6,7 @@
 //! maps view space to the screen with a single scale.
 //!
 //! On top of the glyph list: line grouping (baseline clustering), word gaps, plain-text output,
-//! case-insensitive search and reading-order selection.
+//! paragraph guessing, case-insensitive search and reading-order selection.
 
 use craft_pdf::interpret::font::Glyph;
 use craft_pdf::interpret::{
@@ -40,6 +40,7 @@ impl TextFilter {
     }
 }
 
+mod paragraph;
 mod search;
 
 /// Whether `(x, y)` lies in or on the convex quadrilateral `quad`, whichever way it winds. A
@@ -310,6 +311,13 @@ impl PageText {
             last += 1;
         }
         Some((first, last))
+    }
+
+    /// The paragraph around glyph `i` as its first and last glyph (four clicks): the lines in reading order that
+    /// carry on from one another. A guess from their direction, size, spacing and indents, not the document's
+    /// structure.
+    pub fn paragraph_at(&self, i: usize) -> Option<(usize, usize)> {
+        paragraph::paragraph_at(self, i)
     }
 
     /// Merge the boxes of `range` into one rectangle per line (for highlighting).

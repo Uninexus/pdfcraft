@@ -245,21 +245,23 @@ fn select_all_keeps_every_line_of_uneven_columns() {
     assert_eq!(text(&h).as_deref(), Some(UNEVEN_PAGE_TEXT));
 }
 
-/// Four clicks select the page, and a pointer that moves on a little after the fourth press
-/// keeps it whole: the page unit has no rows to take.
+/// Four clicks select the paragraph and five the page, and a pointer that moves on a little after
+/// the last press keeps it whole: neither unit has rows to take.
 #[test]
-fn four_clicks_then_a_short_drag_keep_the_whole_page() {
-    let mut h = uneven_harness();
-    let at = glyph(&h, 2);
-    for _ in 0..3 {
-        for pressed in [true, false] {
-            h.hover_at(at);
-            h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
-            h.run_steps(1);
+fn four_or_five_clicks_then_a_short_drag_keep_the_paragraph_or_the_page() {
+    for (clicks, want) in [(4, "Left first line.\nLeft other line.\nLeft final line."), (5, UNEVEN_PAGE_TEXT)] {
+        let mut h = uneven_harness();
+        let at = glyph(&h, 2);
+        for _ in 1..clicks {
+            for pressed in [true, false] {
+                h.hover_at(at);
+                h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+                h.run_steps(1);
+            }
         }
+        drag(&mut h, at, at + vec2(30.0, 8.0), Modifiers::NONE);
+        assert_eq!(text(&h).as_deref(), Some(want), "{clicks} clicks");
     }
-    drag(&mut h, at, at + vec2(30.0, 8.0), Modifiers::NONE);
-    assert_eq!(text(&h).as_deref(), Some(UNEVEN_PAGE_TEXT));
 }
 
 fn uneven_harness() -> Harness<'static, PdfCraftApp> {

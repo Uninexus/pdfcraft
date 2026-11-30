@@ -4312,3 +4312,139 @@ fn an_unattached_alphabetic_mark_reads_with_the_glyphs_at_its_place() {
     let text = layout(v).plain_text();
     assert_eq!(text, "שלום\u{345}ab");
 }
+
+/// The text of the paragraph around the first `word` on the page `ops` draws.
+fn paragraph_of(ops: &str, word: &str) -> String {
+    let text = extract_page(&text_page(ops), 0, &InterpreterSettings::default()).unwrap();
+    let at = text.find(word).first().expect("the word is on the page").start;
+    let (first, last) = text.paragraph_at(at).expect("a paragraph around it");
+    text.text_of(first..last + 1)
+}
+
+/// `lines` in 12 pt Helvetica, each `(x, y, text)`.
+fn placed_lines(lines: &[(f32, f32, &str)]) -> String {
+    lines.iter().map(|(x, y, s)| format!("BT /F1 12 Tf 1 0 0 1 {x} {y} Tm ({s}) Tj ET\n")).collect()
+}
+
+#[test]
+fn extra_space_between_lines_parts_paragraphs() {
+    let page = placed_lines(&[
+        (50.0, 300.0, "alpha one"),
+        (50.0, 286.0, "bravo two"),
+        (50.0, 272.0, "charlie three"),
+        (50.0, 250.0, "delta four"),
+        (50.0, 236.0, "echo five"),
+        (50.0, 190.0, "foxtrot alone"),
+    ]);
+    for word in ["alpha", "bravo", "charlie"] {
+        assert_eq!(paragraph_of(&page, word), "alpha one\nbravo two\ncharlie three", "from {word}");
+    }
+    assert_eq!(paragraph_of(&page, "echo"), "delta four\necho five");
+    assert_eq!(paragraph_of(&page, "foxtrot"), "foxtrot alone", "a line on its own");
+    // Double spacing is line spacing when every line has it.
+    let double = placed_lines(&[(50.0, 300.0, "golf one"), (50.0, 273.0, "hotel two"), (50.0, 246.0, "india three")]);
+    assert_eq!(paragraph_of(&double, "hotel"), "golf one\nhotel two\nindia three");
+}
+
+#[test]
+fn a_first_line_indent_starts_a_paragraph_and_list_items_keep_their_hanging_lines() {
+    let page = placed_lines(&[
+        (50.0, 300.0, "alpha runs to the right margin here"),
+        (50.0, 286.0, "bravo ends."),
+        (74.0, 272.0, "charlie is indented and runs on"),
+        (50.0, 258.0, "delta ends it."),
+    ]);
+    assert_eq!(paragraph_of(&page, "bravo"), "alpha runs to the right margin here\nbravo ends.");
+    assert_eq!(paragraph_of(&page, "delta"), "charlie is indented and runs on\ndelta ends it.");
+    let list = placed_lines(&[
+        (50.0, 300.0, "1. echo the first item wraps"),
+        (64.0, 286.0, "foxtrot to a second line"),
+        (50.0, 272.0, "2. golf the next item"),
+        (64.0, 258.0, "hotel with its own second line"),
+    ]);
+    assert_eq!(paragraph_of(&list, "foxtrot"), "1. echo the first item wraps\nfoxtrot to a second line");
+    assert_eq!(paragraph_of(&list, "golf"), "2. golf the next item\nhotel with its own second line");
+}
+
+#[test]
+fn bracketed_and_roman_markers_keep_their_hanging_lines() {
+    for marker in ["[1]", "[12]", "\\(iv\\)", "iv.", "iv\\)", "XII."] {
+        let first = format!("{marker} alpha the entry wraps");
+        let second = format!("{marker} charlie the next entry");
+        let list = placed_lines(&[(50.0, 300.0, &first), (74.0, 286.0, "bravo hanging"), (50.0, 272.0, &second), (74.0, 258.0, "delta too")]);
+        let drawn = marker.replace('\\', "");
+        assert_eq!(paragraph_of(&list, "bravo"), format!("{drawn} alpha the entry wraps\nbravo hanging"), "{marker}");
+        assert_eq!(paragraph_of(&list, "delta"), format!("{drawn} charlie the next entry\ndelta too"), "{marker}");
+    }
+    // A word spelt with the letters of a numeral is no marker: it wraps with its sentence, and the indent after it
+    // starts a paragraph.
+    for word in ["mix.", "civil.", "I"] {
+        let wrapped = format!("{word} echo ends the sentence");
+        let page = placed_lines(&[
+            (50.0, 300.0, "foxtrot runs on to the margin"),
+            (50.0, 286.0, &wrapped),
+            (74.0, 272.0, "golf starts anew and runs on to the margin"),
+        ]);
+        assert_eq!(paragraph_of(&page, "foxtrot"), format!("foxtrot runs on to the margin\n{wrapped}"), "{word}");
+    }
+}
+
+#[test]
+fn a_quoted_right_to_left_word_does_not_turn_a_paragraph_round() {
+    // Each line's words as drawn, left to right, ending at `right`.
+    let page = |lines: &[(&[&str], f32)]| {
+        let mut v = Vec::new();
+        for (row, (words, right)) in lines.iter().enumerate() {
+            let width: usize = words.iter().map(|w| w.chars().count() + 1).sum::<usize>() - 1;
+            let mut x = right - width as f32 * 6.0;
+            for w in *words {
+                word(&mut v, w, x, 10.0 + row as f32 * 14.0, 6.0);
+                x += (w.chars().count() + 1) as f32 * 6.0;
+            }
+        }
+        layout(v)
+    };
+    let lines_around_first = |t: &PageText| {
+        let (first, last) = t.paragraph_at(0).expect("a paragraph");
+        t.line_rects(first..last + 1).len()
+    };
+    // A ragged left-to-right paragraph, both lines starting at x = 10.
+    let quoting = page(&[(&["alphabravocharlie", "deltaecho"], 172.0), (&["hotel", "שלום", "india"], 106.0)]);
+    assert_eq!(lines_around_first(&quoting), 2);
+    // A right-to-left paragraph is still indented from the right.
+    let hebrew: &[&str] = &["םולש", "םלוע", "םולש"];
+    let indented = page(&[(hebrew, 200.0), (&hebrew[..2], 200.0), (&hebrew[..2], 176.0), (hebrew, 200.0)]);
+    assert_eq!(lines_around_first(&indented), 2);
+}
+
+#[test]
+fn a_paragraph_stays_in_its_column_and_apart_from_a_larger_heading() {
+    let columns = placed_lines(&[
+        (50.0, 300.0, "alpha left one"),
+        (50.0, 286.0, "bravo left two"),
+        (50.0, 272.0, "charlie left three"),
+        (250.0, 300.0, "delta right one"),
+        (250.0, 286.0, "echo right two"),
+        (250.0, 272.0, "foxtrot right three"),
+    ]);
+    assert_eq!(paragraph_of(&columns, "bravo"), "alpha left one\nbravo left two\ncharlie left three");
+    assert_eq!(paragraph_of(&columns, "echo"), "delta right one\necho right two\nfoxtrot right three");
+    let headed = "BT /F1 18 Tf 1 0 0 1 50 320 Tm (Golf heading) Tj ET\n".to_string()
+        + &placed_lines(&[(50.0, 300.0, "hotel body one"), (50.0, 286.0, "india body two")]);
+    assert_eq!(paragraph_of(&headed, "Golf"), "Golf heading");
+    assert_eq!(paragraph_of(&headed, "india"), "hotel body one\nindia body two");
+}
+
+#[test]
+fn turned_paragraphs_are_found_along_their_writing_direction() {
+    for degrees in [37.0_f64, 90.0, 180.0, 300.0] {
+        let (s, c) = degrees.to_radians().sin_cos();
+        // Lines 14 pt apart down the turned frame, with a blank line's space after the second.
+        let ops: String = [(0.0, "alpha one"), (14.0, "bravo two"), (42.0, "charlie three"), (56.0, "delta four")]
+            .iter()
+            .map(|(down, line)| turned(degrees, 1, 12.0, 200.0 + s * down, 200.0 - c * down, &format!("({line}) Tj")))
+            .collect();
+        assert_eq!(paragraph_of(&ops, "bravo"), "alpha one\nbravo two", "{degrees}°");
+        assert_eq!(paragraph_of(&ops, "charlie"), "charlie three\ndelta four", "{degrees}°");
+    }
+}
