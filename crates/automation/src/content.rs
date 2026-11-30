@@ -129,8 +129,10 @@ pub(crate) fn list_arg(a: &Args) -> Result<Option<Option<ListKind>>> {
         None => None,
         Some("bulleted") => Some(Some(ListKind::Bullets)),
         Some("numbered") => Some(Some(ListKind::Numbers)),
+        Some("lettered") => Some(Some(ListKind::Letters)),
+        Some("roman") => Some(Some(ListKind::Roman)),
         Some("none") => Some(None),
-        Some(other) => return Err(bad(format!("unknown list {other:?} (bulleted, numbered, none)"))),
+        Some(other) => return Err(bad(format!("unknown list {other:?} (bulleted, numbered, lettered, roman, none)"))),
     })
 }
 

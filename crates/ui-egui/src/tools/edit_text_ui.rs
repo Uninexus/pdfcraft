@@ -111,6 +111,10 @@ pub(crate) fn toggle_list(ctx: &egui::Context, text: &mut String, selection: &mu
         (ListKind::Bullets, false) => tl!("Bulleted list off"),
         (ListKind::Numbers, true) => tl!("Numbered list on"),
         (ListKind::Numbers, false) => tl!("Numbered list off"),
+        (ListKind::Letters, true) => tl!("Lettered list on"),
+        (ListKind::Letters, false) => tl!("Lettered list off"),
+        (ListKind::Roman, true) => tl!("Roman numbered list on"),
+        (ListKind::Roman, false) => tl!("Roman numbered list off"),
     };
     announce(ctx, words.to_string(), Politeness::Polite);
 }
