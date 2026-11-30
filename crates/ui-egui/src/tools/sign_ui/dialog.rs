@@ -12,13 +12,14 @@ use craft::ui::buttons::Button;
 use craft::ui::choice::{Checkbox, Radio, RadioGroup};
 use craft::ui::contract::{Bind, CollectionEvent, Entry, Props as _, SelectMode, Show, ShowCollection as _, ShowContainer as _};
 use craft::ui::display::{Picture, PictureSize, Text};
+use craft::ui::fonts::FontRef;
 use craft::ui::form::{Field, FieldGroup};
-use craft::ui::layout_components::{Row, Stack};
-use craft::ui::list::{List, ListRow, ThumbAspect, ThumbSize};
+use craft::ui::layout_components::Row;
+use craft::ui::list::{List, ListRow, ThumbAspect};
 use craft::ui::notices::{Notice, NoticeAction};
 use craft::ui::patterns::form_dialogs::FormDialog;
 use craft::ui::pickers::Select;
-use craft::ui::primitives::PaintShape;
+use craft::ui::primitives::{DocRun, DocText, PaintShape};
 use craft::ui::sections::{DialogRole, FooterButton};
 use craft::ui::style::DataColor;
 use craft::ui::text::TextField;
@@ -502,37 +503,60 @@ pub(super) fn detail_lines(
     lines
 }
 
-/// The signature as it will look: the graphic (or the name in the signature face) on white paper, left of
-/// the details `lines`, from [`detail_lines`] with the labels signing will stamp.
-fn preview(ui: &mut egui::Ui, name: &str, a: &Appearance, lines: &[String], graphic: Option<SavedSignature>, background: Option<&SignatureImage>) {
+/// A preview of the visible signature as signing lays it out, on the page's paper: the background faded behind the
+/// whole box, the graphic or the signer's name on the left, and the details `lines`, from [`detail_lines`] with the
+/// labels signing will stamp, on the right. `rect` is the signature's rectangle on the page, for the box's shape.
+fn preview(
+    ui: &mut egui::Ui,
+    rect: Option<[f64; 4]>,
+    name: &str,
+    a: &Appearance,
+    lines: &[String],
+    graphic: Option<SavedSignature>,
+    background: Option<&SignatureImage>,
+) {
     let shown = graphic.or_else(|| a.name.then(|| SavedSignature::Typed(name.to_string())));
     let behind = background.map(|image| SavedSignature::Image(faded(image)));
     if shown.is_none() && lines.is_empty() && behind.is_none() {
         return;
     }
+    // The box's own shape, kept to what a dialog can show; a signature field's is not known here.
+    let shape = rect.map_or(3.0, |r| (r[2] - r[0]).abs() / (r[3] - r[1]).abs().max(1.0)).clamp(1.5, 6.0);
+    let aspect = ThumbAspect::new((shape * 100.0).round() as u16, 100);
+    // The words are painted, so the picture's name says them to a screen reader.
+    let mut said = tl!("Signature preview").to_string();
+    if !lines.is_empty() {
+        said = format!("{said}: {}", lines.join(", "));
+    }
     let ctx = ui.ctx().clone();
-    Row::new().show(ui, |ui, _| {
-        if shown.is_some() || behind.is_some() {
-            Picture::painter(tl!("Signature preview"), ThumbAspect::new(2, 1), |pcx, rect| {
-                // The page's paper, not a theme colour: the signature shows as it will print.
-                pcx.with_draw(|draw| {
-                    draw.data_fill(&PaintShape::Rect(rect, egui::CornerRadius::ZERO), DataColor::new(egui::Color32::WHITE));
-                    for saved in behind.iter().chain(&shown) {
-                        paint_signature(&ctx, draw, rect, saved, DataColor::new(egui::Color32::BLACK));
-                    }
-                });
-            })
-            .extent(PictureSize::Sample(ThumbSize::Medium))
-            .show(ui);
-        }
-        if !lines.is_empty() {
-            Stack::new().show(ui, |ui, _| {
-                for line in lines {
-                    caption(line.clone()).show(ui);
-                }
-            });
-        }
-    });
+    Picture::painter(said, aspect, |pcx, rect| {
+        // The page's paper and black ink, not theme colours: the signature shows as it will print.
+        let ink = DataColor::new(egui::Color32::BLACK);
+        pcx.with_draw(|draw| {
+            draw.data_fill(&PaintShape::Rect(rect, egui::CornerRadius::ZERO), DataColor::new(egui::Color32::WHITE));
+            let inner = rect.shrink((rect.height() * 0.06).clamp(1.0, 6.0));
+            if let Some(behind) = &behind {
+                paint_signature(&ctx, draw, inner, behind, ink);
+            }
+            let (mut left, mut right) = (inner, inner);
+            if shown.is_some() && !lines.is_empty() {
+                (left.max.x, right.min.x) = (inner.center().x, inner.center().x);
+            }
+            if let Some(shown) = &shown {
+                paint_signature(&ctx, draw, left, shown, ink);
+            }
+            let size = (right.height() / (lines.len().max(1) as f32 * 1.4)).min(14.0);
+            let mut top = right.top();
+            for line in lines {
+                let run = [DocRun::new(line.clone(), FontRef::proportional(), size, ink)];
+                let room = egui::Rect::from_min_max(egui::pos2(right.left(), top), right.max);
+                // A line too long for the box wraps; the next one starts under it.
+                top += draw.doc(room, &DocText::new(&run)).size().y;
+            }
+        });
+    })
+    .extent(PictureSize::Fill)
+    .show(ui);
 }
 
 /// Pick a saved appearance, save the one chosen under a name, or delete the one picked. The picked one is whichever
@@ -630,7 +654,7 @@ fn sign_as(ui: &mut egui::Ui, d: &mut SignDraft, ids: &[DigitalIdEntry], kept: K
         let graphic = graphic_of(saved, &d.graphic);
         let (labels, in_english) = appearance_labels(crate::i18n::current());
         let lines = detail_lines(&d.appearance, &labels, [&entry.name, &entry.subject], &d.reason, &d.location, date);
-        preview(ui, &entry.name, &d.appearance, &lines, graphic, d.background.as_ref());
+        preview(ui, d.rect, &entry.name, &d.appearance, &lines, graphic, d.background.as_ref());
         if in_english && d.appearance.labels {
             caption(english_note).show(ui);
         }
