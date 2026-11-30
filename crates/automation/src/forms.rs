@@ -1131,7 +1131,8 @@ impl Automation {
         let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
         let format =
             pdfcraft_engine::DataFormat::from_extension(&ext).ok_or_else(|| bad("the path must end in .xfdf, .fdf, .xml, .xdp, .csv or .txt"))?;
-        let (comments, fields) = match a.opt_str("what")?.unwrap_or("all") {
+        let default_what = if a.get("comments").is_some() { "comments" } else { "all" };
+        let (comments, fields) = match a.opt_str("what")?.unwrap_or(default_what) {
             "all" => (true, true),
             "comments" => (true, false),
             "fields" => (false, true),
@@ -1140,7 +1141,24 @@ impl Automation {
         if comments && !matches!(format, pdfcraft_engine::DataFormat::Xfdf | pdfcraft_engine::DataFormat::Fdf) {
             return Err(bad("comments travel as .xfdf or .fdf; .xml, .csv and .txt hold form data (use what: fields)"));
         }
-        let bytes = self.session.export_data(id, format, comments, fields).map_err(failed)?;
+        // Only some comments, each with its replies: Export selected to data file.
+        let (bytes, fields) = if a.get("comments").is_some() {
+            if a.opt_str("what")?.is_some_and(|w| w != "comments") {
+                return Err(bad("comments picks comments only: leave out what, or pass what: comments"));
+            }
+            let which = self.picked_comments(a)?;
+            if which.is_empty() {
+                return Err(bad("comments: name at least one comment"));
+            }
+            let bytes = match format {
+                pdfcraft_engine::DataFormat::Xfdf => self.session.export_comments(id, &which).map_err(failed)?.into_bytes(),
+                pdfcraft_engine::DataFormat::Fdf => self.session.export_comments_fdf(id, &which).map_err(failed)?,
+                _ => return Err(bad("comments travel as .xfdf or .fdf")),
+            };
+            (bytes, false)
+        } else {
+            (self.session.export_data(id, format, comments, fields).map_err(failed)?, fields)
+        };
         crate::write_atomic(&path, &bytes)?;
         // Fields whose value was not read are left out of form data, not written empty. An XFA
         // export (.xml or .xdp of an XFA form) writes the datasets, which hold their own values.

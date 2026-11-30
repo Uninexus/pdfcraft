@@ -16443,6 +16443,21 @@ fn comments_copy_and_paste_between_documents_through_tools() {
     assert_eq!(copied["comments"], 2);
     let xfdf = copied["xfdf"].as_str().unwrap().to_owned();
     assert!(xfdf.contains("inreplyto=") && xfdf.contains("<square"), "{xfdf}");
+    // The same selection to a file, FDF too: the note with its reply, not the rectangle.
+    let note = listed["comments"].as_array().unwrap().iter().find(|c| c["contents"] == "Please review").unwrap();
+    let note = json!([note["page"], note["index"]]);
+    ok(&mut a, "doc_export_data", json!({ "doc": src, "path": "some.fdf", "comments": [note] }));
+    let blank = ok(&mut a, "doc_open", json!({ "path": "b.pdf" }))["doc"].as_u64().unwrap();
+    ok(&mut a, "doc_import_data", json!({ "doc": blank, "path": "some.fdf" }));
+    let got = ok(&mut a, "comment_list", json!({ "doc": blank }));
+    assert_eq!(got["comments"].as_array().unwrap().len(), 1, "{got}");
+    assert_eq!(got["comments"][0]["contents"], "Please review", "{got}");
+    assert!(got.to_string().contains("Done"), "the reply came along: {got}");
+    for refused in
+        [json!({ "doc": src, "path": "x.csv", "comments": [note] }), json!({ "doc": src, "path": "x.fdf", "what": "all", "comments": [note] })]
+    {
+        assert!(a.call("doc_export_data", &refused).is_err(), "{refused}");
+    }
     let dst = ok(&mut a, "doc_open", json!({ "path": "b.pdf" }))["doc"].as_u64().unwrap();
     let r = ok(&mut a, "comments_paste", json!({ "doc": dst, "page": 1, "xfdf": xfdf }));
     assert_eq!(r["comments"], 3, "two comments and the reply: {r}");

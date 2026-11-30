@@ -906,6 +906,14 @@ impl Automation {
     /// The XFDF of the listed comments and their replies (`comments`: 1-based [page, index] pairs).
     pub(crate) fn comments_copy(&self, a: &Args) -> Result<Value> {
         let id = self.doc(a)?.id;
+        let which = self.picked_comments(a)?;
+        let xfdf = self.session.export_comments(id, &which).map_err(failed)?;
+        Ok(json!({ "xfdf": xfdf, "comments": which.len() }))
+    }
+
+    /// The `comments` argument: [[page, index], …] as `comment_list` reports them, each one a
+    /// comment of the document; returned 0-based.
+    pub(crate) fn picked_comments(&self, a: &Args) -> Result<Vec<(usize, usize)>> {
         let all = self.comments(a)?;
         let shape = || ToolError::InvalidArgs("comments: [[page, index], …] (1-based, as comment_list reports)".into());
         let list = a.get("comments").and_then(Value::as_array).ok_or_else(shape)?;
@@ -919,8 +927,7 @@ impl Automation {
             }
             which.push((page, index));
         }
-        let xfdf = self.session.export_comments(id, &which).map_err(failed)?;
-        Ok(json!({ "xfdf": xfdf, "comments": which.len() }))
+        Ok(which)
     }
 
     /// Add the comments of `xfdf` (from `comments_copy`) to `page` as new comments.
