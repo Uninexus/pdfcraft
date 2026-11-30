@@ -52,12 +52,16 @@ pub(super) mod word_count_ui;
 
 pub(crate) use prompts::shorten_middle;
 
+use craft::review::ui::signature::SignaturePadDialog;
+
 /// Drop (and zeroize) the Sign password draft once Sign is no longer the active window: Sign is a window beside the
 /// dialog host, so any dialog open on the host ends it. `host::open` and `host::open_over` call this after opening,
 /// and commands and control requests after they run, since a close and a reopen can happen between frames; a command
-/// that starts signing opens no dialog, so its draft stays.
+/// that starts signing opens no dialog, so its draft stays. The one exception is the signature pad that Sign itself
+/// opened (Draw signature…), alone on the host: Sign stays open under it.
 pub(crate) fn discard_inactive_password_drafts(app: &mut PdfCraftApp) {
-    if app.dialogs.stack().top().is_some() {
+    let own_pad = app.signature_pad_for_signing && app.dialogs.is_open::<SignaturePadDialog>() && app.dialogs.open_dialogs().len() == 1;
+    if app.dialogs.stack().top().is_some() && !own_pad {
         app.sign_draft = None;
     }
 }

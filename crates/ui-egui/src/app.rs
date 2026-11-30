@@ -441,6 +441,8 @@ impl PdfCraftApp {
             summary_sort: Default::default(),
             summarize_dialog: None,
             sign_draft: None,
+            signature_pad_for_signing: false,
+            refocus_draw_signature: false,
             presign: None,
             digital_ids: Vec::new(),
             sig_open: Default::default(),
