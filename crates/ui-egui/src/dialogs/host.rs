@@ -12,10 +12,14 @@ use crate::PdfCraftApp;
 /// stored on the pass its dialog finished and taken once, so a second pass routes nothing twice.
 pub(crate) fn run(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    // Sign is shown before the host, whose one dialog it stays open under is its own signature pad. Dialogs are told
-    // apart by the order they are shown in, and the modal shown last takes the focus: shown after the host, Sign
-    // would change identity when the pad appears and keep the focus under it.
+    // Keep Sign first, not with the other windows below: the signature pad it opens runs on the host over it. Dialogs
+    // are told apart by the order they are shown in, and the modal shown last takes the focus, so shown after the host
+    // Sign would change identity when the pad appears and keep the focus under it.
     let draw_signature = crate::sign_ui::dialog::show(app, ui);
+    // The pad Sign opened goes with its draft: left open, it would no longer say whose signature it replaces.
+    if app.signature_pad_for_signing && app.sign_draft.is_none() {
+        app.dialogs.cancel::<SignaturePadDialog>(&ctx);
+    }
     app.dialogs.run(ui);
     // Opened after the host ran, so the pad shows from the next pass and sees none of the input that asked for it.
     if draw_signature {

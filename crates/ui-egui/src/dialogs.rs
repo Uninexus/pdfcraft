@@ -119,6 +119,26 @@ mod password_draft_tests {
     }
 
     #[test]
+    fn a_signature_pad_whose_sign_draft_was_dropped_saves_nothing() {
+        use craft::review::SavedSignature;
+        let ctx = egui::Context::default();
+        let mut app = PdfCraftApp::for_unit_tests();
+        seed_password_drafts(&mut app);
+        app.signature = Some(SavedSignature::Drawn(vec![vec![[0.1, 0.5], [0.9, 0.5]]]));
+        signature::open_for_signing(&mut app);
+        assert!(app.sign_draft.is_some(), "its own pad keeps the draft");
+        let kept = Some(SavedSignature::Typed("Ada".into()));
+        app.signature = kept.clone();
+        app.set_option(&ctx, "dialog", "about").unwrap();
+        assert!(app.sign_draft.is_none(), "another dialog ends the draft");
+        // A control request can confirm the pad before a frame has closed it.
+        assert!(app.dialogs.confirm::<SignaturePadDialog>(&ctx));
+        let result = app.dialogs.take::<SignaturePadDialog>().unwrap();
+        signature::finish(&mut app, result);
+        assert_eq!(app.signature, kept);
+    }
+
+    #[test]
     fn commands_discard_replaced_password_drafts_before_the_next_control_request() {
         let mut app = PdfCraftApp::for_unit_tests();
         for _ in 0..2 {

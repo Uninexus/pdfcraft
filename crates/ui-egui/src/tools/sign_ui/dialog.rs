@@ -700,8 +700,17 @@ fn sign_as(ui: &mut egui::Ui, d: &mut SignDraft, ids: &[DigitalIdEntry], kept: K
             (2, Some(image), _) => SignGraphic::Image(image.clone()),
             (_, _, current) => current.clone(),
         };
+        // The pad writes the one Fill & Sign signature slot, so say what that does to one already there: under the
+        // buttons, and as the description of the button that opens the pad.
+        let replaces = saved.map(|saved| match saved {
+            SavedSignature::Drawn(_) => tl!("The pad opens with your saved Fill & Sign signature. What you apply there replaces it."),
+            _ => tl!("What you apply on the pad replaces your saved Fill & Sign signature."),
+        });
         Row::new().wrap(true).show(ui, |ui, _| {
             let mut draw = Button::new(tl!("Draw signature…"));
+            if let Some(note) = replaces {
+                draw = draw.description(note);
+            }
             if refocus {
                 draw = draw.request_focus(FocusRequest::Take);
             }
@@ -712,12 +721,7 @@ fn sign_as(ui: &mut egui::Ui, d: &mut SignDraft, ids: &[DigitalIdEntry], kept: K
                 asked.image = true;
             }
         });
-        // The pad writes the one Fill & Sign signature slot, so say what that does to one already there.
-        if let Some(saved) = saved {
-            let note = match saved {
-                SavedSignature::Drawn(_) => tl!("The pad opens with your saved Fill & Sign signature. What you apply there replaces it."),
-                _ => tl!("What you apply on the pad replaces your saved Fill & Sign signature."),
-            };
+        if let Some(note) = replaces {
             caption(note).show(ui);
         }
         Row::new().wrap(true).show(ui, |ui, _| {

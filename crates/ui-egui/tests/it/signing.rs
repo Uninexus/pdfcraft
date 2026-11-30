@@ -1343,7 +1343,9 @@ fn cancelling_the_pad_from_the_sign_dialog_changes_nothing() {
     let before = typed_so_far(&h);
     let graphic = h.state().sign_draft.as_ref().expect("signing").graphic.clone();
 
-    h.get_by_label("The pad opens with your saved Fill & Sign signature. What you apply there replaces it.");
+    let note = "The pad opens with your saved Fill & Sign signature. What you apply there replaces it.";
+    h.get_by_label(note);
+    assert_eq!(h.get_by_label("Draw signature…").accesskit_node().description().as_deref(), Some(note), "the button says it too");
     h.get_by_label("Draw signature…").focus();
     h.run_steps(2);
     h.key_press(egui::Key::Enter);
@@ -1381,4 +1383,52 @@ fn cancelling_the_pad_from_the_sign_dialog_changes_nothing() {
     assert!(!signature_pad_open(&h));
     assert_eq!(h.state().signature, saved);
     assert_eq!(typed_so_far(&h), before);
+}
+
+/// A dialog opened over the Sign dialog's pad ends the Sign draft, password and all. The pad goes with it, so a later
+/// Apply cannot replace the saved signature for a dialog that is gone.
+#[test]
+fn the_signature_pad_closes_when_its_sign_dialog_is_discarded() {
+    let mut h = harness(dir().join("sign-draw-discarded"));
+    let saved = Some(craft::review::SavedSignature::Drawn(vec![vec![[0.1, 0.5], [0.9, 0.5]]]));
+    h.state_mut().signature = saved.clone();
+    sign_as_with_a_draft(&mut h);
+    h.get_by_label("Draw signature…").click();
+    h.run_steps(4);
+    assert!(signature_pad_open(&h));
+
+    h.set_option("dialog", "about").unwrap();
+    h.run_steps(4);
+    assert!(h.state().sign_draft.is_none(), "the draft and its password are dropped");
+    assert!(!signature_pad_open(&h), "the pad does not outlive the dialog that opened it");
+    assert_eq!(h.state().dialogs.open_dialogs().len(), 1, "the other dialog stays");
+    assert_eq!(h.state().signature, saved);
+}
+
+/// The Sign dialog stays on screen under its pad, and clicks on its controls there do nothing.
+#[test]
+fn clicks_behind_the_signature_pad_do_nothing() {
+    use egui::accesskit::Role;
+    let mut h = harness(dir().join("sign-draw-behind"));
+    sign_as_with_a_draft(&mut h);
+    // Where the Sign dialog's controls are, noted before the pad covers the window.
+    let mut spots: Vec<Pos2> = ["Back", "Cancel"].iter().map(|name| h.get_by_role_and_label(Role::Button, name).rect().center()).collect();
+    spots.push(h.get_by_role_and_label(Role::CheckBox, "Name").rect().center());
+    spots.push(support::outside_menus(&h, "Sign").rect().center());
+    h.get_by_label("Draw signature…").click();
+    h.run_steps(4);
+    let pad = h.get_by_role_and_label(Role::Dialog, "Create signature").rect();
+    let before = h.state().sign_draft.clone();
+
+    for spot in spots {
+        assert!(!pad.contains(spot), "{spot:?} is not behind the pad");
+        h.hover_at(spot);
+        h.run_steps(1);
+        h.drag_at(spot);
+        h.run_steps(1);
+        h.drop_at(spot);
+        h.run_steps(3);
+        assert!(signature_pad_open(&h), "a click at {spot:?} closed the pad");
+        assert_eq!(h.state().sign_draft, before, "a click at {spot:?} reached the Sign dialog");
+    }
 }

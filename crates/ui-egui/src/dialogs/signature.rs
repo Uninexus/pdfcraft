@@ -65,8 +65,9 @@ pub(crate) fn finish(app: &mut PdfCraftApp, result: DialogResult<SignaturePadRes
     app.refocus_draw_signature = for_signing && app.sign_draft.is_some();
     let DialogResult::Ok(done) = result else { return };
     if for_signing {
-        app.signature = Some(done.signature);
+        // A control request can answer the pad after the draft went and before a frame closed the pad.
         if let Some(draft) = app.sign_draft.as_mut() {
+            app.signature = Some(done.signature);
             draft.graphic = SignGraphic::FillSign;
         }
         return;
