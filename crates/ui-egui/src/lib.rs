@@ -948,6 +948,8 @@ pub struct PdfCraftApp {
     pub(crate) edit_more: bool,
     /// The file Replace pages takes its pages from, once picked.
     pub(crate) replace_source: Option<std::sync::Arc<dialogs::page_dialogs::ReplaceSource>>,
+    /// The file Insert page range takes its pages from, once picked.
+    pub(crate) insert_source: Option<std::sync::Arc<dialogs::page_dialogs::InsertSource>>,
     /// The fonts installed on this machine, for Add text and font embedding (desktop).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) document_fonts: Option<files::InstalledFonts>,

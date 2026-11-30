@@ -3,6 +3,8 @@
 
 use crate::support;
 
+use craft::ui::dialog::dialog_id;
+use craft::ui::patterns::form_dialogs::{FieldValue, HostedParamDialog};
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
@@ -2076,6 +2078,32 @@ fn inserting_a_file_goes_after_the_selection_and_undoes() {
     h.state_mut().use_files(&ctx_h, pdfcraft_ui_egui::FilePurpose::InsertPages, vec![("extra.pdf".into(), fixture(2))]);
     h.run_steps(3);
     assert_eq!(texts_of(h.state(), 0), ["Page 1", "Page 1", "Page 2", "Page 2"]);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(3);
+    assert_eq!(texts_of(h.state(), 0), ["Page 1", "Page 2"]);
+}
+
+/// Insert page range: the pages typed go in after the selection, in the order typed, and a range
+/// the file doesn't have keeps the dialog's button off.
+#[test]
+fn inserting_a_page_range_takes_only_the_pages_typed() {
+    let mut h = organize(2);
+    h.get_by_label("Page 1").click();
+    h.run_steps(2);
+    let ctx_h = h.ctx.clone();
+    h.state_mut().use_files(&ctx_h, pdfcraft_ui_egui::FilePurpose::InsertPageRange, vec![("extra.pdf".into(), fixture(4))]);
+    h.run_steps(3);
+    let set = |h: &mut Harness<'_, pdfcraft_ui_egui::PdfCraftApp>, value: &str| {
+        let dialog = h.state_mut().dialogs.get_mut_by_id::<HostedParamDialog>(dialog_id("page.insert_range")).expect("open");
+        dialog.set_field("pages", FieldValue::Text(value.into()));
+        h.run_steps(3);
+    };
+    set(&mut h, "9");
+    assert!(h.get_by_role_and_label(Role::Button, "OK").accesskit_node().is_disabled());
+    set(&mut h, "4, 2");
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(4);
+    assert_eq!(texts_of(h.state(), 0), ["Page 1", "Page 4", "Page 2", "Page 2"]);
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run_steps(3);
     assert_eq!(texts_of(h.state(), 0), ["Page 1", "Page 2"]);

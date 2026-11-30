@@ -565,6 +565,7 @@ impl PdfCraftApp {
             text_style: content_ui::default_style(),
             edit_more: false,
             replace_source: None,
+            insert_source: None,
             #[cfg(not(target_arch = "wasm32"))]
             document_fonts: None,
             pending_urls: Vec::new(),

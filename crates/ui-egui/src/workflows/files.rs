@@ -20,6 +20,8 @@ pub enum FilePurpose {
     },
     Combine,
     InsertPages,
+    /// Insert chosen pages of one file.
+    InsertPageRange,
     ReplacePages,
     /// Scan & OCR ▸ Recognize text in multiple files.
     Ocr,
@@ -44,6 +46,7 @@ impl FilePurpose {
             Self::TextFont { .. } => "text.font",
             Self::Combine => "combine",
             Self::InsertPages => "insert.pages",
+            Self::InsertPageRange => "insert.range",
             Self::ReplacePages => "replace.pages",
             Self::Ocr => "ocr",
             Self::CreateMultiple => "create.multiple",
@@ -57,7 +60,7 @@ impl FilePurpose {
 
     /// Insert and Replace edit the active document, at its selection.
     pub(crate) fn edits_active_document(self) -> bool {
-        matches!(self, Self::InsertPages | Self::ReplacePages | Self::TextFont { .. })
+        matches!(self, Self::InsertPages | Self::InsertPageRange | Self::ReplacePages | Self::TextFont { .. })
     }
 }
 
@@ -438,6 +441,11 @@ impl PdfCraftApp {
             }
             FilePurpose::Combine => self.stage_combine(files),
             FilePurpose::InsertPages => self.insert_files(ctx, files),
+            FilePurpose::InsertPageRange => {
+                if let Some((name, bytes)) = files.into_iter().next() {
+                    self.start_insert_range(ctx, name, bytes);
+                }
+            }
             FilePurpose::ReplacePages => {
                 if let Some((name, bytes)) = files.into_iter().next() {
                     self.start_replace(ctx, name, bytes);
@@ -465,6 +473,15 @@ impl PdfCraftApp {
             // Picked by the signing tools with their own requests.
             FilePurpose::DigitalId | FilePurpose::SignGraphic | FilePurpose::SignedCopy => {}
         }
+    }
+
+    /// Ask for one file, then which of its pages to insert after the selection.
+    pub fn insert_range_dialog(&mut self) {
+        if self.active.is_none() {
+            self.notify_tr("Open a document first");
+            return;
+        }
+        self.pick_files(FilePurpose::InsertPageRange, false);
     }
 
     pub fn replace_pages_dialog(&mut self) {
@@ -551,6 +568,22 @@ impl PdfCraftApp {
             && let Some(view) = self.active.and_then(|i| self.views.get_mut(i))
         {
             view.select_pages(&(start..at).collect::<Vec<_>>());
+        }
+    }
+
+    /// Insert the 0-based `pages` of one PDF after the selection (or the current page), and
+    /// select them.
+    pub(crate) fn insert_pages_of(&mut self, ctx: &egui::Context, name: String, bytes: std::sync::Arc<Vec<u8>>, pages: Vec<usize>) {
+        let Some(view) = self.active.and_then(|i| self.views.get_mut(i)) else { return };
+        view.insert_at = None;
+        let (id, after) = (view.id, view.target_pages().last().map_or(0, |p| p + 1));
+        let at = after.min(self.session.get(id).map_or(0, |d| d.info.pages.len()));
+        let end = at.saturating_add(pages.len());
+        let edit = Edit::InsertPagesFrom { name, bytes, pages: Some(pages), at, field_conflicts: pdfcraft_engine::FieldConflicts::Rename };
+        if self.apply_edit(ctx, edit)
+            && let Some(view) = self.active.and_then(|i| self.views.get_mut(i))
+        {
+            view.select_pages(&(at..end).collect::<Vec<_>>());
         }
     }
 
