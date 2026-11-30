@@ -16809,3 +16809,25 @@ fn compare_reads_the_text_recognized_on_a_scan() {
     assert_eq!(s.get(new).unwrap().info.annotations.len(), 1);
     assert_eq!(s.get(old).unwrap().can_undo(), None);
 }
+
+/// A visual difference between pages of different sizes is placed on each page in that page's
+/// own space: the same relative spot, not the newer page's coordinates on both.
+#[test]
+fn visual_differences_are_placed_on_each_page_of_another_size() {
+    let mut s = Session::new().with_clock(|| 1_700_000_000);
+    let blank = s.create_from_text("t", " ").unwrap();
+    let new = s.open("new.pdf", None, blank.clone(), None).unwrap();
+    let old = s.open("old.pdf", None, blank, None).unwrap();
+    let doubled = BoxSpec::Rect([0.0, 0.0, 1224.0, 1584.0]);
+    s.apply(old, Edit::SetPageBox { pages: vec![0], which: PageBox::Media, spec: doubled }).unwrap();
+    let shape = Shape::Rectangle { rect: [100.0, 600.0, 200.0, 700.0] };
+    let square = NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: String::new(), author: "Test".into() };
+    s.apply(new, Edit::AddAnnotation(square)).unwrap();
+    let found = s.compare_visual_regions_in(old, new, 72.0, None, None).unwrap();
+    let region = found.first().expect("the square is a visual difference");
+    // The older page is twice the size, so the same spot lies at twice the coordinates.
+    for (on_old, on_new) in region.old_rect.iter().zip(region.rect) {
+        assert!((on_old - 2.0 * on_new).abs() < 4.0, "{region:?}");
+    }
+    assert_eq!(region.cause, compare::VisualCause::Annotation);
+}

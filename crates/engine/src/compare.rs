@@ -52,6 +52,9 @@ pub struct VisualRegion {
     pub old_page: usize,
     pub page: usize,
     pub rect: [f64; 4],
+    /// The same region on the older page, in its user space: not `rect` when the two pages
+    /// differ in size, rotation or boxes.
+    pub old_rect: [f64; 4],
     pub cause: VisualCause,
 }
 
@@ -89,6 +92,9 @@ fn with_scan_words(mut words: Vec<pdfcraft_compare::Word>, found: &[crate::ocr::
     words.sort_by_key(|w| w.page);
     words
 }
+
+/// A visual difference: old page, new page, its box on the new page and on the old one.
+type VisualPair = (usize, usize, [f64; 4], [f64; 4]);
 
 /// A 1-based, inclusive range of pages of one document for Compare files ("Pages N to M").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -350,6 +356,18 @@ impl Session {
         old_range: Option<PageRange>,
         new_range: Option<PageRange>,
     ) -> Result<Vec<(usize, usize, [f64; 4])>, EditError> {
+        Ok(self.visual_pairs(old, new, dpi, old_range, new_range)?.into_iter().map(|(o, n, rect, _)| (o, n, rect)).collect())
+    }
+
+    /// [`Session::compare_visual_in`] with each region's box on the older page as well.
+    fn visual_pairs(
+        &self,
+        old: DocId,
+        new: DocId,
+        dpi: f32,
+        old_range: Option<PageRange>,
+        new_range: Option<PageRange>,
+    ) -> Result<Vec<VisualPair>, EditError> {
         let a = self.get(old).ok_or(EditError::NoDocument)?;
         let b = self.get(new).ok_or(EditError::NoDocument)?;
         // With a range for one file only, the other file's pages are paired by page number: the
@@ -373,17 +391,25 @@ impl Session {
         let scale = dpi.clamp(18.0, 150.0) / 72.0;
         let mut out = Vec::new();
         for (old_page, page) in old_pages.zip(new_pages) {
-            let Some(info) = b.info.pages.get(page) else { continue };
+            let (Some(info), Some(old_info)) = (b.info.pages.get(page), a.info.pages.get(old_page)) else { continue };
             let x = ra.render(pdfcraft_render::RenderRequest { page: old_page, scale, ..Default::default() });
             let y = rb.render(pdfcraft_render::RenderRequest { page, scale, ..Default::default() });
             if x.error.is_some() || y.error.is_some() {
                 continue;
             }
             let s = y.width as f32 / info.width.max(1e-3);
+            let old_s = x.width as f32 / old_info.width.max(1e-3);
+            // The older rendering was sampled at the same relative position.
+            let (kx, ky) = (x.width as f32 / y.width.max(1) as f32, x.height as f32 / y.height.max(1) as f32);
+            let user = |page: &pdfcraft_render::PageInfo, s: f32, [x0, y0, x1, y1]: [f32; 4]| {
+                let p = page.view_to_user(x0 / s, y0 / s);
+                let q = page.view_to_user(x1 / s, y1 / s);
+                [p[0].min(q[0]) as f64, p[1].min(q[1]) as f64, p[0].max(q[0]) as f64, p[1].max(q[1]) as f64]
+            };
             for r in pdfcraft_compare::visual_regions((&y.rgba, y.width, y.height), (&x.rgba, x.width, x.height), 24) {
-                let p = info.view_to_user(r[0] as f32 / s, r[1] as f32 / s);
-                let q = info.view_to_user(r[2] as f32 / s, r[3] as f32 / s);
-                out.push((old_page, page, [p[0].min(q[0]) as f64, p[1].min(q[1]) as f64, p[0].max(q[0]) as f64, p[1].max(q[1]) as f64]));
+                let r = r.map(|v| v as f32);
+                let on_old = [r[0] * kx, r[1] * ky, r[2] * kx, r[3] * ky];
+                out.push((old_page, page, user(info, s, r), user(old_info, old_s, on_old)));
             }
         }
         Ok(out)
@@ -404,7 +430,7 @@ impl Session {
         old_range: Option<PageRange>,
         new_range: Option<PageRange>,
     ) -> Result<Vec<VisualRegion>, EditError> {
-        let regions = self.compare_visual_in(old, new, dpi, old_range, new_range)?;
+        let regions = self.visual_pairs(old, new, dpi, old_range, new_range)?;
         let a = self.get(old).ok_or(EditError::NoDocument)?;
         let b = self.get(new).ok_or(EditError::NoDocument)?;
         type Key<'a> = (&'a str, Option<&'a str>, [i64; 4]);
@@ -421,23 +447,25 @@ impl Session {
             let seen: std::collections::HashSet<&Key<'a>> = other.iter().map(|(k, _)| k).collect();
             mine.iter().filter(|(k, _)| !seen.contains(k)).map(|(_, r)| *r).collect()
         }
-        let mut changed: HashMap<(usize, usize), Vec<[f64; 4]>> = HashMap::new();
+        // The annotations of each file that the other lacks, each in its own page's space.
+        let mut changed: HashMap<(usize, usize), [Vec<[f64; 4]>; 2]> = HashMap::new();
         Ok(regions
             .into_iter()
-            .map(|(old_page, page, rect)| {
-                let rects = changed.entry((old_page, page)).or_insert_with(|| {
+            .map(|(old_page, page, rect, old_rect)| {
+                let [olds, news] = changed.entry((old_page, page)).or_insert_with(|| {
                     let (olds, news) = (keyed(a, old_page), keyed(b, page));
-                    let mut u = unmatched(&olds, &news);
-                    u.extend(unmatched(&news, &olds));
-                    u
+                    [unmatched(&olds, &news), unmatched(&news, &olds)]
                 });
-                let hit = rects.iter().any(|r| {
-                    r[0].min(r[2]) - 1.0 <= rect[2]
-                        && r[0].max(r[2]) + 1.0 >= rect[0]
-                        && r[1].min(r[3]) - 1.0 <= rect[3]
-                        && r[1].max(r[3]) + 1.0 >= rect[1]
-                });
-                VisualRegion { old_page, page, rect, cause: if hit { VisualCause::Annotation } else { VisualCause::Other } }
+                let touches = |rects: &[[f64; 4]], rect: [f64; 4]| {
+                    rects.iter().any(|r| {
+                        r[0].min(r[2]) - 1.0 <= rect[2]
+                            && r[0].max(r[2]) + 1.0 >= rect[0]
+                            && r[1].min(r[3]) - 1.0 <= rect[3]
+                            && r[1].max(r[3]) + 1.0 >= rect[1]
+                    })
+                };
+                let hit = touches(olds, old_rect) || touches(news, rect);
+                VisualRegion { old_page, page, rect, old_rect, cause: if hit { VisualCause::Annotation } else { VisualCause::Other } }
             })
             .collect())
     }

@@ -436,11 +436,20 @@ impl Automation {
                 })
                 .map(|v| {
                     let (o, p, r, cause) = (v.old_page, v.page, r2(&v.rect), v.cause.label());
-                    if ranged {
+                    let mut region = if ranged {
                         json!({ "page": p + 1, "old_page": o + 1, "rect": r, "cause": cause })
                     } else {
                         json!({ "page": p + 1, "rect": r, "cause": cause })
+                    };
+                    // Said only where the older page places the region elsewhere (another size,
+                    // rotation or boxes).
+                    let old_r = r2(&v.old_rect);
+                    if let Some(map) = region.as_object_mut()
+                        && old_r != r
+                    {
+                        map.insert("old_rect".into(), json!(old_r));
                     }
+                    region
                 })
                 .collect()
         } else {
