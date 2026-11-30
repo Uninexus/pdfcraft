@@ -33,7 +33,12 @@ fn one_page(content: &[u8], extra_res: &str, extra: Vec<Vec<u8>>) -> Document {
 }
 
 fn mark(doc: &mut Document, page: usize, rects: &[[f64; 4]], overlay: &str) {
-    let shape = Shape::Redact { quads: rects.iter().map(|r| rect_quad(*r)).collect(), overlay: overlay.into(), look: Default::default() };
+    let shape = Shape::Redact {
+        quads: rects.iter().map(|r| rect_quad(*r)).collect(),
+        overlay: overlay.into(),
+        look: Default::default(),
+        matched: Vec::new(),
+    };
     let style = Style::default_for(&shape);
     add_annotation(doc, &NewAnnotation { page, shape, style, contents: String::new(), author: "Tester".into() }, &Meta::default()).unwrap();
 }
@@ -5618,7 +5623,7 @@ fn removing_comments_keeps_annotations_that_are_not_comments() {
 fn overlay_text_takes_its_font_size_colour_alignment_and_repeats() {
     let mut doc = one_page(b"BT /F1 12 Tf 20 250 Td (Secret salary figures) Tj ET", "", Vec::new());
     let look = pdfcraft_annot::OverlayLook { font: pdfcraft_annot::OverlayFont::Courier, size: 8.0, color: [0.0, 0.0, 1.0], align: 0, repeat: true };
-    let shape = Shape::Redact { quads: vec![rect_quad([10.0, 200.0, 290.0, 270.0])], overlay: "REDACTED".into(), look };
+    let shape = Shape::Redact { quads: vec![rect_quad([10.0, 200.0, 290.0, 270.0])], overlay: "REDACTED".into(), look, matched: Vec::new() };
     let style = Style::default_for(&shape);
     add_annotation(&mut doc, &NewAnnotation { page: 0, shape, style, contents: String::new(), author: "T".into() }, &Meta::default()).unwrap();
     // Written as Acrobat writes it.
@@ -5783,7 +5788,8 @@ fn repeated_overlay_timing_probe() {
 fn overlay_text_the_standard_fonts_cannot_draw_is_refused() {
     let mut doc = one_page(b"BT /F1 12 Tf 20 250 Td (Secret salary figures) Tj ET", "", Vec::new());
     let look = pdfcraft_annot::OverlayLook::default();
-    let mark = |overlay: &str| Shape::Redact { quads: vec![rect_quad([10.0, 200.0, 290.0, 270.0])], overlay: overlay.into(), look };
+    let mark =
+        |overlay: &str| Shape::Redact { quads: vec![rect_quad([10.0, 200.0, 290.0, 270.0])], overlay: overlay.into(), look, matched: Vec::new() };
     let add = |doc: &mut Document, shape: Shape| {
         let style = Style::default_for(&shape);
         add_annotation(doc, &NewAnnotation { page: 0, shape, style, contents: String::new(), author: "T".into() }, &Meta::default())

@@ -65,7 +65,7 @@ impl RedactPrefs {
     }
 
     pub fn mark(&self, page: usize, quads: Vec<[f64; 8]>, author: &str) -> Edit {
-        let shape = Shape::Redact { quads, overlay: self.overlay_text(), look: self.look };
+        let shape = Shape::Redact { quads, overlay: self.overlay_text(), look: self.look, matched: Vec::new() };
         let mut style = Style::default_for(&shape);
         style.fill = self.fill;
         style.color = self.outline;

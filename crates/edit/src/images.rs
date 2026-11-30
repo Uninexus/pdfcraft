@@ -1189,12 +1189,36 @@ pub fn page_images(doc: &Document, page: usize) -> Result<Vec<PageImage>, EditEr
 /// XObjects (Export to Word, HTML and RTF). Read-only: indexes into this list are not
 /// [`page_images`] indexes, so they can't be passed to [`change_image`].
 pub fn reading_images(doc: &Document, page: usize) -> Result<Vec<PageImage>, EditError> {
+    walk_images(doc, page).map(|(images, _)| images)
+}
+
+/// Where page `page` (0-based) draws pictures, as boxes in user space: images, also those inside
+/// form XObjects, and inline images. `None` when that can't be told in full (content that can't
+/// be read, a form that isn't followed), so a caller who must not overlook a picture treats the
+/// whole page as one.
+pub fn picture_areas(doc: &Document, page: usize) -> Option<Vec<[f64; 4]>> {
+    let (images, other) = walk_images(doc, page).ok()?;
+    let mut areas: Vec<[f64; 4]> = images.into_iter().map(|i| i.rect).collect();
+    areas.extend(other.inline);
+    (!other.unread).then_some(areas)
+}
+
+/// What [`walk_images`] meets besides image XObjects.
+#[derive(Default)]
+struct OtherPictures {
+    inline: Vec<[f64; 4]>,
+    /// A form XObject was drawn that wasn't followed, or there are too many inline images.
+    unread: bool,
+}
+
+fn walk_images(doc: &Document, page: usize) -> Result<(Vec<PageImage>, OtherPictures), EditError> {
     /// The CTM and `q` stack carry from one page stream to the next (§7.8.2); a form starts
     /// its own.
     /// The forms being read (cycle guard) and how many were entered (the page's budget).
     struct Forms {
         path: Vec<ObjRef>,
         budget: crate::text::FormBudget,
+        other: OtherPictures,
     }
     fn walk(
         doc: &Document,
@@ -1210,6 +1234,13 @@ pub fn reading_images(doc: &Document, page: usize) -> Result<Vec<PageImage>, Edi
         for (i, op) in ops.iter().enumerate() {
             st.apply(op)?;
             let ctm = st.placement.matrix;
+            if op.op.as_slice() == b"BI" {
+                if forms.other.inline.len() < MAX_PAGE_IMAGES {
+                    forms.other.inline.push(ctm.bbox([0.0, 0.0, 1.0, 1.0]));
+                } else {
+                    forms.other.unread = true;
+                }
+            }
             if op.is("Do") {
                 let Some(name) = op.name(0) else { continue };
                 let drawn = xo.and_then(|xo| xo.get(name));
@@ -1236,6 +1267,7 @@ pub fn reading_images(doc: &Document, page: usize) -> Result<Vec<PageImage>, Edi
                 let obj = doc.get(r);
                 let Object::Stream(s) = &*obj else { continue };
                 if s.dict.name(b"Subtype") != Some(b"Image") {
+                    forms.other.unread |= s.dict.name(b"Subtype") == Some(b"Form");
                     continue;
                 }
                 if out.len() >= MAX_PAGE_IMAGES {
@@ -1266,9 +1298,9 @@ pub fn reading_images(doc: &Document, page: usize) -> Result<Vec<PageImage>, Edi
     let mut st = ImageState::new(Matrix::IDENTITY, p.crop(doc), Vec::new());
     let mut decode = pdfcraft_cos::DecodeBudget::page();
     let pieces = joined(&crate::text::content_streams_within(doc, &p.dict, &mut decode)?);
-    let mut forms = Forms { path: Vec::new(), budget: crate::text::FormBudget::new(decode) };
+    let mut forms = Forms { path: Vec::new(), budget: crate::text::FormBudget::new(decode), other: OtherPictures::default() };
     walk(doc, &pieces.parse().ops, &res, &mut st, &|op| pieces.piece_of(op.span.start), &mut forms, &mut out)?;
-    Ok(out)
+    Ok((out, forms.other))
 }
 
 /// The four stacking order arrangements.

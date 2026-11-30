@@ -2216,6 +2216,7 @@ mod tests {
             quads: vec![pdfcraft_annot::rect_quad([10.0, 240.0, 110.0, 270.0])],
             overlay: String::new(),
             look: Default::default(),
+            matched: Vec::new(),
         };
         let mark = Edit::AddAnnotation(crate::NewAnnotation {
             page: 0,
@@ -2291,6 +2292,7 @@ mod tests {
             quads: vec![pdfcraft_annot::rect_quad([18.0, 248.0, 122.0, 262.0])],
             overlay: String::new(),
             look: Default::default(),
+            matched: Vec::new(),
         };
         let mark = Edit::AddAnnotation(pdfcraft_annot::NewAnnotation {
             page: 0,

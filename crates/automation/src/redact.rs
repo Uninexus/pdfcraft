@@ -26,6 +26,23 @@ fn allowed_codes<S: AsRef<str>>(codes: &[S]) -> String {
     }
 }
 
+/// `keep_first` and `keep_last`: the letters or digits at the ends of each match that stay
+/// readable, 0 when not given, for `pattern` or `regex` only.
+pub(crate) fn keep_args(a: &Args) -> Result<(usize, usize)> {
+    let keep = |key: &str| -> Result<usize> {
+        match a.opt_int(key)? {
+            None => Ok(0),
+            Some(n) if (0..=KEEP_MAX as i64).contains(&n) => Ok(usize::try_from(n).unwrap_or(0)),
+            Some(n) => Err(ToolError::InvalidArgs(format!("{key} is {n}; it must be from 0 to {KEEP_MAX} (letters or digits left readable)"))),
+        }
+    };
+    let (first, last) = (keep("keep_first")?, keep("keep_last")?);
+    if (first > 0 || last > 0) && a.get("pattern").is_none() && a.get("regex").is_none() {
+        return Err(ToolError::InvalidArgs("keep_first and keep_last apply only to pattern or regex".into()));
+    }
+    Ok((first, last))
+}
+
 impl Automation {
     /// The user-defined code set of `custom_code_set` ({id, name, codes}), validated; none when absent.
     fn custom_code_set(&self, a: &Args) -> Result<Option<CustomRedactionCodeSet>> {
@@ -114,7 +131,8 @@ impl Automation {
             (None, _) => String::new(),
         };
         let author = self.author_arg(a)?;
-        let mut style = Style::default_for(&Shape::Redact { quads: Vec::new(), overlay: String::new(), look: Default::default() });
+        let mut style =
+            Style::default_for(&Shape::Redact { quads: Vec::new(), overlay: String::new(), look: Default::default(), matched: Vec::new() });
         if let Some(c) = a.opt_str("fill")? {
             style.fill = Some(parse_color(c)?);
         }
@@ -136,17 +154,7 @@ impl Automation {
         if (case_sensitive || whole_words) && a.get("find").is_none() && a.get("words").is_none() {
             return Err(ToolError::InvalidArgs("case_sensitive and whole_words apply only to find or words".into()));
         }
-        let keep = |key: &str| -> Result<usize> {
-            match a.opt_int(key)? {
-                None => Ok(0),
-                Some(n) if (0..=KEEP_MAX as i64).contains(&n) => Ok(usize::try_from(n).unwrap_or(0)),
-                Some(n) => Err(ToolError::InvalidArgs(format!("{key} is {n}; it must be from 0 to {KEEP_MAX} (letters or digits left readable)"))),
-            }
-        };
-        let (keep_first, keep_last) = (keep("keep_first")?, keep("keep_last")?);
-        if (keep_first > 0 || keep_last > 0) && a.get("pattern").is_none() && a.get("regex").is_none() {
-            return Err(ToolError::InvalidArgs("keep_first and keep_last apply only to pattern or regex".into()));
-        }
+        let (keep_first, keep_last) = keep_args(a)?;
         if a.get("validate").is_some() && a.get("regex").is_none() {
             return Err(ToolError::InvalidArgs("validate applies only to regex".into()));
         }
@@ -263,7 +271,7 @@ impl Automation {
         let edits: Vec<Edit> = marks
             .iter()
             .map(|(page, quads)| {
-                let shape = Shape::Redact { quads: quads.clone(), overlay: overlay.clone(), look: Default::default() };
+                let shape = Shape::Redact { quads: quads.clone(), overlay: overlay.clone(), look: Default::default(), matched: Vec::new() };
                 Edit::AddAnnotation(NewAnnotation { page: *page, shape, style: style.clone(), contents: String::new(), author: author.clone() })
             })
             .collect();

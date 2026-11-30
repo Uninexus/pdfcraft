@@ -345,7 +345,10 @@ pub fn add_annotation(doc: &mut Document, new: &NewAnnotation, meta: &Meta) -> R
             d.set(b"C".to_vec(), rgb(style.color));
             d.set(b"QuadPoints".to_vec(), num_array(&quads.concat()));
         }
-        Shape::Redact { quads, overlay, look } => set_redaction_properties(&mut d, style, quads, overlay, look),
+        Shape::Redact { quads, overlay, look, matched } => {
+            set_redaction_properties(&mut d, style, quads, overlay, look);
+            set_matched_boxes(&mut d, matched)?;
+        }
         Shape::Rectangle { .. } | Shape::Oval { .. } => {
             d.set(b"C".to_vec(), rgb(style.color));
             if let Some(f) = style.fill {
@@ -567,6 +570,19 @@ fn validate_style(style: &Style) -> Result<(), AnnotError> {
     if !finite(&style.color) || style.border_color.is_some_and(|c| !finite(&c)) || !style.opacity.is_finite() || !style.width.is_finite() {
         return Err(AnnotError::Invalid("invalid style".into()));
     }
+    Ok(())
+}
+
+/// The boxes of the whole match of a mark that covers only part of it, under PdfCraft's own key;
+/// applying reads it (`pdfcraft_redact`).
+fn set_matched_boxes(dict: &mut Dict, matched: &[[f64; 8]]) -> Result<(), AnnotError> {
+    if matched.is_empty() {
+        return Ok(());
+    }
+    if matched.iter().flatten().any(|v| !v.is_finite()) {
+        return Err(AnnotError::Invalid("the boxes of the whole match are not numbers".into()));
+    }
+    dict.set(b"PCMatchQuads".to_vec(), num_array(&matched.concat()));
     Ok(())
 }
 

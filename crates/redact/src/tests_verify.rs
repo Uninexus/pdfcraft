@@ -82,7 +82,8 @@ fn build_with(content: &[u8], spec: Spec<'_>) -> Vec<u8> {
 }
 
 pub(super) fn mark(doc: &mut Document, rects: &[[f64; 4]]) {
-    let shape = Shape::Redact { quads: rects.iter().map(|r| rect_quad(*r)).collect(), overlay: String::new(), look: Default::default() };
+    let shape =
+        Shape::Redact { quads: rects.iter().map(|r| rect_quad(*r)).collect(), overlay: String::new(), look: Default::default(), matched: Vec::new() };
     let style = Style::default_for(&shape);
     add_annotation(doc, &NewAnnotation { page: 0, shape, style, contents: String::new(), author: "Tester".into() }, &Meta::default()).unwrap();
 }
@@ -1067,7 +1068,12 @@ fn overlay_text_does_not_collide_with_what_was_removed() {
     // "Account" is redacted and the label says "Account [redacted]": the label is not a survivor.
     let content = b"BT /F1 10 Tf 10 100 Td (Account 1234) Tj ET";
     let mut doc = open(build_with(content, Spec::default()));
-    let shape = Shape::Redact { quads: vec![rect_quad([8.0, 95.0, 100.0, 112.0])], overlay: "Account [redacted]".into(), look: Default::default() };
+    let shape = Shape::Redact {
+        quads: vec![rect_quad([8.0, 95.0, 100.0, 112.0])],
+        overlay: "Account [redacted]".into(),
+        look: Default::default(),
+        matched: Vec::new(),
+    };
     let style = Style::default_for(&shape);
     add_annotation(&mut doc, &NewAnnotation { page: 0, shape, style, contents: String::new(), author: "T".into() }, &Meta::default()).unwrap();
     let (r, proof) = run(&mut doc);

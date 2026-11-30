@@ -435,6 +435,10 @@ pub enum Shape {
         quads: Vec<[f64; 8]>,
         overlay: String,
         look: OverlayLook,
+        /// For a mark that leaves the ends of a match readable (`quads` then cover only the
+        /// rest): the boxes of the whole match, so that applying looks for copies of the whole
+        /// text elsewhere in the document. Empty otherwise. Only places, never the text.
+        matched: Vec<[f64; 8]>,
     },
     /// A closed polygon (Polygon tool); with `cloud`, Acrobat's Cloud tool: the same polygon
     /// with a cloudy border (`/BE /S /C`, `/IT /PolygonCloud`).
