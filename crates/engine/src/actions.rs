@@ -318,6 +318,29 @@ fn apply_step(s: &mut Session, id: DocId, step: &Step, log: &mut Vec<String>) ->
     Ok(None)
 }
 
+/// The PDFs an action takes from a folder.
+#[derive(Clone, Debug, Default)]
+pub struct FolderInputs {
+    /// The PDFs directly in the folder (not in its sub-folders; links are not followed).
+    pub files: Vec<std::path::PathBuf>,
+    /// Entries left out, each with why.
+    pub skipped: Vec<(std::path::PathBuf, String)>,
+    /// The folder held more than one run takes: some were never looked at.
+    pub capped: bool,
+}
+
+/// What an action run on `folder` would read.
+pub fn folder_inputs(folder: &std::path::Path) -> Result<FolderInputs, String> {
+    use crate::folder_search::{MAX_FILES, Options, list_pdfs};
+    let mut options = Options::new("-");
+    options.recursive = false;
+    let listing = list_pdfs(folder, &options, &|| false)?;
+    let capped = listing.capped || listing.files.len() > MAX_FILES;
+    let mut skipped: Vec<_> = listing.skipped.into_iter().map(|(path, why)| (path, why.english())).collect();
+    skipped.extend(listing.unlistable);
+    Ok(FolderInputs { files: listing.files.into_iter().take(MAX_FILES).collect(), skipped, capped })
+}
+
 /// Run `action` on one file. `javascript` is the caller's [`Session::javascript`] preference:
 /// when off, neither open-time scripts nor "Run a JavaScript" steps run. `progress(step, steps)`
 /// is called before each step.

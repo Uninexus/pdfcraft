@@ -218,3 +218,29 @@ fn an_action_shows_its_instructions_and_asks_for_blank_arguments() {
     let id = reopened.open("r.pdf", None, Arc::new(bytes), None).unwrap();
     assert_eq!(reopened.get(id).unwrap().info.title.as_deref(), Some("Contract 7"));
 }
+
+/// Start on folder runs the action on every PDF directly in the folder picked, and on nothing
+/// else there.
+#[test]
+fn start_on_folder_runs_every_pdf_in_the_folder() {
+    let input = std::env::temp_dir().join(format!("pdfcraft-ui-action-folder-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&input);
+    std::fs::create_dir_all(input.join("sub")).unwrap();
+    let src = Session::new().create_blank(200.0, 300.0, 1).unwrap();
+    for name in ["a.pdf", "b.pdf", "notes.txt", "sub/deeper.pdf"] {
+        std::fs::write(input.join(name), src.as_slice()).unwrap();
+    }
+    // The folder is read from disk; the files in it and the results go through the host.
+    let picks = [Picked::Paths(vec![input.clone()]), Picked::Paths(vec!["/out".into()])];
+    let files = Arc::new(ScriptedFiles::answering(picks).with_file(input.join("a.pdf"), src.to_vec()).with_file(input.join("b.pdf"), src.to_vec()));
+    let jobs = Arc::new(ManualJobs::new());
+    let mut h = harness(&files, &jobs);
+    assert!(h.execute("actions.distribution"));
+    h.run_steps(2);
+    h.get_by_label("Start on folder…").click();
+    finish(&mut h, &jobs);
+    assert_eq!(support::shown_notice(&h).as_deref(), Some("Prepare for Distribution: 2 files done"));
+    assert!(files.file(Path::new("/out/a.pdf")).is_some() && files.file(Path::new("/out/b.pdf")).is_some());
+    assert!(files.file(Path::new("/out/deeper.pdf")).is_none(), "sub-folders are not taken");
+    let _ = std::fs::remove_dir_all(&input);
+}
