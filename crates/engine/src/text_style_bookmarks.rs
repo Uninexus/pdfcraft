@@ -109,17 +109,21 @@ fn without_subset_tag(name: &str) -> &str {
 /// The text lines of `doc`'s first [`MAX_PAGES`] pages, each page's in reading order. Text that
 /// is only whitespace, or whose size can't be read, is left out.
 pub(crate) fn lines(doc: &Document) -> Vec<Line> {
-    read_lines(doc).0
+    read_lines(doc, &|| false).0
 }
 
 /// [`lines`], and how many pages' text was read: a page whose text can't be read (its content
-/// past the page's decode allowance, say) is skipped and not counted.
-pub(crate) fn read_lines(doc: &Document) -> (Vec<Line>, usize) {
+/// past the page's decode allowance, say) is skipped and not counted. No further page is read
+/// once `cancelled` answers true.
+pub(crate) fn read_lines(doc: &Document, cancelled: &dyn Fn() -> bool) -> (Vec<Line>, usize) {
     let pages = pdfcraft_organize::page_count(doc).unwrap_or(0).min(MAX_PAGES);
     let rotations = pdfcraft_organize::page_rotations(doc).unwrap_or_default();
     let mut out = Vec::new();
     let mut read = 0usize;
     for page in 0..pages {
+        if cancelled() {
+            break;
+        }
         let rotation = rotations.get(page).copied().unwrap_or(0);
         let Ok(found) = pdfcraft_edit::text_lines(doc, page) else { continue };
         read = read.saturating_add(1);

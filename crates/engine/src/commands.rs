@@ -551,6 +551,8 @@ const ALL_COMMANDS: &[CommandSpec] = &[
     c("bookmark.from_structure", "New bookmarks from structure", PAGES, None, Assembly, "list"),
     // Bookmarks from the lines set in chosen text styles, for headings that aren't tagged (#1693).
     c("bookmark.from_text_styles", "New bookmarks from text styles…", PAGES, None, Assembly, "list"),
+    // A bookmark tree proposed from the headings, to review before any is added (#6020).
+    c("bookmark.suggest", "Suggest bookmarks…", PAGES, None, Assembly, "list"),
     // The Bookmarks panel's options menu: the whole tree out as a JSON file, and a bookmark file in at the end.
     c("bookmark.export", "Export Bookmarks…", None, None, Document, "file-output"),
     c("bookmark.import", "Import Bookmarks…", None, None, Assembly, "file-input"),

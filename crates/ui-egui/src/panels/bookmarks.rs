@@ -77,6 +77,7 @@ pub(super) fn options_menu(_app: &PdfCraftApp) -> Vec<PanelRow> {
     [
         "bookmark.from_structure",
         "bookmark.from_text_styles",
+        "bookmark.suggest",
         "bookmark.paste",
         "bookmark.export",
         "bookmark.import",
