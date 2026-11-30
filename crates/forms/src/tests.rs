@@ -3517,6 +3517,24 @@ fn detection_finds_blanks_rules_boxes_and_names_them() {
     assert!(again.is_empty(), "{again:?}");
 }
 
+/// Blanks and rules on single-spaced lines each get a field, none reaching into the next.
+#[test]
+fn detection_keeps_every_line_of_a_single_spaced_form() {
+    use crate::detect::*;
+    let w = |t: &str, x0: f64, y0: f64, x1: f64| Word { text: t.into(), rect: [x0, y0, x1, y0 + 11.0] };
+    let words = vec![w("______________", 100.0, 700.0, 250.0), w("______________", 100.0, 688.0, 250.0), w("______________", 100.0, 676.0, 250.0)];
+    let shapes = Shapes { rules: vec![[300.0, 600.0, 450.0, 600.0], [300.0, 587.0, 450.0, 587.0]], ..Default::default() };
+    let found = detect(&words, &shapes, &[], &[]);
+    assert_eq!(found.len(), 5, "{found:?}");
+    for pair in found.windows(2) {
+        assert!(pair[1].rect[3] <= pair[0].rect[1] || pair[1].rect[0] >= pair[0].rect[2], "{pair:?}");
+    }
+    // A double rule is one line: its field keeps its height.
+    let double = Shapes { rules: vec![[300.0, 600.0, 450.0, 600.0], [300.0, 605.0, 450.0, 605.0]], ..Default::default() };
+    let found = detect(&[], &double, &[], &[]);
+    assert!(found.len() == 1 && found[0].rect[3] - found[0].rect[1] > 12.0, "{found:?}");
+}
+
 /// A dotted leader is a blank to fill in; one leading to a page number or price is not.
 #[test]
 fn detection_reads_dotted_leaders_but_not_a_contents_list() {

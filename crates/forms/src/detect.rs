@@ -901,6 +901,22 @@ fn leads_to_a_number(words: &[Word], leader: &Word) -> bool {
     })
 }
 
+/// The least height of a field on a blank or a rule, in points.
+const MIN_LINE_FIELD: f64 = 8.0;
+
+/// `rect`, a field standing on a blank or a rule, stopped under the next one above it: on a
+/// single-spaced form it would otherwise reach into that line's field, and only one of the two
+/// would be proposed. `lines` are where such fields stand, as (left, right, bottom).
+fn under_next_line(mut rect: [f64; 4], lines: &[(f64, f64, f64)]) -> [f64; 4] {
+    // A line too close to leave room for a field is the same line (a double rule).
+    let over = rect[1] + MIN_LINE_FIELD + 0.5;
+    let above = lines.iter().filter(|(x0, x1, y)| *x0 < rect[2] && *x1 > rect[0] && *y >= over).map(|l| l.2).min_by(f64::total_cmp);
+    if let Some(y) = above {
+        rect[3] = rect[3].min(y - 0.5);
+    }
+    rect
+}
+
 /// Propose fields for a page. `existing` are the page's widget rectangles (no candidate
 /// overlaps them); names are unique against `taken`.
 ///
@@ -930,10 +946,15 @@ pub fn detect(words: &[Word], shapes: &Shapes, existing: &[[f64; 4]], taken: &[S
     let (blanks, labels): (Vec<&Word>, Vec<&Word>) = words.iter().partition(|w| underscores(w) || leader(w));
     let labels: Vec<Word> = labels.into_iter().cloned().collect();
     // Bounded like the boxes: each leader looks along its line.
-    let blanks = blanks.into_iter().take(MAX_DETECTION_BOXES).filter(|w| !leader(w) || !leads_to_a_number(words, w));
+    let blanks: Vec<&Word> = blanks.into_iter().take(MAX_DETECTION_BOXES).filter(|w| !leader(w) || !leads_to_a_number(words, w)).collect();
+    let lines: Vec<(f64, f64, f64)> = blanks
+        .iter()
+        .map(|b| (b.rect[0], b.rect[2], b.rect[1]))
+        .chain(shapes.rules.iter().take(MAX_DETECTION_BOXES).filter(|r| r[2] - r[0] >= 40.0).map(|r| (r[0], r[2], r[1] + 1.0)))
+        .collect();
     for b in blanks {
         let h = (b.rect[3] - b.rect[1]).max(10.0);
-        let rect = [b.rect[0], b.rect[1], b.rect[2], b.rect[1] + (h * 1.4).clamp(12.0, 22.0)];
+        let rect = under_next_line([b.rect[0], b.rect[1], b.rect[2], b.rect[1] + (h * 1.4).clamp(12.0, 22.0)], &lines);
         let l = label_for(&labels, rect);
         push(Kind::Text, rect, l, &mut out);
     }
@@ -990,16 +1011,19 @@ pub fn detect(words: &[Word], shapes: &Shapes, existing: &[[f64; 4]], taken: &[S
         }
     }
     // Rules: a text field sitting on the line.
-    for r in &shapes.rules {
+    for (n, r) in shapes.rules.iter().enumerate() {
         let w = r[2] - r[0];
         if w < 40.0 {
             continue;
         }
         // A line that underlines text (or a table border with text on it) isn't a blank.
+        // Whether text sits on it is judged over the full height, then the field is fitted.
         let rect = [r[0], r[1] + 1.0, r[2], r[1] + 17.0];
         if labels.iter().any(|x| overlaps(x.rect, rect)) {
             continue;
         }
+        // Fitting is bounded like the boxes, so a page of countless rules stays cheap.
+        let rect = if n < MAX_DETECTION_BOXES { under_next_line(rect, &lines) } else { rect };
         let l = label_for(&labels, rect);
         push(Kind::Text, rect, l, &mut out);
     }
