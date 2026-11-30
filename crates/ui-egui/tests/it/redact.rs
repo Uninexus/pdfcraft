@@ -883,3 +883,26 @@ fn redaction_search_can_keep_the_ends_of_a_match_readable() {
     assert_eq!(h.state().redact_search.left_readable, 1, "and that is counted");
     assert!(width(&h).is_empty());
 }
+
+/// Find text and redact that keeps the ends of a match still has Apply look for the whole value:
+/// a title holding it is removed.
+#[test]
+fn applying_a_partial_search_scrubs_the_whole_value_from_the_title() {
+    let mut h = harness();
+    let ctx = h.ctx.clone();
+    let text = pdfcraft_engine::AddedText { text: "id 123456789 end".into(), rect: [20.0, 40.0, 280.0, 70.0], ..Default::default() };
+    assert!(h.state_mut().apply_edit(&ctx, pdfcraft_engine::Edit::AddText { page: 0, text }));
+    let title = pdfcraft_engine::Edit::SetInfo { key: "Title".into(), value: "File of 123456789".into() };
+    assert!(h.state_mut().apply_edit(&ctx, title));
+    h.run_steps(4);
+    let app = h.state_mut();
+    app.redact_search.mode = pdfcraft_ui_egui::RedactSearchMode::Regex;
+    app.redact_search.regex = r"\d{9}".into();
+    app.redact_search.keep_first = 4;
+    app.redact_search.keep_last = 4;
+    assert_eq!(app.redact_search(&ctx), 1);
+    assert!(h.state_mut().apply_edit(&ctx, pdfcraft_engine::Edit::ApplyRedactions { pages: None }));
+    h.run_steps(4);
+    let doc = h.state().session.get(h.state().views[0].id).unwrap();
+    assert!(!doc.info.title.as_deref().unwrap_or_default().contains("123456789"), "{:?}", doc.info.title);
+}

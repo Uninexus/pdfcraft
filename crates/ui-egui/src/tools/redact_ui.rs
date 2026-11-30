@@ -65,7 +65,13 @@ impl RedactPrefs {
     }
 
     pub fn mark(&self, page: usize, quads: Vec<[f64; 8]>, author: &str) -> Edit {
-        let shape = Shape::Redact { quads, overlay: self.overlay_text(), look: self.look, matched: Vec::new() };
+        self.mark_part(page, quads, Vec::new(), author)
+    }
+
+    /// [`Self::mark`] over part of a match: `matched` are the boxes of the whole of it, empty
+    /// when `quads` cover it all.
+    fn mark_part(&self, page: usize, quads: Vec<[f64; 8]>, matched: Vec<[f64; 8]>, author: &str) -> Edit {
+        let shape = Shape::Redact { quads, overlay: self.overlay_text(), look: self.look, matched };
         let mut style = Style::default_for(&shape);
         style.fill = self.fill;
         style.color = self.outline;
@@ -294,7 +300,10 @@ impl PdfCraftApp {
                 _ => needles.iter().flat_map(|w| text.find_opts(w, d.case_sensitive, d.whole_words)).collect(),
             };
             for h in hits {
+                let quads_of = |h| text.line_rects(h).into_iter().map(|r| page_info.view_rect_to_quad(r)).collect::<Vec<[f64; 8]>>();
+                let mut matched = Vec::new();
                 let h = if keep_first > 0 || keep_last > 0 {
+                    matched = quads_of(h.clone());
                     match pdfcraft_engine::redact_keep::trim_kept_ends(&text, h, keep_first, keep_last) {
                         Some(h) => h,
                         None => {
@@ -305,9 +314,9 @@ impl PdfCraftApp {
                 } else {
                     h
                 };
-                let quads: Vec<[f64; 8]> = text.line_rects(h).into_iter().map(|r| page_info.view_rect_to_quad(r)).collect();
+                let quads = quads_of(h);
                 if !quads.is_empty() {
-                    edits.push(self.redact_prefs.mark(page, quads, &author));
+                    edits.push(self.redact_prefs.mark_part(page, quads, matched, &author));
                 }
             }
         }

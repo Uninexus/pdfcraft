@@ -11,6 +11,9 @@ use serde_json::{Value, json};
 use crate::comments::parse_color;
 use crate::{Args, Automation, Result, ToolError, failed};
 
+/// One mark's quadrilaterals.
+type Quads = Vec<[f64; 8]>;
+
 /// User text echoed in an error: quoted, at most 64 characters.
 pub(crate) fn shown(s: &str) -> String {
     let head: String = s.chars().take(64).collect();
@@ -136,8 +139,8 @@ impl Automation {
         if let Some(c) = a.opt_str("fill")? {
             style.fill = Some(parse_color(c)?);
         }
-        // (page, quads) per mark.
-        let mut marks: Vec<(usize, Vec<[f64; 8]>)> = Vec::new();
+        // (page, quads, boxes of the whole match when only part of it is covered) per mark.
+        let mut marks: Vec<(usize, Quads, Quads)> = Vec::new();
         let chosen = [
             a.get("rect").is_some(),
             a.get("find").is_some(),
@@ -167,12 +170,12 @@ impl Automation {
             let info = &self.doc(a)?.info.pages[page];
             let r = a.nums::<4>("rect")?.ok_or_else(|| ToolError::InvalidArgs("rect must be 4 numbers".into()))?;
             let q = info.view_rect_to_quad([r[0] as f32, r[1] as f32, r[2] as f32, r[3] as f32]);
-            marks.push((page, vec![q]));
+            marks.push((page, vec![q], Vec::new()));
         } else if a.opt_bool("whole_pages")?.unwrap_or(false) {
             let info = &self.doc(a)?.info;
             for &p in &pages {
                 let c = info.pages[p].crop;
-                marks.push((p, vec![rect_quad([c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64])]));
+                marks.push((p, vec![rect_quad([c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64])], Vec::new()));
             }
         } else {
             let pattern = match a.opt_str("pattern")? {
@@ -238,7 +241,10 @@ impl Automation {
                         .collect(),
                 };
                 for (word, h) in hits {
+                    let quads_of = |h| text.line_rects(h).into_iter().map(|r| info.pages[p].view_rect_to_quad(r)).collect::<Vec<[f64; 8]>>();
+                    let mut matched = Vec::new();
                     let h = if keep_first > 0 || keep_last > 0 {
+                        matched = quads_of(h.clone());
                         match trim_kept_ends(text, h, keep_first, keep_last) {
                             Some(h) => h,
                             None => {
@@ -249,9 +255,9 @@ impl Automation {
                     } else {
                         h
                     };
-                    let quads: Vec<[f64; 8]> = text.line_rects(h).into_iter().map(|r| info.pages[p].view_rect_to_quad(r)).collect();
+                    let quads = quads_of(h);
                     if !quads.is_empty() {
-                        marks.push((p, quads));
+                        marks.push((p, quads, matched));
                         if let Some(m) = word.and_then(|i| matched_words.get_mut(i)) {
                             m.1 += 1;
                         }
@@ -270,8 +276,8 @@ impl Automation {
         let count = marks.len();
         let edits: Vec<Edit> = marks
             .iter()
-            .map(|(page, quads)| {
-                let shape = Shape::Redact { quads: quads.clone(), overlay: overlay.clone(), look: Default::default(), matched: Vec::new() };
+            .map(|(page, quads, matched)| {
+                let shape = Shape::Redact { quads: quads.clone(), overlay: overlay.clone(), look: Default::default(), matched: matched.clone() };
                 Edit::AddAnnotation(NewAnnotation { page: *page, shape, style: style.clone(), contents: String::new(), author: author.clone() })
             })
             .collect();
