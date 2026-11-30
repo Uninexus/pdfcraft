@@ -32,6 +32,9 @@ pub const AUTOSAVE_MINUTES_MAX: u32 = 60;
 /// `%LOCALAPPDATA%\PdfCraft\Recovery` on Windows, `$XDG_DATA_HOME/pdfcraft/recovery` elsewhere).
 /// What a crash left there is adopted into the current folder.
 pub fn default_dir() -> Option<PathBuf> {
+    if let Some(root) = crate::settings::nightly_profile_root() {
+        return Some(root.join("autosave"));
+    }
     if let Some(dir) = crate::settings::portable_dir() {
         return Some(dir.join("Recovery"));
     }
@@ -49,6 +52,9 @@ pub fn default_dir() -> Option<PathBuf> {
 /// into it. The app's constructor takes it through its services.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn prepare_platform_recovery_dir() -> Option<PathBuf> {
+    if let Some(root) = crate::settings::nightly_profile_root() {
+        return Some(root.join("autosave"));
+    }
     let portable = crate::settings::portable_dir();
     let mode = if portable.is_some() { SettingsMode::SelfContained } else { SettingsMode::Platform };
     let dir = recovery_dir("PdfCraft", "pdfcraft", portable.as_deref(), mode, |k| std::env::var_os(k))?;
@@ -63,6 +69,9 @@ pub(crate) fn prepare_platform_recovery_dir() -> Option<PathBuf> {
 /// `…/PdfCraft/Dictionary` in the platform's per-user data folder. `None` where files are not
 /// kept (the web build).
 pub fn default_dictionary_dir() -> Option<PathBuf> {
+    if let Some(root) = crate::settings::nightly_profile_root() {
+        return Some(root.join("dictionary"));
+    }
     if let Some(dir) = crate::settings::portable_dir() {
         return Some(dir.join("Dictionary"));
     }
@@ -242,6 +251,7 @@ impl PdfCraftApp {
                 recovered: Some(entry.clone()),
                 then: None,
                 priority: craft::host::queue::Priority::VISIBLE,
+                target_group: None,
             });
         }
         #[cfg(target_arch = "wasm32")]
@@ -318,9 +328,6 @@ mod idle_tests {
     use std::time::Duration;
 
     use craft::host::{AppInfo, Host, ManualJobs, ScriptedFiles};
-    // Used only by the tests that plant Unix file kinds.
-    #[cfg(unix)]
-    use craft::platform::autosave::RecoveryStore;
 
     pub(super) struct TestDir(PathBuf);
 
@@ -386,6 +393,8 @@ mod idle_tests {
     #[cfg(unix)]
     #[test]
     fn a_snapshot_that_is_not_a_regular_file_is_refused_at_once() {
+        use craft::platform::autosave::RecoveryStore;
+
         let dir = TestDir::new();
         let folder = dir.path().join("recovery");
         let meta = |name: &str| craft::platform::autosave::RecoveryMeta {

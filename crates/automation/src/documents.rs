@@ -116,6 +116,7 @@ impl Automation {
         let bytes = read_input(&path)?;
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let id = self.session.open(name, Some(path.to_string_lossy().into_owned()), Arc::new(bytes), a.opt_str("password")?).map_err(failed)?;
+        let errors = self.session.take_js_errors(id);
         let doc = self.session.get(id).ok_or_else(|| failed("the document vanished"))?;
         let mut value = summary(doc);
         if let Some(destination) = destination {
@@ -123,6 +124,10 @@ impl Automation {
             value["destination_applied"] = json!(applied);
             value["destination"] = destination;
             value["warning"] = json!(warning);
+        }
+        // warnings lists the errors of the form's scripts that ran on open, including the messages that the scripts were stopped or turned off.
+        if !errors.is_empty() {
+            value["warnings"] = json!(errors);
         }
         Ok(value)
     }
@@ -181,6 +186,13 @@ impl Automation {
         }
         let doc = self.doc(a)?;
         let flattened = (doc.edit_generation() != before).then(|| (doc.edit_generation(), doc.can_undo().map(str::to_owned)));
+        // A file that can't be replaced in place (read-only, extended attributes it can't keep, a
+        // folder that refuses the new file) stays as it was, and so does the unsaved edit: say how
+        // to keep the work, as 0.22.0 did before the writer moved into the framework.
+        let write = |path: &Path, bytes: &[u8]| match write(path, bytes) {
+            Err(ToolError::Failed(m)) if same_file => Err(failed(format!("{m}; save a copy with Save As (doc_save with a new path)"))),
+            other => other,
+        };
         let saved = self.save_prepared(a, id, &target, full, write);
         if let (Err(error), Some((generation, label))) = (&saved, flattened) {
             let doc = self.doc(a)?;
@@ -1196,11 +1208,16 @@ impl Automation {
 
     /// The document's summary after an edit, with what it stored as typed but drew with `?`.
     pub(crate) fn applied(&mut self, a: &Args) -> Result<Value> {
+        let id = self.doc(a)?.id;
+        let errors = self.session.take_js_errors(id);
         let doc = self.doc(a)?;
         let mut out = summary(doc);
         // Text the edit stored as typed but drew with `?` (its font can't draw it): said, not silent.
-        if !doc.edit_notices.is_empty() {
-            out["warnings"] = json!(doc.edit_notices.iter().map(ToString::to_string).collect::<Vec<_>>());
+        let mut warnings: Vec<String> = doc.edit_notices.iter().map(ToString::to_string).collect();
+        // The errors of the scripts the edit ran follow the notices, including the messages that a form's scripts were stopped or turned off.
+        warnings.extend(errors);
+        if !warnings.is_empty() {
+            out["warnings"] = json!(warnings);
         }
         // A paragraph whose font lacked letters of the new text was redrawn in a stand-in font:
         // which font, and which letters, as data (the warning says it in words).
@@ -1292,7 +1309,13 @@ impl Automation {
                     scale: a.opt_num("scale")?.unwrap_or(d.scale).clamp(0.01, 1.0),
                     font_size: a.opt_num("font_size")?.unwrap_or(0.0),
                     color: color("color", d.color)?,
-                    opacity: a.opt_num("opacity")?.unwrap_or(d.opacity),
+                    opacity: match a.opt_num("opacity")? {
+                        Some(o) if !(0.0..=1.0).contains(&o) => {
+                            return Err(ToolError::InvalidArgs(format!("opacity must be between 0 and 1, got {o}")));
+                        }
+                        Some(o) => o,
+                        None => d.opacity,
+                    },
                     rotation: a.opt_num("rotation")?.unwrap_or(d.rotation),
                     behind: a.opt_bool("behind")?.unwrap_or(false),
                     offset: [
@@ -1306,7 +1329,13 @@ impl Automation {
                 pages,
                 settings: Background {
                     color: color("color", [1.0; 3])?,
-                    opacity: a.opt_num("opacity")?.unwrap_or(1.0),
+                    opacity: match a.opt_num("opacity")? {
+                        Some(o) if !(0.0..=1.0).contains(&o) => {
+                            return Err(ToolError::InvalidArgs(format!("opacity must be between 0 and 1, got {o}")));
+                        }
+                        Some(o) => o,
+                        None => 1.0,
+                    },
                     scale: a.opt_num("scale")?.unwrap_or(1.0).clamp(0.01, 1.0),
                     replace_backdrop: a.opt_bool("replace_backdrop")?.unwrap_or(true),
                     ..Background::default()

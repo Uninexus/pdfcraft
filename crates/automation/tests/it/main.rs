@@ -70,6 +70,7 @@ mod signing_plan_audit;
 mod signing_plan_sign;
 mod split_name_template;
 mod structure_namespaces;
+mod suggest_outline;
 mod text_copy;
 mod timesheet_compat;
 mod unreadable_objects;
