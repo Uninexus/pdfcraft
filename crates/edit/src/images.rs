@@ -1203,6 +1203,12 @@ pub fn picture_areas(doc: &Document, page: usize) -> Option<Vec<[f64; 4]>> {
     (!other.unread && !other.pattern).then_some(areas)
 }
 
+/// Whether page `page` (0-based) selects a tiling pattern that may show a picture, or that can't
+/// be told.
+pub fn draws_pattern_picture(doc: &Document, page: usize) -> bool {
+    walk_images(doc, page).map_or(true, |(_, other)| other.pattern)
+}
+
 /// What [`walk_images`] meets besides image XObjects.
 #[derive(Default)]
 struct OtherPictures {

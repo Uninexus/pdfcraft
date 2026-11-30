@@ -355,6 +355,10 @@ fn redact_file(
             matches => Outcome::AllReadable { matches, unsearched, recognized },
         });
     }
+    // Pages with a picture painted through a pattern: redaction takes such a painting out whole.
+    let painted = |doc: &crate::Document, page: usize| doc.editor.as_ref().is_none_or(|e| pdfcraft_edit::draws_pattern_picture(&e.cos, page));
+    let before = session.get(id)?;
+    let patterned: Vec<usize> = pictured.iter().copied().filter(|p| painted(before, *p)).collect();
     let applied = session
         .apply(id, Edit::Batch { label: "Mark for redaction".into(), edits: marks })
         .and_then(|_| session.apply(id, Edit::ApplyRedactions { pages: None }));
@@ -367,6 +371,13 @@ fn redact_file(
             // Asked for and not done: no copy, rather than one that looks clean.
             Err(e) => return Some(Outcome::Skipped(format!("hidden information could not be removed: {e}"))),
         }
+    }
+    let after = session.get(id)?;
+    if let Some(page) = patterned.iter().find(|p| !painted(after, **p)) {
+        return Some(Outcome::Skipped(format!(
+            "redacting page {} would remove its whole picture, which is painted through a pattern",
+            page.saturating_add(1)
+        )));
     }
     let still_holding = session.get(id)?.redaction_elsewhere().map_or(0, |left| left.total());
     // A clean rewrite, so no earlier revision keeps what was removed.
@@ -862,8 +873,25 @@ endstream",
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A match in the text over a pattern-painted picture would take the whole painting with it: no
+    /// copy is written, and the reason says so.
+    #[test]
+    fn a_copy_that_would_lose_a_pattern_painted_picture_is_not_written() {
+        let cell = "q 612 0 0 792 0 0 cm BI /W 1 /H 1 /BPC 8 /CS /G ID A EI Q";
+        let page = "/Pattern cs /P0 scn 0 0 612 792 re f 0 g BT 3 Tr /F1 14 Tf 72 700 Td (call Zebedee today) Tj ET";
+        let dir = folder_with("pattern-lost", &patterned(page, cell));
+        let mut options = last_four(&dir, "out", false);
+        options.target = Target::Words { words: vec!["zebedee".into()], case_sensitive: false, whole_words: false };
+        options.keep_last = 0;
+        let (summary, outcome) = only(&dir, &options);
+        assert!(matches!(&outcome, Outcome::Skipped(why) if why.contains("pattern")), "{outcome:?}");
+        assert_eq!((summary.redacted, summary.skipped), (0, 1));
+        assert!(!dir.join("out").join("a_Redacted.pdf").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Recognition reads a scan painted through a tiling pattern. Redacting can't blank part of a
-    /// pattern's cell, so a match there takes the painting out of the copy with its picture.
+    /// pattern's cell and would take the whole painting out, so no copy is written.
     #[test]
     fn a_scan_in_a_tiling_pattern_is_searched_by_text_recognition() {
         if crate::ocr::recognizers(&crate::ocr::OcrSettings::default()).is_err() {
@@ -901,12 +929,8 @@ endstream",
         let words = |word: &str| Target::Words { words: vec![word.into()], case_sensitive: false, whole_words: false };
         options.target = words("zebedee");
         let (_, outcome) = only(&dir, &options);
-        assert!(matches!(&outcome, Outcome::Redacted { matches: 1, recognized, .. } if recognized == &[0]), "{outcome:?}");
-        let copy = std::fs::read(dir.join("out").join("a_Redacted.pdf")).unwrap();
-        assert!(copy.len() < hex.len() / 10, "the cell's picture is not in the copy: {}", copy.len());
-        let mut s = Session::new();
-        let id = s.open("copy.pdf", None, Arc::new(copy), None).unwrap();
-        assert_eq!(picture_areas(s.get(id).unwrap(), 0), Some(Vec::new()));
+        assert!(matches!(&outcome, Outcome::Skipped(why) if why.contains("pattern")), "{outcome:?}");
+        assert!(!dir.join("out").join("a_Redacted.pdf").exists());
         // Nothing found: the page was read, not passed over.
         options.target = words("quartz");
         let (_, outcome) = only(&dir, &options);
