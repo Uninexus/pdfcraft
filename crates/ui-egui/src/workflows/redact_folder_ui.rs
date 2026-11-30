@@ -27,6 +27,8 @@ const KEY: &str = "redact.folder";
 pub struct RedactFolderRequest {
     pub target: Target,
     pub recursive: bool,
+    /// Also remove hidden information from the copies.
+    pub remove_hidden: bool,
 }
 
 /// A running redaction: the count the job and the progress card share.
@@ -44,6 +46,7 @@ fn params() -> Vec<Param> {
         Param::new("whole", tl!("Whole words only"), ParamKind::bool(false)).visible_when("mode", "words"),
         Param::new("pattern", tl!("Pattern"), ParamKind::choice(patterns, Some(RedactPattern::Ssn.id().to_string()))).visible_when("mode", "pattern"),
         Param::new("subfolders", tl!("Include subfolders"), ParamKind::bool(true)),
+        Param::new("hidden", tl!("Also remove hidden information from the copies"), ParamKind::bool(false)),
     ]
 }
 
@@ -58,7 +61,7 @@ fn request(fields: &DialogFields) -> Option<RedactFolderRequest> {
         }
         Target::Words { words, case_sensitive: fields.bool("case").unwrap_or(false), whole_words: fields.bool("whole").unwrap_or(false) }
     };
-    Some(RedactFolderRequest { target, recursive: fields.bool("subfolders").unwrap_or(true) })
+    Some(RedactFolderRequest { target, recursive: fields.bool("subfolders").unwrap_or(true), remove_hidden: fields.bool("hidden").unwrap_or(false) })
 }
 
 /// Pages (0-based, ascending) as "1-3, 5".
@@ -157,7 +160,7 @@ fn write_report(dir: &Path, text: &str) -> Option<PathBuf> {
 
 /// The whole run, on a worker thread; the result is what the notice says.
 fn run(folder: &Path, request: RedactFolderRequest, output: PathBuf, count: &JobCount, wake: &dyn Fn()) -> String {
-    let options = Options { target: request.target, recursive: request.recursive, output };
+    let options = Options { target: request.target, recursive: request.recursive, output, remove_hidden: request.remove_hidden };
     let mut results = Vec::new();
     let done = redact_folder::redact_folder(folder, &options, &|| count.cancelled(), &mut |total, result| {
         results.push(result);
@@ -168,7 +171,12 @@ fn run(folder: &Path, request: RedactFolderRequest, output: PathBuf, count: &Job
         Err(e) => e,
         Ok(summary) if summary.files_found == 0 && results.is_empty() => tl!("There were no PDFs to redact.").to_string(),
         Ok(summary) => {
-            let written = write_report(&options.output, &report(&results, &summary));
+            let mut text = report(&results, &summary);
+            if options.remove_hidden {
+                // Said first, so whoever reads the report knows the copies lost more than the words.
+                text = format!("{}\n{text}", tl!("Hidden information was removed from the copies, and their form fields were flattened."));
+            }
+            let written = write_report(&options.output, &text);
             message(&results, &summary, written.as_deref())
         }
     }
@@ -187,7 +195,7 @@ impl PdfCraftApp {
                 .ok_label(Label::from(tl!("Choose folders")))
                 .ok_enabled(ready)
                 .footer_note(tl!(
-                    "Next you choose the folder with the PDFs, then a folder for the redacted copies. Originals are not changed. Redaction cannot be undone in the copies."
+                    "Next you choose the folder with the PDFs, then a folder for the redacted copies. Originals are not changed. Redaction cannot be undone in the copies. Removing hidden information takes metadata, comments, attachments, bookmarks, hidden text and layers, links and scripts from the copies, and flattens form fields."
                 ))
         });
         crate::dialogs::host::open(self, dialog);

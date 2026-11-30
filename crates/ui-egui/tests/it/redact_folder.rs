@@ -34,6 +34,7 @@ fn a_folder_is_redacted_into_copies_and_the_report_names_what_was_not() {
     h.run_steps(3);
     let dialog = h.state_mut().dialogs.get_mut_by_id::<HostedParamDialog>(dialog_id("redact.folder")).expect("the dialog is open");
     dialog.set_field("words", FieldValue::Text("quick".into()));
+    dialog.set_field("hidden", FieldValue::Bool(true));
     h.run_steps(3);
     h.get_by_role_and_label(Role::Button, "Choose folders").click();
     for _ in 0..4 {
@@ -46,6 +47,7 @@ fn a_folder_is_redacted_into_copies_and_the_report_names_what_was_not() {
     let report = std::fs::read_to_string(output.join("redaction-report.txt")).unwrap();
     assert!(report.contains("NOT REDACTED") && report.contains("bad.pdf") && report.contains("a.pdf"), "{report}");
     assert!(report.find("bad.pdf") < report.find("a.pdf: "), "what needs a look comes first: {report}");
+    assert!(report.starts_with("Hidden information was removed"), "the report says the copies lost more than the words: {report}");
     let said = shown_notice(&h).unwrap_or_default();
     assert!(said.contains("Redacted 1 file(s)") && said.contains("Not redacted: 1"), "{said}");
     let _ = std::fs::remove_dir_all(&root);

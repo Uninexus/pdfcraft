@@ -13,7 +13,7 @@ use std::sync::Arc;
 use pdfcraft_render::{PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind};
 
 use crate::folder_search::{self, MAX_FILE_BYTES, MAX_FILES, SkipReason};
-use crate::{Edit, NewAnnotation, RedactPattern, Session, Shape, Style, find_pattern, redacted_file_name};
+use crate::{Edit, EditError, NewAnnotation, RedactPattern, Session, Shape, Style, find_pattern, redacted_file_name};
 
 /// What to redact.
 #[derive(Clone, Debug)]
@@ -32,6 +32,10 @@ pub struct Options {
     pub recursive: bool,
     /// Where the redacted copies are written, in the same sub-folders as their originals.
     pub output: PathBuf,
+    /// Also remove every category of hidden information ([`crate::HIDDEN`]) from the copies:
+    /// metadata, attachments, comments, bookmarks, hidden text and layers, links and scripts,
+    /// private data; form fields are flattened. A file it can't be done to gets no copy.
+    pub remove_hidden: bool,
 }
 
 /// What happened to one file.
@@ -125,7 +129,7 @@ pub fn redact_folder(
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         // The folder as the caller named it: the canonical form is only for comparing.
         let destination = options.output.join(relative).join(redacted_file_name(&name));
-        let outcome = match crate::guard(|| redact_file(&root, &path, &name, (&output, &destination), &options.target, cancel)) {
+        let outcome = match crate::guard(|| redact_file(&root, &path, &name, (&output, &destination), options, cancel)) {
             Ok(Some(outcome)) => outcome,
             Ok(None) => {
                 summary.cancelled = true;
@@ -139,7 +143,8 @@ pub fn redact_folder(
 }
 
 /// Redact one file into `destination`; `None` when cancelled.
-fn redact_file(root: &Path, path: &Path, name: &str, to: (&Path, &Path), target: &Target, cancel: &dyn Fn() -> bool) -> Option<Outcome> {
+fn redact_file(root: &Path, path: &Path, name: &str, to: (&Path, &Path), options: &Options, cancel: &dyn Fn() -> bool) -> Option<Outcome> {
+    let target = &options.target;
     let (output, destination) = to;
     let skip = |why: &str| Some(Outcome::Skipped(why.into()));
     let bytes = match folder_search::read_capped(root, path, MAX_FILE_BYTES, u64::MAX) {
@@ -207,8 +212,16 @@ fn redact_file(root: &Path, path: &Path, name: &str, to: (&Path, &Path), target:
     if let Err(e) = applied {
         return Some(Outcome::Skipped(e.to_string()));
     }
+    if options.remove_hidden {
+        match session.apply(id, Edit::RemoveHidden { which: crate::HIDDEN.to_vec() }) {
+            Ok(()) | Err(EditError::Redact(pdfcraft_redact::RedactError::NothingToApply)) => {}
+            // Asked for and not done: no copy, rather than one that looks clean.
+            Err(e) => return Some(Outcome::Skipped(format!("hidden information could not be removed: {e}"))),
+        }
+    }
     let still_holding = session.get(id)?.redaction_elsewhere().map_or(0, |left| left.total());
-    let redacted = match session.save_bytes(id) {
+    // A clean rewrite, so no earlier revision keeps what was removed.
+    let redacted = match if options.remove_hidden { session.save_full_bytes(id) } else { session.save_bytes(id) } {
         Ok(redacted) => redacted,
         Err(e) => return Some(Outcome::Skipped(e.to_string())),
     };
@@ -295,6 +308,7 @@ mod tests {
             target: Target::Words { words: vec!["zebedee".into()], case_sensitive: false, whole_words: false },
             recursive: true,
             output: out.clone(),
+            remove_hidden: false,
         };
         let run = || {
             let mut results = Vec::new();
@@ -331,6 +345,35 @@ mod tests {
             )
             .is_err()
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hidden_information_goes_from_the_copies_when_asked() {
+        let dir = std::env::temp_dir().join(format!("pdfcraft-redact-folder-hidden-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("in")).unwrap();
+        // A title that says nothing of the word: redacting alone has no reason to touch it.
+        let mut titled = Session::new();
+        let id = titled.open("a.pdf", None, Arc::new(says("call Zebedee today")), None).unwrap();
+        titled.apply(id, Edit::SetInfo { key: "Title".into(), value: "Client file".into() }).unwrap();
+        std::fs::write(dir.join("in").join("a.pdf"), titled.save_bytes(id).unwrap().as_slice()).unwrap();
+        let title = |remove_hidden: bool, out: &str| {
+            let options = Options {
+                target: Target::Words { words: vec!["zebedee".into()], case_sensitive: false, whole_words: false },
+                recursive: false,
+                output: dir.join(out),
+                remove_hidden,
+            };
+            redact_folder(&dir.join("in"), &options, &|| false, &mut |_, _| {}).unwrap();
+            let copy = std::fs::read(dir.join(out).join("a_Redacted.pdf")).unwrap();
+            let gone = !copy.windows(11).any(|w| w == b"Client file");
+            let mut s = Session::new();
+            let id = s.open("x.pdf", None, Arc::new(copy), None).unwrap();
+            (s.get(id).unwrap().info.title.clone(), gone)
+        };
+        assert_eq!(title(false, "kept").0.as_deref(), Some("Client file"));
+        assert_eq!(title(true, "clean"), (None, true), "not even in an earlier revision");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

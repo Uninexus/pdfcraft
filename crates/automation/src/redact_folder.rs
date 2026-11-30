@@ -41,7 +41,12 @@ impl Automation {
         if !folder.is_dir() {
             return Err(failed(format!("{requested} is not a folder: pass the folder that holds the PDFs")));
         }
-        let options = Options { target, recursive: a.opt_bool("recursive")?.unwrap_or(false), output: self.resolve(out, true)? };
+        let options = Options {
+            target,
+            recursive: a.opt_bool("recursive")?.unwrap_or(false),
+            output: self.resolve(out, true)?,
+            remove_hidden: a.opt_bool("remove_hidden")?.unwrap_or(false),
+        };
         let name = |path: &Path| path.strip_prefix(&folder).unwrap_or(path).to_string_lossy().replace('\\', "/");
         let numbered = |pages: &[usize]| pages.iter().map(|p| p.saturating_add(1)).collect::<Vec<_>>();
         let mut files = Vec::new();
