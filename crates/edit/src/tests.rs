@@ -8730,6 +8730,109 @@ fn hostile_form_xobjects_are_read_once() {
     assert!(images::reading_images(&doc, 0).unwrap().is_empty());
 }
 
+/// A one-page document drawing `content`, with pattern `/P` (object 5) and form `/F` (object 6);
+/// `/Q` (object 7) is a second pattern, `/Im` (object 8) an image and `/Helv` a font. `more` follows
+/// from object 9.
+fn page_with_patterns(content: &str, p: &str, f: &str, q: &str, more: &[String]) -> Document {
+    let resources = "<< /Font << /Helv 9 0 R >> /Pattern << /P 5 0 R /Q 7 0 R >> /XObject << /F 6 0 R /Im 8 0 R >> >>";
+    let mut objs = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources {resources} /Contents 4 0 R >>"),
+        stream("", content),
+        p.to_string(),
+        f.to_string(),
+        q.to_string(),
+        stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", "A"),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    objs.extend_from_slice(more);
+    build(&objs.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+/// A tiling pattern cell drawing `body` with `resources`.
+fn cell(resources: &str, body: &str) -> String {
+    stream(&format!("/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 200 200] /XStep 200 /YStep 200 {resources}"), body)
+}
+
+/// A scan painted through a tiling pattern is a picture whose place is not worked out: the page
+/// counts as drawing one and its picture areas are unknown. Vector and shading patterns are not
+/// pictures.
+#[test]
+fn a_tiling_pattern_that_may_show_a_picture_is_not_overlooked() {
+    const PAINT: &str = "/Pattern cs /P scn 0 0 200 200 re f";
+    let image = "/Resources << /XObject << /Im 8 0 R >> >>";
+    let form = |resources: &str, body: &str| stream(&format!("/Type /XObject /Subtype /Form /BBox [0 0 200 200] {resources}"), body);
+    let vector = cell("/Resources << >>", "0 0 5 5 re f");
+    let none = form("", "");
+    let hidden = |content: &str, p: &str, f: &str, q: &str| {
+        let doc = page_with_patterns(content, p, f, q, &[]);
+        let areas = images::picture_areas(&doc, 0);
+        assert_eq!(images::draws_picture(&doc, 0), areas.as_deref() != Some(&[]), "{content} {p}");
+        areas.is_none()
+    };
+
+    // The image itself, an inline image, text, and an image one form or one pattern further in.
+    assert!(hidden(PAINT, &cell(image, "/Im Do"), &none, &vector));
+    assert!(hidden("/Pattern CS /P SCN 0 0 200 200 re S", &cell(image, "/Im Do"), &none, &vector));
+    assert!(hidden(PAINT, &cell("/Resources << >>", "BI /W 1 /H 1 /BPC 8 /CS /G ID A EI"), &none, &vector));
+    assert!(hidden(PAINT, &cell("/Resources << /Font << /Helv 9 0 R >> >>", "BT /Helv 9 Tf (hidden) Tj ET"), &none, &vector));
+    assert!(hidden(PAINT, &cell("/Resources << /XObject << /F 6 0 R >> >>", "/F Do"), &form(image, "/Im Do"), &vector));
+    assert!(hidden(PAINT, &cell("/Resources << /Pattern << /Q 7 0 R >> >>", "/Pattern cs /Q scn 0 0 9 9 re f"), &none, &cell(image, "/Im Do")));
+
+    // Vector cells and shading patterns show no picture.
+    assert!(!hidden(PAINT, &vector, &none, &vector));
+    assert!(!hidden(PAINT, "<< /Type /Pattern /PatternType 2 /Shading << >> >>", &none, &vector));
+    // A colour in numbers alone selects no pattern.
+    assert!(!hidden("0.5 scn 0 0 9 9 re f", &cell(image, "/Im Do"), &none, &vector));
+
+    // Selected inside a form: the page draws a figure anyway, and the areas are unknown.
+    let in_form = form("/Resources << /Pattern << /P 5 0 R >> >>", PAINT);
+    assert!(images::picture_areas(&page_with_patterns("/F Do", &cell(image, "/Im Do"), &in_form, &vector, &[]), 0).is_none());
+}
+
+/// Patterns that can't be followed in full count as showing a picture, and patterns that draw
+/// themselves or each other, or fan out, end quickly.
+#[test]
+fn hostile_tiling_patterns_end_and_are_never_taken_for_blank() {
+    const PAINT: &str = "/Pattern cs /P scn 0 0 200 200 re f";
+    let own = "/Resources << /Pattern << /P 5 0 R /Q 7 0 R >> >>";
+    let vector = cell("/Resources << >>", "0 0 5 5 re f");
+    let areas = |content: &str, p: &str, q: &str, more: &[String]| {
+        let doc = page_with_patterns(content, p, "null", q, more);
+        let start = std::time::Instant::now();
+        let areas = images::picture_areas(&doc, 0);
+        images::draws_picture(&doc, 0);
+        assert!(start.elapsed() < std::time::Duration::from_secs(30), "took {:?}", start.elapsed());
+        areas
+    };
+    // Cycles of cells with their own resources hold nothing but each other.
+    assert_eq!(areas(PAINT, &cell(own, "/Pattern cs /P scn"), &vector, &[]), Some(Vec::new()));
+    assert_eq!(areas(PAINT, &cell(own, "/Pattern cs /Q scn"), &cell(own, "/Pattern cs /P scn"), &[]), Some(Vec::new()));
+    // Without resources of its own a cycle can't be settled, nor can a fan-out.
+    for body in ["/Pattern cs /P scn".to_string(), "/Pattern cs /P scn ".repeat(100)] {
+        assert_eq!(areas(PAINT, &cell("", &body), &vector, &[]), None);
+    }
+    // A name the page lacks paints nothing; one a cell lacks can't be told. Nor can a pattern of no
+    // known type, no object, or a cell that can't be decoded.
+    assert_eq!(areas("/Pattern cs /Gone scn", &vector, &vector, &[]), Some(Vec::new()));
+    assert_eq!(areas(PAINT, &cell(own, "/Pattern cs /Gone scn"), &vector, &[]), None);
+    for p in ["<< /PatternType 7 >>".to_string(), "<< /PatternType 1 >>".to_string(), "null".to_string()] {
+        assert_eq!(areas(PAINT, &p, &vector, &[]), None, "{p}");
+    }
+    assert_eq!(areas(PAINT, &cell("/Filter /FlateDecode /Resources << >>", "not deflated"), &vector, &[]), None);
+    // A chain of patterns past the depth cap.
+    let levels = text::MAX_FORM_DEPTH + 2;
+    let chain: Vec<String> = (0..levels)
+        .map(|i| {
+            let next = 10 + i;
+            if i + 1 == levels { vector.clone() } else { cell(&format!("/Resources << /Pattern << /N {next} 0 R >> >>"), "/Pattern cs /N scn") }
+        })
+        .collect();
+    let first = cell("/Resources << /Pattern << /N 10 0 R >> >>", "/Pattern cs /N scn");
+    assert_eq!(areas(PAINT, &first, &vector, &chain[1..]), None);
+}
+
 #[test]
 fn added_thai_text_wraps_clusters_and_survives_reopen() {
     let mut doc = fixture();

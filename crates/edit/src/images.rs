@@ -1093,11 +1093,11 @@ impl ImageState {
     }
 }
 
-/// Whether page `page` (0-based) may show a picture: an image or Form it draws, or an inline
-/// image. True also when its content can't be read, so a caller who must not overlook a
-/// picture (a search through scans) does not.
+/// Whether page `page` (0-based) may show a picture: an image or Form it draws, an inline image,
+/// or a tiling pattern that may show one ([`PatternReads`]). True also when its content can't be
+/// read, so a caller who must not overlook a picture (a search through scans) does not.
 pub fn draws_picture(doc: &Document, page: usize) -> bool {
-    if page_images(doc, page).map_or(true, |images| !images.is_empty()) {
+    if page_images(doc, page).map_or(true, |images| !images.is_empty()) || walk_images(doc, page).map_or(true, |(_, other)| other.pattern) {
         return true;
     }
     let Ok(p) = page_of(doc, page) else { return true };
@@ -1194,13 +1194,13 @@ pub fn reading_images(doc: &Document, page: usize) -> Result<Vec<PageImage>, Edi
 
 /// Where page `page` (0-based) draws pictures, as boxes in user space: images, also those inside
 /// form XObjects, and inline images. `None` when that can't be told in full (content that can't
-/// be read, a form that isn't followed), so a caller who must not overlook a picture treats the
-/// whole page as one.
+/// be read, a form that isn't followed, a tiling pattern that may show a picture), so a caller
+/// who must not overlook a picture treats the whole page as one.
 pub fn picture_areas(doc: &Document, page: usize) -> Option<Vec<[f64; 4]>> {
     let (images, other) = walk_images(doc, page).ok()?;
     let mut areas: Vec<[f64; 4]> = images.into_iter().map(|i| i.rect).collect();
     areas.extend(other.inline);
-    (!other.unread).then_some(areas)
+    (!other.unread && !other.pattern).then_some(areas)
 }
 
 /// What [`walk_images`] meets besides image XObjects.
@@ -1209,6 +1209,93 @@ struct OtherPictures {
     inline: Vec<[f64; 4]>,
     /// A form XObject was drawn that wasn't followed, or there are too many inline images.
     unread: bool,
+    /// A tiling pattern that may show a picture is selected ([`PatternReads::may_show`]). Where
+    /// it paints is not worked out.
+    pattern: bool,
+}
+
+/// One page's reading of the tiling patterns it selects, for pictures that a walk of the `Do` and
+/// `BI` of the page and its forms does not meet. A cell may show one when it draws an image or
+/// shows text (neither is part of the page's text), itself or through forms and further patterns,
+/// and also when that can't be told: a name that can't be found, a cell that can't be read in
+/// full, or one past [`crate::text::MAX_FORM_DEPTH`], [`crate::text::MAX_FORM_VISITS`] or the
+/// decode budget.
+struct PatternReads {
+    /// Streams with resources of their own that are read or being read. Any picture found ends
+    /// the whole question, so meeting one again (also in a cycle) adds nothing.
+    seen: std::collections::HashSet<ObjRef>,
+    reads: usize,
+    decode: pdfcraft_cos::DecodeBudget,
+}
+
+impl PatternReads {
+    fn new() -> Self {
+        Self { seen: Default::default(), reads: 0, decode: pdfcraft_cos::DecodeBudget::page() }
+    }
+
+    /// Whether the pattern `name` of `resources`, selected by `scn` or `SCN`, may show a picture.
+    /// A shading pattern does not.
+    fn may_show(&mut self, doc: &Document, resources: &Dict, name: &[u8], depth: usize) -> bool {
+        let mut held = None;
+        let Some(o) = crate::text::resource_dict(doc, resources, b"Pattern", &mut held).and_then(|d| d.get(name)) else { return true };
+        let r = o.as_ref();
+        if r.is_some_and(|r| self.seen.contains(&r)) {
+            return false;
+        }
+        let pattern = doc.resolve(o);
+        let dict = match &*pattern {
+            Object::Stream(s) => Some(&s.dict),
+            other => other.as_dict(),
+        };
+        match (dict.and_then(|d| d.get(b"PatternType")).and_then(|k| doc.resolve(k).as_int()), &*pattern) {
+            (Some(2), _) => false,
+            (Some(1), Object::Stream(cell)) => self.stream_may_show(doc, r, cell, resources, depth),
+            _ => true,
+        }
+    }
+
+    /// The same for the content of a cell, or of a form drawn in one.
+    fn stream_may_show(&mut self, doc: &Document, r: Option<ObjRef>, stream: &pdfcraft_cos::Stream, inherited: &Dict, depth: usize) -> bool {
+        if depth >= crate::text::MAX_FORM_DEPTH || self.reads >= crate::text::MAX_FORM_VISITS {
+            return true;
+        }
+        self.reads = self.reads.saturating_add(1);
+        let Ok(data) = self.decode.decode_strict(doc, stream) else { return true };
+        let mut held = None;
+        let own = stream.dict.get(b"Resources").and_then(|o| crate::text::dict_in_place(doc, o, &mut held));
+        if let (Some(_), Some(r)) = (own, r) {
+            self.seen.insert(r);
+        }
+        let resources = own.unwrap_or(inherited);
+        let parsed = parse(&data);
+        if parsed.skipped != 0 {
+            return true;
+        }
+        parsed.ops.iter().any(|op| match op.op.as_slice() {
+            b"BI" | b"Tj" | b"TJ" | b"'" | b"\"" => true,
+            b"scn" | b"SCN" => pattern_name(op).is_some_and(|name| self.may_show(doc, resources, name, depth + 1)),
+            b"Do" => {
+                let mut held = None;
+                let xo = crate::text::resource_dict(doc, resources, b"XObject", &mut held);
+                let Some(o) = op.name(0).and_then(|name| xo?.get(name)) else { return true };
+                let r = o.as_ref();
+                if r.is_some_and(|r| self.seen.contains(&r)) {
+                    return false;
+                }
+                match &*doc.resolve(o) {
+                    Object::Stream(form) if form.dict.name(b"Subtype") == Some(b"Form") => self.stream_may_show(doc, r, form, resources, depth + 1),
+                    _ => true,
+                }
+            }
+            _ => false,
+        })
+    }
+}
+
+/// The pattern an `scn` or `SCN` selects: the last name among its operands, as the renderer reads
+/// it. `None` for a colour given in numbers alone.
+fn pattern_name(op: &Op) -> Option<&[u8]> {
+    op.operands.iter().rev().find_map(Object::as_name)
 }
 
 fn walk_images(doc: &Document, page: usize) -> Result<(Vec<PageImage>, OtherPictures), EditError> {
@@ -1218,6 +1305,7 @@ fn walk_images(doc: &Document, page: usize) -> Result<(Vec<PageImage>, OtherPict
     struct Forms {
         path: Vec<ObjRef>,
         budget: crate::text::FormBudget,
+        patterns: PatternReads,
         other: OtherPictures,
     }
     fn walk(
@@ -1240,6 +1328,16 @@ fn walk_images(doc: &Document, page: usize) -> Result<(Vec<PageImage>, OtherPict
                 } else {
                     forms.other.unread = true;
                 }
+            }
+            if matches!(op.op.as_slice(), b"scn" | b"SCN")
+                && !forms.other.pattern
+                && let Some(name) = pattern_name(op)
+                // A name the page itself lacks paints nothing: redaction leaves such a selection
+                // behind when it takes a painting out. A form's may be found elsewhere.
+                && (!forms.path.is_empty()
+                    || crate::text::resource_dict(doc, resources, b"Pattern", &mut None).is_some_and(|d| d.get(name).is_some()))
+            {
+                forms.other.pattern = forms.patterns.may_show(doc, resources, name, 0);
             }
             if op.is("Do") {
                 let Some(name) = op.name(0) else { continue };
@@ -1298,7 +1396,8 @@ fn walk_images(doc: &Document, page: usize) -> Result<(Vec<PageImage>, OtherPict
     let mut st = ImageState::new(Matrix::IDENTITY, p.crop(doc), Vec::new());
     let mut decode = pdfcraft_cos::DecodeBudget::page();
     let pieces = joined(&crate::text::content_streams_within(doc, &p.dict, &mut decode)?);
-    let mut forms = Forms { path: Vec::new(), budget: crate::text::FormBudget::new(decode), other: OtherPictures::default() };
+    let mut forms =
+        Forms { path: Vec::new(), budget: crate::text::FormBudget::new(decode), patterns: PatternReads::new(), other: OtherPictures::default() };
     walk(doc, &pieces.parse().ops, &res, &mut st, &|op| pieces.piece_of(op.span.start), &mut forms, &mut out)?;
     Ok((out, forms.other))
 }

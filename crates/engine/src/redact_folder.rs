@@ -578,13 +578,31 @@ mod tests {
 
     /// One page drawing `content`.
     fn pdf(content: &str) -> Vec<u8> {
-        let objs = [
+        built(content, "", &[])
+    }
+
+    /// One page drawing `content`, with a tiling pattern `/P0` whose cell draws `cell`.
+    fn patterned(content: &str, cell: &str) -> Vec<u8> {
+        let pattern = format!(
+            "<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 612 792] /XStep 612 /YStep 792 /Resources << >> /Length {} >>
+stream
+{cell}
+endstream",
+            cell.len()
+        );
+        built(content, "/Pattern << /P0 6 0 R >>", &[pattern])
+    }
+
+    /// One page drawing `content`, with `resources` besides its font and the objects `more` from 6 on.
+    fn built(content: &str, resources: &str, more: &[String]) -> Vec<u8> {
+        let mut objs = vec![
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> {resources} >> >>"),
             format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
         ];
+        objs.extend_from_slice(more);
         let mut out = b"%PDF-1.7\n".to_vec();
         let mut offsets = Vec::new();
         for (i, o) in objs.iter().enumerate() {
@@ -823,6 +841,76 @@ mod tests {
         let mut results = Vec::new();
         redact_folder(&dir.join("in"), &options, &|| false, &mut |_, r| results.push(r)).unwrap();
         assert!(matches!(&results[0].outcome, Outcome::NoMatch { unsearched, .. } if unsearched == &[0]), "{results:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A picture painted through a tiling pattern counts as one: unread, its page is named, and a
+    /// match over it is covered whole.
+    #[test]
+    fn a_picture_in_a_tiling_pattern_is_not_overlooked() {
+        let cell = "q 612 0 0 792 0 0 cm BI /W 1 /H 1 /BPC 8 /CS /G ID A EI Q";
+        let page = "/Pattern cs /P0 scn 0 0 612 792 re f 0 g BT /F1 14 Tf 72 700 Td (SSN 123-45-6789) Tj ET";
+        let dir = folder_with("pattern", &patterned(page, cell));
+        let mut options = last_four(&dir, "out", false);
+        options.target = Target::Words { words: vec!["zebedee".into()], case_sensitive: false, whole_words: false };
+        options.keep_last = 0;
+        let (_, outcome) = only(&dir, &options);
+        assert!(matches!(&outcome, Outcome::NoMatch { unsearched, .. } if unsearched == &[0]), "{outcome:?}");
+        let mut s = Session::new();
+        let id = s.open("a.pdf", None, Arc::new(patterned(page, cell)), None).unwrap();
+        assert_eq!(picture_areas(s.get(id).unwrap(), 0), None, "where it paints is not known, so no match is cut");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Recognition reads a scan painted through a tiling pattern. Redacting can't blank part of a
+    /// pattern's cell, so a match there takes the painting out of the copy with its picture.
+    #[test]
+    fn a_scan_in_a_tiling_pattern_is_searched_by_text_recognition() {
+        if crate::ocr::recognizers(&crate::ocr::OcrSettings::default()).is_err() {
+            eprintln!("skipped: OCR models not installed");
+            return;
+        }
+        // A typed page's pixels, drawn only by the pattern's cell.
+        let shot = PageRenderer::new(Arc::new(says("Invoice for Zebedee dated Friday")), RenderConfig::default()).render(RenderRequest {
+            page: 0,
+            scale: 2.0,
+            ..Default::default()
+        });
+        let hex: String = shot.rgba.as_chunks::<4>().0.iter().map(|p| format!("{:02x}", p[0])).collect();
+        let image = format!(
+            "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length {} >>
+stream
+{hex}>
+endstream",
+            shot.width,
+            shot.height,
+            hex.len() + 1
+        );
+        let cell = "q 612 0 0 792 0 0 cm /Im Do Q";
+        let pattern = format!(
+            "<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 612 792] /XStep 612 /YStep 792 /Resources << /XObject << /Im 7 0 R >> >> /Length {} >>
+stream
+{cell}
+endstream",
+            cell.len()
+        );
+        let scan = built("/Pattern cs /P0 scn 0 0 612 792 re f", "/Pattern << /P0 6 0 R >>", &[pattern, image]);
+        let dir = folder_with("pattern-read", &scan);
+        let mut options = last_four(&dir, "out", true);
+        options.keep_last = 0;
+        let words = |word: &str| Target::Words { words: vec![word.into()], case_sensitive: false, whole_words: false };
+        options.target = words("zebedee");
+        let (_, outcome) = only(&dir, &options);
+        assert!(matches!(&outcome, Outcome::Redacted { matches: 1, recognized, .. } if recognized == &[0]), "{outcome:?}");
+        let copy = std::fs::read(dir.join("out").join("a_Redacted.pdf")).unwrap();
+        assert!(copy.len() < hex.len() / 10, "the cell's picture is not in the copy: {}", copy.len());
+        let mut s = Session::new();
+        let id = s.open("copy.pdf", None, Arc::new(copy), None).unwrap();
+        assert_eq!(picture_areas(s.get(id).unwrap(), 0), Some(Vec::new()));
+        // Nothing found: the page was read, not passed over.
+        options.target = words("quartz");
+        let (_, outcome) = only(&dir, &options);
+        assert!(matches!(&outcome, Outcome::NoMatch { unsearched, recognized } if unsearched.is_empty() && recognized == &[0]), "{outcome:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
