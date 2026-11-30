@@ -17355,7 +17355,11 @@ fn lists_through_tools() {
     assert_eq!(text(&mut a), "• Milk\n• Eggs");
     ok(&mut a, "content_update", json!({ "doc": doc, "page": 1, "index": 1, "list": "none" }));
     assert_eq!(text(&mut a), "Milk\nEggs");
-    assert!(a.call("content_update", &json!({ "doc": doc, "page": 1, "index": 1, "list": "roman" })).is_err());
+    for (list, listed) in [("lettered", "a. Milk\nb. Eggs"), ("roman", "i. Milk\nii. Eggs"), ("none", "Milk\nEggs")] {
+        ok(&mut a, "content_update", json!({ "doc": doc, "page": 1, "index": 1, "list": list }));
+        assert_eq!(text(&mut a), listed);
+    }
+    assert!(a.call("content_update", &json!({ "doc": doc, "page": 1, "index": 1, "list": "outline" })).is_err());
 
     // A paragraph of the page's own text, without giving its words again.
     let first = |a: &mut Automation| ok(a, "text_paragraphs", json!({ "doc": doc, "page": 1 }))["paragraphs"][0]["text"].as_str().unwrap().to_owned();
