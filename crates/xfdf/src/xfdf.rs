@@ -413,6 +413,12 @@ fn xfdf_annots(doc: &Document, out: &mut String, only: Option<&HashSet<(usize, u
             if !quads.is_empty() {
                 let _ = write!(attrs, " coords=\"{}\"", quads.iter().map(|v| n(*v)).collect::<Vec<_>>().join(","));
             }
+            // A redaction mark that keeps the ends of a match: without the whole match's boxes
+            // the copy would be applied without looking for the whole text elsewhere.
+            let matched = nums_of(doc, d.get(b"PCMatchQuads"));
+            if sub == b"Redact" && !matched.is_empty() {
+                let _ = write!(attrs, " pdfcraft-match=\"{}\"", matched.iter().map(|v| n(*v)).collect::<Vec<_>>().join(","));
+            }
             let l = nums_of(doc, d.get(b"L"));
             if l.len() == 4 {
                 let _ = write!(attrs, " start=\"{},{}\" end=\"{},{}\"", n(l[0]), n(l[1]), n(l[2]), n(l[3]));
@@ -687,7 +693,7 @@ fn translate(d: &mut Dict, dx: f64, dy: f64) {
         let v: Vec<f64> = o.as_array()?.iter().map(|x| x.as_f64()).collect::<Option<Vec<f64>>>()?;
         Some(arr(&v.iter().enumerate().map(|(i, x)| if i % 2 == 0 { x + dx } else { x + dy }).collect::<Vec<f64>>()))
     };
-    for key in [&b"Rect"[..], b"QuadPoints", b"Vertices", b"L", b"CL"] {
+    for key in [&b"Rect"[..], b"QuadPoints", b"PCMatchQuads", b"Vertices", b"L", b"CL"] {
         if let Some(moved) = d.get(key).and_then(shift) {
             d.set(key.to_vec(), moved);
         }
@@ -800,6 +806,11 @@ fn annot_from_xml(node: &craft_xml::El, ns: &[(String, String)], subtype: &str, 
     read_format(node, &mut d);
     if let Some(q) = node.attr("coords") {
         d.set(b"QuadPoints".to_vec(), arr(&csv(q)));
+    }
+    if d.name(b"Subtype") == Some(b"Redact".as_slice())
+        && let Some(q) = node.attr("pdfcraft-match")
+    {
+        d.set(b"PCMatchQuads".to_vec(), arr(&csv(q)));
     }
     if let (Some(s), Some(e)) = (node.attr("start"), node.attr("end")) {
         let (s, e) = (csv(s), csv(e));

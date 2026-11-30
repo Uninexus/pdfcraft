@@ -206,6 +206,10 @@ pub struct Mark {
     pub overlay: String,
     /// How the overlay text is drawn (`/DA`, `/Q`, `/Repeat`).
     pub look: pdfcraft_annot::OverlayLook,
+    /// A mark that leaves the ends of its match readable carries the areas of the whole match
+    /// (`/PCMatchQuads`): [`apply`] removes `rects` only, but looks for the whole text in what
+    /// else the document holds. `Some` but empty when they can't be read.
+    pub matched: Option<Vec<[f64; 4]>>,
 }
 
 /// The overlay look of a Redact annotation: font, size and colour from `/DA`, alignment from
@@ -289,10 +293,35 @@ pub(crate) fn rect_of(doc: &Document, o: Option<&Object>) -> Option<[f64; 4]> {
     [x0, y0, x1, y1].iter().all(|x| x.is_finite()).then(|| [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)])
 }
 
+/// The box around a quad: [x0, y0, x1, y1].
+fn quad_bounds(q: &[f64; 8]) -> [f64; 4] {
+    let xs = [q[0], q[2], q[4], q[6]];
+    let ys = [q[1], q[3], q[5], q[7]];
+    [
+        xs.iter().copied().fold(f64::MAX, f64::min),
+        ys.iter().copied().fold(f64::MAX, f64::min),
+        xs.iter().copied().fold(f64::MIN, f64::max),
+        ys.iter().copied().fold(f64::MIN, f64::max),
+    ]
+}
+
+/// The areas of the whole match of a mark that keeps its ends readable; empty when any of them
+/// can't be read.
+fn matched_areas(doc: &Document, d: &Dict) -> Option<Vec<[f64; 4]>> {
+    let listed = d.get(b"PCMatchQuads")?;
+    let count = doc.resolve(listed).as_array().map_or(0, |a| a.len());
+    let quads = quads_at(doc, d, b"PCMatchQuads");
+    Some(if quads.len().checked_mul(8) == Some(count) { quads.iter().map(quad_bounds).collect() } else { Vec::new() })
+}
+
 /// A mark's usable `/QuadPoints` quads ([`pdfcraft_geom::quad_points::usable_quads`]), the set the
 /// comment outlines show. Each one is finite, so the box it folds to is a real one.
 fn quad_points(doc: &Document, d: &Dict) -> Vec<[f64; 8]> {
-    let Some(q) = d.get(b"QuadPoints").map(|q| doc.resolve(q)) else { return Vec::new() };
+    quads_at(doc, d, b"QuadPoints")
+}
+
+fn quads_at(doc: &Document, d: &Dict, key: &[u8]) -> Vec<[f64; 8]> {
+    let Some(q) = d.get(key).map(|q| doc.resolve(q)) else { return Vec::new() };
     let Some(a) = q.as_array() else { return Vec::new() };
     pdfcraft_geom::quad_points::usable_quads(a.iter().map(|x| doc.resolve(x).as_f64()))
 }
@@ -395,19 +424,7 @@ pub(crate) fn marks_checked(doc: &Document) -> (Vec<Mark>, Vec<usize>) {
             if subtype(doc, d).as_deref() != Some(b"Redact") {
                 continue;
             }
-            let mut rects: Vec<[f64; 4]> = quad_points(doc, d)
-                .iter()
-                .map(|q| {
-                    let xs = [q[0], q[2], q[4], q[6]];
-                    let ys = [q[1], q[3], q[5], q[7]];
-                    [
-                        xs.iter().copied().fold(f64::MAX, f64::min),
-                        ys.iter().copied().fold(f64::MAX, f64::min),
-                        xs.iter().copied().fold(f64::MIN, f64::max),
-                        ys.iter().copied().fold(f64::MIN, f64::max),
-                    ]
-                })
-                .collect();
+            let mut rects: Vec<[f64; 4]> = quad_points(doc, d).iter().map(quad_bounds).collect();
             // No usable quad (all absent, malformed or non-finite): the mark's `/Rect`, else it
             // is unreadable and apply refuses it.
             if rects.is_empty()
@@ -420,7 +437,15 @@ pub(crate) fn marks_checked(doc: &Document) -> (Vec<Mark>, Vec<usize>) {
                 continue;
             }
             let overlay = d.get(b"OverlayText").and_then(|t| doc.resolve(t).as_string().map(|s| s.to_text())).unwrap_or_default();
-            out.push(Mark { page: pi, obj: r, rects, fill: color(doc, d, b"IC"), overlay, look: overlay_look(doc, d) });
+            out.push(Mark {
+                page: pi,
+                obj: r,
+                rects,
+                fill: color(doc, d, b"IC"),
+                overlay,
+                look: overlay_look(doc, d),
+                matched: matched_areas(doc, d),
+            });
         }
     }
     (out, unreadable)
@@ -648,6 +673,8 @@ fn apply_within(doc: &mut Document, pages: Option<&[usize]>, images: pdfcraft_co
         .collect::<Result<Vec<_>, _>>()?;
     report.pages = by_page.len();
     localize_resources(doc, &by_page)?;
+    // Read before anything is removed: the whole text of matches whose ends stay readable.
+    let (match_text, match_cut) = whole_match_text(doc, &groups)?;
     let widget_owner: Vec<(ObjRef, ObjRef)> =
         pdfcraft_forms::fields(doc).into_iter().flat_map(|f| f.widgets.iter().map(|w| (w.obj, f.obj)).collect::<Vec<_>>()).collect();
     let listed_before = listed_annotations(doc);
@@ -877,7 +904,10 @@ fn apply_within(doc: &mut Document, pages: Option<&[usize]>, images: pdfcraft_co
     // Whatever reference keeps a pruned pattern in the file -- one no walk above follows -- the
     // full save would write it: prove it safe or refuse.
     pattern_guard::check_pruned_unreachable(doc, &pruned_patterns, first_page)?;
-    // 6. The document's metadata must not keep what the pages no longer show (#2448).
+    // 6. The document's metadata must not keep what the pages no longer show (#2448). A match
+    // whose ends stay readable is looked for whole, as well as by what was removed of it.
+    let (mut removed_text, removed_cut) = (removed_text, removed_cut || match_cut);
+    removed_text.extend(match_text);
     let scrubbed = metadata::scrub(doc, &removed_text, !removed_cut)?;
     report.metadata = scrubbed.removed;
     report.identification = scrubbed.identification;
@@ -891,6 +921,48 @@ fn apply_within(doc: &mut Document, pages: Option<&[usize]>, images: pdfcraft_co
     // rewritten file is a different file from its source, so it gets a new identifier.
     doc.require_full_save_with_new_id();
     Ok(report)
+}
+
+/// The text under the whole matches of the marks that keep their ends readable, as applying
+/// them whole would have collected it, and whether some of it could not be collected. Worked out
+/// on a copy that is thrown away: nothing of `doc` changes.
+fn whole_match_text(doc: &Document, groups: &[(usize, &[&Mark])]) -> Result<(Vec<String>, bool), RedactError> {
+    let partial = |marks: &&[&Mark]| marks.iter().any(|m| m.matched.is_some());
+    if !groups.iter().any(|(_, marks)| partial(marks)) {
+        return Ok((Vec::new(), false));
+    }
+    let mut scratch = doc.clone();
+    let mut applying = Applying {
+        report: Report::default(),
+        doomed_fields: Vec::new(),
+        doomed_xobjects: Vec::new(),
+        retired_properties: Vec::new(),
+        widget_owner: Vec::new(),
+        removed_text: Vec::new(),
+        removed_cut: false,
+        removed_room: interp::MAX_REMOVED_BYTES,
+        removed_everywhere: HashSet::new(),
+        images: pdfcraft_cos::ImageBudget::new(doc),
+        removed_appearances: HashSet::new(),
+        appearance_scan_limit: false,
+        pruned_patterns: Vec::new(),
+    };
+    let mut cut = false;
+    for &(pi, marks) in groups.iter().filter(|(_, marks)| partial(marks)) {
+        let mut rects = Vec::new();
+        for m in marks {
+            match &m.matched {
+                // Areas that can't be read: the whole text is not known.
+                Some(areas) if areas.is_empty() => cut = true,
+                Some(areas) => rects.extend_from_slice(areas),
+                None => {}
+            }
+            rects.extend_from_slice(&m.rects);
+        }
+        let page = pdfcraft_model::pages(&scratch).swap_remove(pi);
+        redact_page_content(&mut scratch, &mut applying, pi, &page, &rects).map_err(|e| e.on_page(pi + 1))?;
+    }
+    Ok((applying.removed_text, cut || applying.removed_cut))
 }
 
 /// What applying the marks collects across pages.

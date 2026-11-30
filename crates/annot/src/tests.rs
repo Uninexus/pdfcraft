@@ -3792,7 +3792,7 @@ fn pdfcraft_text_boxes_and_redaction_marks_look_as_before() {
     tw.style = Style::default_for(&tw.shape);
     let w = add_annotation(&mut doc, &tw, &meta("w")).unwrap();
     let quads = vec![[100.0, 520.0, 200.0, 520.0, 100.0, 500.0, 200.0, 500.0]];
-    let mut rd = new(0, Shape::Redact { quads, overlay: String::new(), look: OverlayLook::default() });
+    let mut rd = new(0, Shape::Redact { quads, overlay: String::new(), look: OverlayLook::default(), matched: Vec::new() });
     rd.style = Style::default_for(&rd.shape);
     let r = add_annotation(&mut doc, &rd, &meta("r")).unwrap();
     let all = list(&doc, 0);

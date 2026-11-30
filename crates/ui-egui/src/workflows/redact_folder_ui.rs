@@ -11,10 +11,11 @@ use std::sync::Arc;
 use craft::host::PickRequest;
 use craft::ui::contract::Bind;
 use craft::ui::dialog::{DialogResult, dialog_id};
-use craft::ui::patterns::form_dialogs::{DialogFields, HostedParamDialog, Param, ParamDialog, ParamKind};
+use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, HostedParamDialog, Param, ParamDialog, ParamKind};
 use craft::ui::runtime::env::Label;
 use pdfcraft_engine::redact_folder::{self, FileResult, Options, Outcome, Summary, Target};
-use pdfcraft_engine::{REDACT_PATTERNS, RedactPattern, RedactRegex, redact_word_list};
+use pdfcraft_engine::redact_keep::KEEP_MAX;
+use pdfcraft_engine::{REDACT_PATTERNS, REDACTION_CODE_SETS, RedactPattern, RedactRegex, RedactionCodeSet, redact_word_list};
 
 use super::job_count::JobCount;
 use crate::PdfCraftApp;
@@ -33,6 +34,9 @@ pub struct RedactFolderRequest {
     pub recognize_scans: bool,
     /// Text drawn over each redaction; empty for none.
     pub overlay: String,
+    /// Patterns and expressions only: letters or digits left readable at each end of a match.
+    pub keep_first: usize,
+    pub keep_last: usize,
 }
 
 /// A running redaction: the count the job and the progress card share.
@@ -40,25 +44,80 @@ pub struct RedactFolderRun {
     pub progress: Arc<JobCount>,
 }
 
-fn params() -> Vec<Param> {
+/// The letters or digits to keep readable in the field `key`; none for words and phrases.
+fn kept(fields: &DialogFields, key: &str) -> usize {
+    if !matches!(fields.text("mode"), Some("pattern" | "regex")) {
+        return 0;
+    }
+    fields.int(key).map_or(0, |n| usize::try_from(n.max(0)).map_or(0, |n| n.min(KEEP_MAX)))
+}
+
+/// The field of the `i`th code of `set`.
+fn code_key(set: RedactionCodeSet, i: usize) -> String {
+    format!("code:{}:{i}", set.id)
+}
+
+/// The overlay text the fields give: what is typed, or the ticked codes of the chosen set, as
+/// Redaction Tool Properties writes them. `None` when codes are asked for and none is ticked.
+fn overlay_text(fields: &DialogFields) -> Option<String> {
+    if fields.text("overlay_source") != Some("code") {
+        return Some(fields.text("overlay").unwrap_or_default().trim().to_string());
+    }
+    let set = fields.text("code_set").and_then(RedactionCodeSet::from_id)?;
+    let ticked = set.codes.iter().enumerate().filter(|(i, _)| fields.bool(&code_key(set, *i)) == Some(true));
+    let picked: Vec<&str> = ticked.map(|(_, code)| *code).collect();
+    set.overlay(&picked).ok().filter(|text| !text.is_empty())
+}
+
+fn params(fields: &DialogFields) -> Vec<Param> {
     let modes = vec![
         ("words".to_string(), tl!("Words or phrases").into()),
         ("pattern".to_string(), tl!("Pattern").into()),
         ("regex".to_string(), tl!("Regular expression").into()),
     ];
     let patterns = REDACT_PATTERNS.iter().map(|p| (p.id().to_string(), tl!(p.label()).into())).collect();
-    vec![
+    // As in Find text and redact, only a pattern's or an expression's matches have ends to keep.
+    let keep = |key: &str, label: &'static str| {
+        Param::new(key, label, ParamKind::int(Some(0), Some(KEEP_MAX as i64), 0))
+            .enabled_when_in("mode", [FieldValue::Text("pattern".into()), FieldValue::Text("regex".into())])
+    };
+    let keeping = kept(fields, "keep_first") > 0 || kept(fields, "keep_last") > 0;
+    let sources = vec![("text".to_string(), tl!("Custom text:").into()), ("code".to_string(), tl!("Redaction code:").into())];
+    let sets = REDACTION_CODE_SETS.iter().map(|s| (s.id.to_string(), s.name.into())).collect();
+    // One tick box per code, shown for the chosen set only.
+    let codes = REDACTION_CODE_SETS.iter().flat_map(|&set| {
+        set.codes.iter().enumerate().map(move |(i, &code)| {
+            Param::new(code_key(set, i), code, ParamKind::bool(false)).visible_when("overlay_source", "code").visible_when("code_set", set.id)
+        })
+    });
+    let mut rows = vec![
         Param::new("mode", tl!("Redact"), ParamKind::radio(modes, Some("words".to_string()))),
         Param::new("words", tl!("Words or phrases, one per line"), ParamKind::text("")).multiline(4).visible_when("mode", "words"),
         Param::new("case", tl!("Case-sensitive"), ParamKind::bool(false)).visible_when("mode", "words"),
         Param::new("whole", tl!("Whole words only"), ParamKind::bool(false)).visible_when("mode", "words"),
         Param::new("pattern", tl!("Pattern"), ParamKind::choice(patterns, Some(RedactPattern::Ssn.id().to_string()))).visible_when("mode", "pattern"),
         Param::new("regex", tl!("Regular expression"), ParamKind::text("")).visible_when("mode", "regex"),
+        keep("keep_first", tl!("Keep first characters readable")),
+        keep("keep_last", tl!("Keep last characters readable")),
+        Param::read_only_text(
+            "keep_note",
+            "",
+            tl!("A match on or over a picture, such as on a scanned page, is redacted whole: nothing of it stays readable. A match with no more characters than are kept is not redacted. The report counts both."),
+        )
+        .full_width()
+        .shown(keeping),
         Param::new("subfolders", tl!("Include subfolders"), ParamKind::bool(true)),
-        Param::new("overlay", tl!("Text over each redaction (optional)"), ParamKind::text("")),
+        Param::new("overlay_source", tl!("Overlay text source"), ParamKind::radio(sources, Some("text".to_string()))),
+        Param::new("overlay", tl!("Text over each redaction (optional)"), ParamKind::text("")).visible_when("overlay_source", "text"),
+        Param::new("code_set", tl!("Code set"), ParamKind::choice(sets, Some(REDACTION_CODE_SETS[0].id.to_string())))
+            .visible_when("overlay_source", "code"),
+    ];
+    rows.extend(codes);
+    rows.extend([
         Param::new("hidden", tl!("Also remove hidden information from the copies"), ParamKind::bool(false)),
         Param::new("scans", tl!("Search scanned pages by text recognition"), ParamKind::bool(true)),
-    ]
+    ]);
+    rows
 }
 
 /// The request the fields describe, if they name something to look for.
@@ -79,7 +138,9 @@ fn request(fields: &DialogFields) -> Option<RedactFolderRequest> {
         recursive: fields.bool("subfolders").unwrap_or(true),
         remove_hidden: fields.bool("hidden").unwrap_or(false),
         recognize_scans: fields.bool("scans").unwrap_or(true),
-        overlay: fields.text("overlay").unwrap_or_default().trim().to_string(),
+        overlay: overlay_text(fields)?,
+        keep_first: kept(fields, "keep_first"),
+        keep_last: kept(fields, "keep_last"),
     })
 }
 
@@ -118,6 +179,8 @@ fn report(results: &[FileResult], summary: &Summary) -> String {
         }
     };
     let mut skipped = Vec::new();
+    // Files whose copy still shows some matches: read before the rest.
+    let mut partly = Vec::new();
     let mut checked = Vec::new();
     for r in results {
         let name = r.path.display().to_string();
@@ -126,7 +189,14 @@ fn report(results: &[FileResult], summary: &Summary) -> String {
             Outcome::NoMatch { unsearched: p, recognized: r } => {
                 checked.push(format!("{name}: {}{}{}", tl!("no match, no copy written."), unsearched(p), read_scans(r)))
             }
-            Outcome::Redacted { output, matches, still_holding, unsearched: p, recognized: r } => {
+            Outcome::AllReadable { matches, unsearched: p, recognized: r } => {
+                let why = crate::i18n::fmt(
+                    tl!("every match ({n}) has no more characters than are kept, so no copy was written."),
+                    &[("n", &matches.to_string())],
+                );
+                skipped.push(format!("{name}: {} {why}{}{}", tl!("NOT REDACTED:"), unsearched(p), read_scans(r)))
+            }
+            Outcome::Redacted { output, matches, still_holding, unsearched: p, recognized: r, left_readable, whole } => {
                 let mut line = format!(
                     "{name}: {}",
                     crate::i18n::fmt(tl!("{n} match(es) redacted into {o}."), &[("n", &matches.to_string()), ("o", &output.display().to_string())])
@@ -138,9 +208,23 @@ fn report(results: &[FileResult], summary: &Summary) -> String {
                         &[("n", &still_holding.to_string())],
                     ));
                 }
+                if *left_readable > 0 {
+                    line.push(' ');
+                    line.push_str(&crate::i18n::fmt(
+                        tl!("{n} match(es) NOT redacted: no more characters than are kept, so they stay readable."),
+                        &[("n", &left_readable.to_string())],
+                    ));
+                }
+                if *whole > 0 {
+                    line.push(' ');
+                    line.push_str(&crate::i18n::fmt(
+                        tl!("{n} match(es) redacted whole, keeping nothing readable: on or over a picture, or found by text recognition only."),
+                        &[("n", &whole.to_string())],
+                    ));
+                }
                 line.push_str(&unsearched(p));
                 line.push_str(&read_scans(r));
-                checked.push(line);
+                if *left_readable > 0 { partly.push(line) } else { checked.push(line) }
             }
         }
     }
@@ -155,6 +239,7 @@ fn report(results: &[FileResult], summary: &Summary) -> String {
         out.push(tl!("The folder holds more than one run takes: files not listed here were not looked at.").to_string());
     }
     out.extend(skipped);
+    out.extend(partly);
     out.extend(checked);
     out.join("\n") + "\n"
 }
@@ -163,7 +248,9 @@ fn report(results: &[FileResult], summary: &Summary) -> String {
 fn message(results: &[FileResult], summary: &Summary, report: Option<&Path>) -> String {
     let unsearched = results
         .iter()
-        .filter(|r| matches!(&r.outcome, Outcome::Redacted { unsearched, .. } | Outcome::NoMatch { unsearched, .. } if !unsearched.is_empty()))
+        .filter(|r| {
+            matches!(&r.outcome, Outcome::Redacted { unsearched, .. } | Outcome::NoMatch { unsearched, .. } | Outcome::AllReadable { unsearched, .. } if !unsearched.is_empty())
+        })
         .count();
     let counts =
         [("r", summary.redacted.to_string()), ("m", summary.no_match.to_string()), ("s", summary.skipped.to_string()), ("u", unsearched.to_string())];
@@ -175,11 +262,25 @@ fn message(results: &[FileResult], summary: &Summary, report: Option<&Path>) -> 
     }
     let read = results
         .iter()
-        .filter(|r| matches!(&r.outcome, Outcome::Redacted { recognized, .. } | Outcome::NoMatch { recognized, .. } if !recognized.is_empty()))
+        .filter(|r| {
+            matches!(&r.outcome, Outcome::Redacted { recognized, .. } | Outcome::NoMatch { recognized, .. } | Outcome::AllReadable { recognized, .. } if !recognized.is_empty())
+        })
         .count();
     if read > 0 {
         out.push(' ');
         out.push_str(&crate::i18n::fmt(tl!("With scanned pages searched by recognition, to check by eye: {n}."), &[("n", &read.to_string())]));
+    }
+    let partly = results.iter().filter(|r| matches!(&r.outcome, Outcome::Redacted { left_readable, .. } if *left_readable > 0)).count();
+    let whole: usize = results.iter().map(|r| if let Outcome::Redacted { whole, .. } = &r.outcome { *whole } else { 0 }).sum();
+    for (n, said) in [
+        (summary.all_readable, tl!("Not redacted because every match is as short as what is kept: {n}.")),
+        (partly, tl!("Copies with some matches left readable: {n}.")),
+        (whole, tl!("Matches on pictures or scans redacted whole: {n}.")),
+    ] {
+        if n > 0 {
+            out.push(' ');
+            out.push_str(&crate::i18n::fmt(said, &[("n", &n.to_string())]));
+        }
     }
     out.push(' ');
     match report {
@@ -211,6 +312,8 @@ fn run(folder: &Path, request: RedactFolderRequest, output: PathBuf, count: &Job
         remove_hidden: request.remove_hidden,
         recognize_scans: request.recognize_scans,
         overlay: request.overlay,
+        keep_first: request.keep_first,
+        keep_last: request.keep_last,
     };
     let mut results = Vec::new();
     let done = redact_folder::redact_folder(folder, &options, &|| count.cancelled(), &mut |total, result| {
@@ -223,6 +326,14 @@ fn run(folder: &Path, request: RedactFolderRequest, output: PathBuf, count: &Job
         Ok(summary) if summary.files_found == 0 && results.is_empty() => tl!("There were no PDFs to redact.").to_string(),
         Ok(summary) => {
             let mut text = report(&results, &summary);
+            if options.keep_first > 0 || options.keep_last > 0 {
+                let kept = [("f", options.keep_first.to_string()), ("l", options.keep_last.to_string())];
+                let said = crate::i18n::fmt(
+                    tl!("Asked to keep the first {f} and last {l} letters or digits of each match readable."),
+                    &[("f", &kept[0].1), ("l", &kept[1].1)],
+                );
+                text = format!("{said}\n{text}");
+            }
             if options.remove_hidden {
                 // Said first, so whoever reads the report knows the copies lost more than the words.
                 text = format!("{}\n{text}", tl!("Hidden information was removed from the copies, and their form fields were flattened."));
@@ -246,8 +357,10 @@ impl PdfCraftApp {
                 .then(|| fields.text("regex").unwrap_or_default())
                 .filter(|source| !source.is_empty())
                 .and_then(|source| RedactRegex::new(source, None).err())
-                .map(|e| e.to_string());
-            ParamDialog::new(KEY, tl!("Redact files in a folder"), params())
+                .map(|e| e.to_string())
+                // Codes asked for and none ticked: say why Choose folders is off.
+                .or_else(|| overlay_text(fields).is_none().then(|| tl!("Tick at least one redaction code.").to_string()));
+            ParamDialog::new(KEY, tl!("Redact files in a folder"), params(fields))
                 .values(Bind::bound(fields))
                 .ok_label(Label::from(tl!("Choose folders")))
                 .ok_enabled(ready)

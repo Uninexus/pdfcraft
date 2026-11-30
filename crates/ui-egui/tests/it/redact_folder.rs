@@ -86,3 +86,133 @@ fn the_dialog_takes_a_regular_expression() {
     set(&mut h, "regex", r"CV-\d+");
     assert!(!h.get_by_role_and_label(Role::Button, "Choose folders").accesskit_node().is_disabled());
 }
+
+/// A folder run can leave the last digits of each match readable; a file where that leaves every
+/// match readable gets no copy, and the notice and the report say so.
+#[test]
+fn the_dialog_keeps_the_last_characters_of_a_match_readable() {
+    let root = std::env::temp_dir().join(format!("pdfcraft-ui-redact-folder-keep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (input, output) = (root.join("in"), root.join("out"));
+    std::fs::create_dir_all(&input).unwrap();
+    let made = pdfcraft_engine::Session::new();
+    for (name, text) in [("a.pdf", "SSN 123-45-6789 on file"), ("short.pdf", "code 98-76 here")] {
+        std::fs::write(input.join(name), made.create_from_text("t", text).unwrap().as_slice()).unwrap();
+    }
+    let files = Arc::new(ScriptedFiles::answering([Picked::Paths(vec![input.clone()]), Picked::Paths(vec![output.clone()])]));
+    let jobs = Arc::new(ManualJobs::new());
+    let app = crate::support::test_app(crate::support::host_with(jobs.clone(), files));
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = app;
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app
+    });
+    h.run_steps(4);
+    assert!(h.execute("redact.folder"));
+    h.run_steps(3);
+    // The field is there, named, and off while words are searched for.
+    assert!(h.query_all_by_label_contains("Keep last characters readable").any(|n| n.accesskit_node().is_disabled()));
+    let dialog = h.state_mut().dialogs.get_mut_by_id::<HostedParamDialog>(dialog_id("redact.folder")).expect("the dialog is open");
+    dialog.set_field("mode", FieldValue::Text("regex".into()));
+    dialog.set_field("regex", FieldValue::Text(r"\d[\d-]+\d".into()));
+    dialog.set_field("keep_last", FieldValue::Int(4));
+    h.run_steps(3);
+    assert!(!h.query_all_by_label_contains("Keep last characters readable").any(|n| n.accesskit_node().is_disabled()));
+    h.get_by_label_contains("is redacted whole");
+    h.get_by_role_and_label(Role::Button, "Choose folders").click();
+    for _ in 0..4 {
+        h.run_steps(3);
+        jobs.run_all();
+    }
+    h.run_steps(4);
+    let copy = std::fs::read(output.join("a_Redacted.pdf")).unwrap_or_else(|e| panic!("{e}: {:?}", shown_notice(&h)));
+    let mut session = pdfcraft_engine::Session::new();
+    let id = session.open("copy.pdf", None, Arc::new(copy), None).unwrap();
+    let said = pdfcraft_engine::export::Exporter::new(session.get(id).unwrap()).text_of(&[0]).unwrap();
+    assert!(said.contains("6789") && !said.contains("123"), "{said}");
+    assert!(!output.join("short_Redacted.pdf").exists());
+    let report = std::fs::read_to_string(output.join("redaction-report.txt")).unwrap();
+    let short = report.lines().find(|l| l.contains("short.pdf")).unwrap_or_default();
+    assert!(short.contains("NOT REDACTED") && short.contains("no copy"), "{report}");
+    let said = shown_notice(&h).unwrap_or_default();
+    assert!(said.contains("Redacted 1 file(s)") && said.contains("as short as what is kept: 1"), "{said}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The dialog, with everything it can show at once, keeps its buttons inside the smallest window.
+#[test]
+fn the_dialog_fits_the_smallest_window() {
+    let jobs = Arc::new(ManualJobs::new());
+    let files = Arc::new(ScriptedFiles::answering([]));
+    let app = crate::support::test_app(crate::support::host_with(jobs, files));
+    let size = egui::Vec2::from(pdfcraft_ui_egui::MIN_WINDOW_SIZE);
+    let mut h = Harness::builder().with_size(size).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = app;
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app
+    });
+    h.run_steps(4);
+    assert!(h.execute("redact.folder"));
+    h.run_steps(3);
+    let dialog = h.state_mut().dialogs.get_mut_by_id::<HostedParamDialog>(dialog_id("redact.folder")).expect("open");
+    dialog.set_field("mode", FieldValue::Text("pattern".into()));
+    dialog.set_field("keep_last", FieldValue::Int(4));
+    dialog.set_field("overlay_source", FieldValue::Text("code".into()));
+    h.run_steps(5);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    for button in ["Choose folders", "Cancel"] {
+        let rect = h.get_by_role_and_label(Role::Button, button).rect();
+        assert!(window.contains_rect(rect), "{button}: {rect:?}");
+    }
+}
+
+/// Codes ticked in a built-in set become the text over each redaction, in the set's order;
+/// asking for codes and ticking none keeps Choose folders off.
+#[test]
+fn ticked_redaction_codes_become_the_overlay_text_of_the_copies() {
+    let root = std::env::temp_dir().join(format!("pdfcraft-ui-redact-folder-codes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (input, output) = (root.join("in"), root.join("out"));
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::write(input.join("a.pdf"), fixtures::pdf_pages(1)).unwrap();
+    let files = Arc::new(ScriptedFiles::answering([Picked::Paths(vec![input.clone()]), Picked::Paths(vec![output.clone()])]));
+    let jobs = Arc::new(ManualJobs::new());
+    let app = crate::support::test_app(crate::support::host_with(jobs.clone(), files));
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 1400.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = app;
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app
+    });
+    h.run_steps(4);
+    assert!(h.execute("redact.folder"));
+    h.run_steps(3);
+    let dialog = h.state_mut().dialogs.get_mut_by_id::<HostedParamDialog>(dialog_id("redact.folder")).expect("the dialog is open");
+    dialog.set_field("words", FieldValue::Text("quick".into()));
+    // Typed first, then codes asked for instead: the typed text is not used.
+    dialog.set_field("overlay", FieldValue::Text("typed".into()));
+    dialog.set_field("overlay_source", FieldValue::Text("code".into()));
+    h.run_steps(3);
+    assert!(h.get_by_role_and_label(Role::Button, "Choose folders").accesskit_node().is_disabled());
+    h.get_by_label_contains("Tick at least one redaction code");
+    for code in ["(b)(7)(C)", "(b)(6)"] {
+        h.get_by_label(code).scroll_to_me();
+        h.run_steps(3);
+        h.get_by_label(code).click();
+        h.run_steps(3);
+    }
+    h.get_by_role_and_label(Role::Button, "Choose folders").click();
+    for _ in 0..4 {
+        h.run_steps(3);
+        jobs.run_all();
+    }
+    h.run_steps(4);
+    let copy = std::fs::read(output.join("a_Redacted.pdf")).unwrap_or_else(|e| panic!("{e}: {:?}", shown_notice(&h)));
+    let mut session = pdfcraft_engine::Session::new();
+    let id = session.open("copy.pdf", None, Arc::new(copy), None).unwrap();
+    let said = pdfcraft_engine::export::Exporter::new(session.get(id).unwrap()).text_of(&[0]).unwrap();
+    assert!(said.contains("(b)(6), (b)(7)(C)") && !said.contains("typed"), "{said}");
+    let _ = std::fs::remove_dir_all(&root);
+}

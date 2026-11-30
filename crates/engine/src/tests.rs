@@ -3860,7 +3860,7 @@ fn mark_shown_text(s: &mut Session, id: DocId, needle: &str) {
     let range = text.find(needle).pop().expect("the page shows the text");
     let info = &doc.info.pages[0];
     let quads = text.line_rects(range).into_iter().map(|v| pdfcraft_annot::rect_quad(info.view_rect_to_user(v).map(f64::from))).collect();
-    let shape = Shape::Redact { quads, overlay: String::new(), look: Default::default() };
+    let shape = Shape::Redact { quads, overlay: String::new(), look: Default::default(), matched: Vec::new() };
     let mark =
         Edit::AddAnnotation(NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: String::new(), author: "Ada".into() });
     s.apply(id, mark).unwrap();
@@ -3997,8 +3997,12 @@ fn a_word_drawn_as_outlines_is_redacted_with_its_name() {
     let page = one_line_page("", "/Span <</ActualText (SECRET42)>> BDC 20 150 m 140 150 l 140 170 l 20 170 l h f EMC");
     let id = s.open("outlines.pdf", None, Arc::new(page), None).unwrap();
     assert_eq!(page_texts(&s, id), ["SECRET42"]);
-    let shape =
-        Shape::Redact { quads: vec![pdfcraft_annot::rect_quad([10.0, 140.0, 90.0, 180.0])], overlay: String::new(), look: Default::default() };
+    let shape = Shape::Redact {
+        quads: vec![pdfcraft_annot::rect_quad([10.0, 140.0, 90.0, 180.0])],
+        overlay: String::new(),
+        look: Default::default(),
+        matched: Vec::new(),
+    };
     let mark =
         Edit::AddAnnotation(NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: String::new(), author: "Ada".into() });
     s.apply(id, mark).unwrap();
@@ -4012,8 +4016,12 @@ fn a_word_drawn_as_outlines_is_redacted_with_its_name() {
 fn redaction_marks_apply_for_good_and_undo() {
     let (mut s, id) = session_with(2);
     // "Page 1" at 24 pt from x 20: the "1" starts near x 82.7 (Helvetica widths).
-    let shape =
-        Shape::Redact { quads: vec![pdfcraft_annot::rect_quad([80.0, 140.0, 100.0, 180.0])], overlay: String::new(), look: Default::default() };
+    let shape = Shape::Redact {
+        quads: vec![pdfcraft_annot::rect_quad([80.0, 140.0, 100.0, 180.0])],
+        overlay: String::new(),
+        look: Default::default(),
+        matched: Vec::new(),
+    };
     let mark =
         Edit::AddAnnotation(NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: String::new(), author: "Ada".into() });
     s.apply(id, mark).unwrap();
@@ -4046,6 +4054,7 @@ fn mark_with_reply(s: &mut Session, id: DocId) {
         quads: vec![pdfcraft_annot::rect_quad([80.0, 140.0, 100.0, 180.0])],
         overlay: "MARKED OVERLAY".into(),
         look: Default::default(),
+        matched: Vec::new(),
     };
     let mark = Edit::AddAnnotation(NewAnnotation {
         page: 0,
@@ -4122,6 +4131,7 @@ fn oversized_redaction_overlay_preserves_the_document_and_undo() {
         quads: vec![pdfcraft_annot::rect_quad([0.0, 0.0, 16000.0, 1600.0])],
         overlay: "X".into(),
         look: pdfcraft_annot::OverlayLook { size: 2.0, repeat: true, ..Default::default() },
+        matched: Vec::new(),
     };
     s.apply(
         id,
@@ -15598,7 +15608,12 @@ fn a_batch_a_redaction_check_refuses_discards_callback_globals() {
     let (mut s, id) = reset_order_session("");
     let script = Some("var fromRefusedBatch = 1;".to_string());
     s.apply(id, Edit::SetFieldScript { name: "qty".into(), event: "keystroke".into(), script }).unwrap();
-    let shape = Shape::Redact { quads: vec![pdfcraft_annot::rect_quad([10.0, 10.0, 60.0, 30.0])], overlay: String::new(), look: Default::default() };
+    let shape = Shape::Redact {
+        quads: vec![pdfcraft_annot::rect_quad([10.0, 10.0, 60.0, 30.0])],
+        overlay: String::new(),
+        look: Default::default(),
+        matched: Vec::new(),
+    };
     let mark = NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: String::new(), author: "Ada".into() };
     s.apply(id, Edit::AddAnnotation(mark)).unwrap();
     s.set_javascript(true);

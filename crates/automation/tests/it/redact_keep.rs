@@ -90,3 +90,33 @@ fn keep_arguments_are_checked() {
     assert_eq!(ok(&mut a, "redact_mark", json!({ "doc": doc, "find": "Card", "keep_last": 0 }))["marked"], 1);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Keeping the ends covers only the middle (one character here), but applying still looks for
+/// the whole value: the title that holds it goes and the bookmark is counted. The marks are
+/// applied after a save and reopen, and after being copied and pasted as XFDF.
+#[test]
+fn applying_looks_for_the_whole_value_whose_ends_are_kept() {
+    let (mut a, doc, _dir) = start("whole", "id 123456789 end");
+    ok(&mut a, "doc_set_info", json!({ "doc": doc, "key": "Title", "value": "File of 123456789" }));
+    ok(&mut a, "doc_set_info", json!({ "doc": doc, "key": "Subject", "value": "Client file" }));
+    ok(&mut a, "bookmark_add", json!({ "doc": doc, "title": "Case 123456789", "page": 1 }));
+    ok(&mut a, "redact_mark", json!({ "doc": doc, "regex": "\\d{9}", "keep_first": 4, "keep_last": 4 }));
+    ok(&mut a, "doc_save", json!({ "doc": doc, "path": "marked.pdf" }));
+    for pasted in [false, true] {
+        let doc = ok(&mut a, "doc_open", json!({ "path": "marked.pdf" }))["doc"].as_u64().unwrap();
+        if pasted {
+            let xfdf = ok(&mut a, "comments_copy", json!({ "doc": doc, "comments": [[1, 1]] }))["xfdf"].clone();
+            ok(&mut a, "redact_clear", json!({ "doc": doc }));
+            ok(&mut a, "comments_paste", json!({ "doc": doc, "page": 1, "xfdf": xfdf }));
+        }
+        let applied = ok(&mut a, "redact_apply", json!({ "doc": doc }));
+        assert_eq!(applied["still_holding"]["bookmarks"], 1, "pasted {pasted}: {applied}");
+        let info = ok(&mut a, "doc_info", json!({ "doc": doc })).to_string();
+        assert!(!info.contains("File of"), "pasted {pasted}: {info}");
+        assert!(info.contains("Client file"), "pasted {pasted}: {info}");
+        let text = page_text(&mut a, doc);
+        assert!(text.contains("1234") && text.contains("6789") && !text.contains("123456789"), "{text}");
+        // The doc_open above would otherwise find the changed document still open.
+        ok(&mut a, "doc_close", json!({ "doc": doc, "discard_changes": true }));
+    }
+}

@@ -7,6 +7,10 @@
 //! misread; they and pages with no text are named in the file's result so a person can check
 //! them. Signed files, protected files and files that already hold
 //! redaction marks are left alone with the reason.
+//!
+//! A built-in pattern or expression may leave the ends of each match readable (the last four
+//! digits of a number, say), but only where the characters' places are known: a match on or over
+//! a picture, or one only text recognition found, is covered whole and counted.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -15,6 +19,7 @@ use std::sync::Arc;
 use pdfcraft_render::{PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind};
 
 use crate::folder_search::{self, MAX_FILE_BYTES, MAX_FILES, SkipReason};
+use crate::redact_keep::{KEEP_MAX, trim_kept_ends};
 use crate::{Edit, EditError, NewAnnotation, RedactPattern, RedactRegex, Session, Shape, Style, find_pattern, redacted_file_name};
 
 /// What to redact.
@@ -46,6 +51,17 @@ pub struct Options {
     /// Text drawn over each redaction, such as an exemption code; empty for none. It may not
     /// hold what is being redacted.
     pub overlay: String,
+    /// Patterns and expressions only: this many letters or digits at the start and end of each
+    /// match stay readable, 0 to [`KEEP_MAX`]. A match with no more than that many is left as it
+    /// is and counted; one whose characters can't be placed reliably is covered whole.
+    pub keep_first: usize,
+    pub keep_last: usize,
+}
+
+impl Options {
+    fn keeps(&self) -> bool {
+        self.keep_first > 0 || self.keep_last > 0
+    }
 }
 
 /// Longest overlay text of a folder run, in characters.
@@ -96,7 +112,15 @@ pub enum Outcome {
         unsearched: Vec<usize>,
         /// Scanned pages (0-based) searched by text recognition only, which can miss.
         recognized: Vec<usize>,
+        /// Matches NOT redacted: no more letters or digits than are kept readable.
+        left_readable: usize,
+        /// Matches covered whole although ends were to be kept: on or over a picture, or found
+        /// by text recognition only.
+        whole: usize,
     },
+    /// Matches were found, but each has no more letters or digits than are kept readable: nothing
+    /// was redacted and nothing was written.
+    AllReadable { matches: usize, unsearched: Vec<usize>, recognized: Vec<usize> },
     /// Nothing matched, so nothing was written. `unsearched` and `recognized` as above: a scan
     /// may still hold it.
     NoMatch { unsearched: Vec<usize>, recognized: Vec<usize> },
@@ -117,6 +141,8 @@ pub struct Summary {
     pub redacted: usize,
     pub no_match: usize,
     pub skipped: usize,
+    /// Files with matches of which none was redacted ([`Outcome::AllReadable`]).
+    pub all_readable: usize,
     /// The folder held more PDFs, or entries, than one run takes: some were never looked at.
     pub capped: bool,
     pub cancelled: bool,
@@ -141,6 +167,14 @@ pub fn redact_folder(
     {
         return Err("there is nothing to look for: give at least one word or phrase".into());
     }
+    if options.keeps() {
+        if matches!(options.target, Target::Words { .. }) {
+            return Err("only a pattern or regular expression can leave the ends of a match readable".into());
+        }
+        if options.keep_first > KEEP_MAX || options.keep_last > KEEP_MAX {
+            return Err(format!("at most {KEEP_MAX} letters or digits can be left readable at each end"));
+        }
+    }
     check_overlay(&options.overlay, &options.target)?;
     let mut listing_options = folder_search::Options::new("-");
     listing_options.recursive = options.recursive;
@@ -159,6 +193,7 @@ pub fn redact_folder(
             Outcome::Redacted { .. } => summary.redacted += 1,
             Outcome::NoMatch { .. } => summary.no_match += 1,
             Outcome::Skipped(_) => summary.skipped += 1,
+            Outcome::AllReadable { .. } => summary.all_readable += 1,
         }
         let found = summary.files_found;
         on_file(found, FileResult { path, outcome });
@@ -238,6 +273,13 @@ fn redact_file(
     }
     let mut marks = Vec::new();
     let mut matches = 0usize;
+    let mut kept = Kept::default();
+    // Where a page's pictures are: only needed to keep the ends of matches readable.
+    let areas = |doc: &crate::Document, page: usize| match doc.editor.as_ref() {
+        _ if !options.keeps() => Some(Vec::new()),
+        Some(e) => pdfcraft_edit::picture_areas(&e.cos, page),
+        None => None,
+    };
     let mut unsearched = Vec::new();
     // Pages that draw a picture: its words are not the page's text, whatever text the page has.
     let mut pictured = Vec::new();
@@ -259,7 +301,8 @@ fn redact_file(
             unsearched.push(page);
             continue;
         }
-        matches += match mark(&mut marks, page, info, &text, options, 0.0) {
+        let on = Page { number: page, info, text: &text, pictures: areas(doc, page), recognized: false };
+        matches += match mark(&mut marks, &mut kept, on, options) {
             Ok(n) => n,
             Err(e) => return Some(Outcome::Skipped(e)),
         };
@@ -292,7 +335,8 @@ fn redact_file(
                         page.saturating_add(1)
                     )));
                 };
-                matches += match mark(&mut marks, page, info, &text, options, SCAN_PADDING) {
+                let on = Page { number: page, info, text: &text, pictures: areas(session.get(id)?, page), recognized: true };
+                matches += match mark(&mut marks, &mut kept, on, options) {
                     Ok(n) => n,
                     Err(e) => return Some(Outcome::Skipped(e)),
                 };
@@ -310,7 +354,10 @@ fn redact_file(
     unsearched.dedup();
     unsearched.retain(|p| !recognized.contains(p));
     if matches == 0 {
-        return Some(Outcome::NoMatch { unsearched, recognized });
+        return Some(match kept.left_readable {
+            0 => Outcome::NoMatch { unsearched, recognized },
+            matches => Outcome::AllReadable { matches, unsearched, recognized },
+        });
     }
     let applied = session
         .apply(id, Edit::Batch { label: "Mark for redaction".into(), edits: marks })
@@ -332,7 +379,15 @@ fn redact_file(
         Err(e) => return Some(Outcome::Skipped(e.to_string())),
     };
     match write_new(output, destination, &redacted) {
-        Ok(()) => Some(Outcome::Redacted { output: destination.to_path_buf(), matches, still_holding, unsearched, recognized }),
+        Ok(()) => Some(Outcome::Redacted {
+            output: destination.to_path_buf(),
+            matches,
+            still_holding,
+            unsearched,
+            recognized,
+            left_readable: kept.left_readable,
+            whole: kept.whole,
+        }),
         Err(e) => Some(Outcome::Skipped(format!("{}: {e}", destination.display()))),
     }
 }
@@ -341,38 +396,116 @@ fn redact_file(
 /// recognized boxes can sit inside the ink.
 const SCAN_PADDING: f32 = 0.2;
 
-/// Add a redaction mark over each match of `target` in `text`, its boxes widened by `padding`
-/// times their height. Returns how many matches were at places not already marked; an error when
-/// the page's matches can't all be taken, so the file is not marked only in part.
-fn mark(
-    marks: &mut Vec<Edit>,
-    page: usize,
-    info: &pdfcraft_render::PageInfo,
-    text: &PageText,
-    options: &Options,
-    padding: f32,
-) -> Result<usize, String> {
-    let mut new = 0;
-    for range in found(text, &options.target).map_err(|e| format!("page {}: {e}", page.saturating_add(1)))? {
-        let quads: Vec<[f64; 8]> = text
-            .line_rects(range)
-            .into_iter()
-            .map(|[x0, y0, x1, y1]| {
-                let by = (y1 - y0).abs() * padding;
-                info.view_rect_to_quad([x0 - by, y0 - by, x1 + by, y1 + by])
+/// One page's text as it is searched: its own, or what recognition read on its pictures.
+struct Page<'a> {
+    number: usize,
+    info: &'a pdfcraft_render::PageInfo,
+    text: &'a PageText,
+    /// Where the page's pictures are, in user space; `None` when that can't be told.
+    pictures: Option<Vec<[f64; 4]>>,
+    recognized: bool,
+}
+
+/// What keeping the ends of matches readable has come to in one file.
+#[derive(Default)]
+struct Kept {
+    /// Matches left unmarked: no more letters or digits than are kept.
+    left_readable: usize,
+    /// Matches covered whole because the part to keep can't be placed reliably.
+    whole: usize,
+    /// Page and boxes of each whole match of a page's own text away from pictures, so that
+    /// recognition reading the same words again leaves them as they were dealt with.
+    typed: Vec<(usize, Vec<[f64; 4]>)>,
+}
+
+impl Kept {
+    /// Whether every box of `found` lies in one typed match of `page`, give or take a line height.
+    fn dealt_with(&self, page: usize, found: &[[f64; 4]]) -> bool {
+        self.typed.iter().filter(|(on, _)| *on == page).any(|(_, typed)| {
+            found.iter().all(|f| {
+                typed.iter().any(|t| {
+                    let slack = (t[2] - t[0]).min(t[3] - t[1]).max(0.0);
+                    f[0] >= t[0] - slack && f[1] >= t[1] - slack && f[2] <= t[2] + slack && f[3] <= t[3] + slack
+                })
             })
-            .collect();
+        })
+    }
+}
+
+/// The box around a quad: [x0, y0, x1, y1].
+fn bounds(q: &[f64; 8]) -> [f64; 4] {
+    let (xs, ys) = ([q[0], q[2], q[4], q[6]], [q[1], q[3], q[5], q[7]]);
+    let low = |v: [f64; 4]| v.into_iter().fold(f64::INFINITY, f64::min);
+    let high = |v: [f64; 4]| v.into_iter().fold(f64::NEG_INFINITY, f64::max);
+    [low(xs), low(ys), high(xs), high(ys)]
+}
+
+/// The boxes of `range` on `on`, widened by `padding` times their height.
+fn quads_of(on: &Page<'_>, range: std::ops::Range<usize>, padding: f32) -> Vec<[f64; 8]> {
+    on.text
+        .line_rects(range)
+        .into_iter()
+        .map(|[x0, y0, x1, y1]| {
+            let by = (y1 - y0).abs() * padding;
+            on.info.view_rect_to_quad([x0 - by, y0 - by, x1 + by, y1 + by])
+        })
+        .collect()
+}
+
+/// Add a redaction mark over each match of the target on `on`, the boxes of recognized words
+/// widened by [`SCAN_PADDING`]. Returns how many matches were at places not already marked; an
+/// error when the page's matches can't all be taken, so the file is not marked only in part.
+fn mark(marks: &mut Vec<Edit>, kept: &mut Kept, on: Page<'_>, options: &Options) -> Result<usize, String> {
+    let page = on.number;
+    let padding = if on.recognized { SCAN_PADDING } else { 0.0 };
+    let mut new = 0;
+    for range in found(on.text, &options.target).map_err(|e| format!("page {}: {e}", page.saturating_add(1)))? {
+        let mut quads = quads_of(&on, range.clone(), padding);
         if quads.is_empty() {
             continue;
+        }
+        let mut whole = false;
+        // The whole match, when only part of it is covered.
+        let mut matched = Vec::new();
+        if options.keeps() {
+            let pictured = on
+                .pictures
+                .as_ref()
+                .is_none_or(|areas| quads.iter().map(bounds).any(|q| areas.iter().any(|a| q[0] < a[2] && a[0] < q[2] && q[1] < a[3] && a[1] < q[3])));
+            let unpadded: Vec<[f64; 4]> = quads_of(&on, range.clone(), 0.0).iter().map(bounds).collect();
+            if pictured || (on.recognized && !kept.dealt_with(page, &unpadded)) {
+                // A picture's characters have no known places (recognition and earlier text
+                // layers only estimate them): cutting the ends off could leave more readable
+                // than was asked.
+                whole = true;
+            } else if on.recognized {
+                continue;
+            } else {
+                kept.typed.push((page, unpadded));
+                let Some(rest) = trim_kept_ends(on.text, range, options.keep_first, options.keep_last) else {
+                    kept.left_readable += 1;
+                    continue;
+                };
+                let rest = quads_of(&on, rest, padding);
+                // Nothing to draw a box from would leave the match readable: cover it all.
+                if rest.is_empty() {
+                    whole = true;
+                } else {
+                    matched = std::mem::replace(&mut quads, rest);
+                }
+            }
         }
         // Marked all the same (the picture's box may reach further than the text's), but a place
         // already marked is one match, and its overlay text is drawn once.
         let again = quads.iter().all(|q| marks.iter().any(|m| covers(m, page, q)));
         if !again {
             new += 1;
+            if whole {
+                kept.whole += 1;
+            }
         }
         let overlay = if again { String::new() } else { options.overlay.clone() };
-        let shape = Shape::Redact { quads, overlay, look: Default::default() };
+        let shape = Shape::Redact { quads, overlay, look: Default::default(), matched };
         let style = Style::default_for(&shape);
         marks.push(Edit::AddAnnotation(NewAnnotation { page, shape, style, contents: String::new(), author: String::new() }));
     }
@@ -508,6 +641,8 @@ mod tests {
             remove_hidden: false,
             recognize_scans: false,
             overlay: String::new(),
+            keep_first: 0,
+            keep_last: 0,
         };
         let run = || {
             let mut results = Vec::new();
@@ -565,6 +700,8 @@ mod tests {
                 remove_hidden,
                 recognize_scans: false,
                 overlay: String::new(),
+                keep_first: 0,
+                keep_last: 0,
             };
             redact_folder(&dir.join("in"), &options, &|| false, &mut |_, _| {}).unwrap();
             let copy = std::fs::read(dir.join(out).join("a_Redacted.pdf")).unwrap();
@@ -608,6 +745,8 @@ mod tests {
             remove_hidden: false,
             recognize_scans: true,
             overlay: String::new(),
+            keep_first: 0,
+            keep_last: 0,
         };
         let mut results = Vec::new();
         redact_folder(&dir.join("in"), &options, &|| false, &mut |_, r| results.push(r)).unwrap();
@@ -666,6 +805,8 @@ mod tests {
                 remove_hidden: false,
                 recognize_scans,
                 overlay: String::new(),
+                keep_first: 0,
+                keep_last: 0,
             };
             let mut results = Vec::new();
             redact_folder(&dir.join("in"), &options, &|| false, &mut |_, r| results.push(r)).unwrap();
@@ -693,6 +834,8 @@ mod tests {
             remove_hidden: false,
             recognize_scans: false,
             overlay: String::new(),
+            keep_first: 0,
+            keep_last: 0,
         };
         let mut results = Vec::new();
         redact_folder(&dir.join("in"), &options, &|| false, &mut |_, r| results.push(r)).unwrap();
@@ -714,6 +857,8 @@ mod tests {
             remove_hidden: false,
             recognize_scans: false,
             overlay: "(b)(6)".into(),
+            keep_first: 0,
+            keep_last: 0,
         };
         redact_folder(&dir.join("in"), &options, &|| false, &mut |_, _| {}).unwrap();
         let copy = std::fs::read(dir.join("out").join("a_Redacted.pdf")).unwrap();
@@ -750,6 +895,8 @@ mod tests {
             remove_hidden: false,
             recognize_scans: false,
             overlay: String::new(),
+            keep_first: 0,
+            keep_last: 0,
         };
         let summary = redact_folder(&dir.join("in"), &options, &|| false, &mut |_, _| {}).unwrap();
         assert_eq!(summary.redacted, 1);
@@ -766,6 +913,162 @@ mod tests {
             assert!(redact_folder(&dir.join("in"), &options, &|| false, &mut |_, _| {}).is_err(), "{overlay:?}");
         }
         assert!(!options.output.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The options of a run that keeps the last four digits of each Social Security number.
+    fn last_four(dir: &Path, out: &str, recognize_scans: bool) -> Options {
+        Options {
+            target: Target::Pattern(RedactPattern::Ssn),
+            recursive: false,
+            output: dir.join(out),
+            remove_hidden: false,
+            recognize_scans,
+            overlay: String::new(),
+            keep_first: 0,
+            keep_last: 4,
+        }
+    }
+
+    /// The only file of `dir`/in redacted with `options`.
+    fn only(dir: &Path, options: &Options) -> (Summary, Outcome) {
+        let mut results = Vec::new();
+        let summary = redact_folder(&dir.join("in"), options, &|| false, &mut |_, r| results.push(r)).unwrap();
+        assert_eq!(results.len(), 1, "{results:?}");
+        (summary, results.remove(0).outcome)
+    }
+
+    fn said_by(copy: &Path) -> String {
+        let mut s = Session::new();
+        let id = s.open("x.pdf", None, Arc::new(std::fs::read(copy).unwrap()), None).unwrap();
+        crate::export::Exporter::new(s.get(id).unwrap()).text_of(&[0]).unwrap()
+    }
+
+    fn folder_with(name: &str, file: &[u8]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pdfcraft-redact-folder-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("in")).unwrap();
+        std::fs::write(dir.join("in").join("a.pdf"), file).unwrap();
+        dir
+    }
+
+    /// The ends of a match stay readable and nothing else of it does; a match too short for that
+    /// is counted, and a file holding only such matches is not reported as redacted.
+    #[test]
+    fn the_ends_of_a_match_can_stay_readable() {
+        let dir = folder_with("keep", &says("SSN 123-45-6789 on file"));
+        let mut options = last_four(&dir, "out", false);
+        let (summary, outcome) = only(&dir, &options);
+        assert!(matches!(outcome, Outcome::Redacted { matches: 1, left_readable: 0, whole: 0, .. }), "{outcome:?}");
+        assert_eq!(summary.redacted, 1);
+        let said = said_by(&dir.join("out").join("a_Redacted.pdf"));
+        assert!(said.contains("6789") && said.contains("on file"), "{said}");
+        assert!(!said.contains("123") && !said.contains("45"), "{said}");
+
+        // One match long enough to cut, one not: both are counted.
+        std::fs::write(dir.join("in").join("a.pdf"), says("ids ID-123456 and ID-9")).unwrap();
+        options.target = Target::Regex(RedactRegex::new(r"ID-\d+", None).unwrap());
+        options.output = dir.join("some");
+        let (_, outcome) = only(&dir, &options);
+        assert!(matches!(outcome, Outcome::Redacted { matches: 1, left_readable: 1, .. }), "{outcome:?}");
+
+        // Every match as short as what is kept: no copy, and neither "redacted" nor "no match".
+        options.keep_last = 8;
+        options.output = dir.join("none");
+        let (summary, outcome) = only(&dir, &options);
+        assert!(matches!(outcome, Outcome::AllReadable { matches: 2, .. }), "{outcome:?}");
+        assert_eq!((summary.redacted, summary.no_match, summary.all_readable), (0, 0, 1));
+        assert!(!dir.join("none").join("a_Redacted.pdf").exists());
+
+        // Nothing to keep for typed words, and no more than the most that can be kept.
+        options.output = dir.join("never");
+        let words = Target::Words { words: vec!["ids".into()], case_sensitive: false, whole_words: false };
+        for bad in [Options { target: words, ..options.clone() }, Options { keep_first: KEEP_MAX + 1, ..options.clone() }] {
+            assert!(redact_folder(&dir.join("in"), &bad, &|| false, &mut |_, _| {}).is_err(), "{bad:?}");
+        }
+        assert!(!options.output.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A match on or over a picture is covered whole, since where its characters are is not
+    /// known; a picture elsewhere on the page changes nothing.
+    #[test]
+    fn a_match_over_a_picture_is_redacted_whole() {
+        let page = |at: &str| pdf(&format!("q {at} cm BI /W 1 /H 1 /BPC 8 /CS /G ID A EI Q BT /F1 14 Tf 72 700 Td (SSN 123-45-6789) Tj ET"));
+        let dir = folder_with("keep-pictured", &page("400 0 0 60 50 680"));
+        let (_, outcome) = only(&dir, &last_four(&dir, "under", false));
+        assert!(matches!(outcome, Outcome::Redacted { matches: 1, whole: 1, .. }), "{outcome:?}");
+        let said = said_by(&dir.join("under").join("a_Redacted.pdf"));
+        assert!(said.contains("SSN") && !said.contains("6789") && !said.contains("123"), "{said}");
+
+        std::fs::write(dir.join("in").join("a.pdf"), page("40 0 0 40 500 40")).unwrap();
+        let (_, outcome) = only(&dir, &last_four(&dir, "apart", false));
+        assert!(matches!(outcome, Outcome::Redacted { matches: 1, whole: 0, .. }), "{outcome:?}");
+        assert!(said_by(&dir.join("apart").join("a_Redacted.pdf")).contains("6789"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With recognition on, typed text read again beside a small picture keeps its ends, and a
+    /// scan's match is covered whole.
+    #[test]
+    fn recognition_covers_scanned_matches_whole_and_leaves_typed_ones_as_cut() {
+        if crate::ocr::recognizers(&crate::ocr::OcrSettings::default()).is_err() {
+            eprintln!("skipped: OCR models not installed");
+            return;
+        }
+        let logo = "q 40 0 0 40 500 40 cm BI /W 1 /H 1 /BPC 8 /CS /G ID A EI Q BT /F1 14 Tf 72 700 Td (Number 123-45-6789 on file) Tj ET";
+        let dir = folder_with("keep-read", &pdf(logo));
+        let (_, outcome) = only(&dir, &last_four(&dir, "typed", true));
+        assert!(
+            matches!(&outcome, Outcome::Redacted { matches: 1, whole: 0, left_readable: 0, recognized, .. } if recognized == &[0]),
+            "{outcome:?}"
+        );
+        assert!(said_by(&dir.join("typed").join("a_Redacted.pdf")).contains("6789"));
+
+        let mut s = Session::new();
+        let id = s.open("typed.pdf", None, Arc::new(says("Number 123-45-6789 on file")), None).unwrap();
+        let mut exporter = crate::export::Exporter::new(s.get(id).unwrap());
+        let mut pictures = Vec::new();
+        exporter
+            .images(&[0], 200.0, crate::export::ImageFormat::Png, |_, png| {
+                pictures.push(("scan.png".to_string(), png));
+                Ok(())
+            })
+            .unwrap();
+        std::fs::write(dir.join("in").join("a.pdf"), s.create_from_images(&pictures).unwrap().as_slice()).unwrap();
+        let (_, outcome) = only(&dir, &last_four(&dir, "scan", true));
+        assert!(matches!(outcome, Outcome::Redacted { matches: 1, whole: 1, .. }), "{outcome:?}");
+        let copy = std::fs::read(dir.join("scan").join("a_Redacted.pdf")).unwrap();
+        let id = s.open("copy.pdf", None, Arc::new(copy), None).unwrap();
+        let read = s.recognize_text(id, &[], crate::ocr::OcrSettings::default()).unwrap();
+        let said = read.iter().flat_map(|p| &p.words).map(|w| w.text.to_lowercase()).collect::<Vec<_>>().join(" ");
+        assert!(said.contains("number") && said.contains("file"), "{said}");
+        assert!(!said.contains("6789") && !said.contains("123"), "{said}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Keeping the ends readable covers only the middle, but the whole value is still looked for
+    /// elsewhere: here a one-character middle, with the value in the title and in a bookmark.
+    #[test]
+    fn the_whole_value_is_scrubbed_and_counted_when_its_ends_are_kept() {
+        let mut made = Session::new();
+        let id = made.open("a.pdf", None, Arc::new(says("id 123456789 end")), None).unwrap();
+        made.apply(id, Edit::SetInfo { key: "Title".into(), value: "File of 123456789".into() }).unwrap();
+        made.apply(id, Edit::SetInfo { key: "Subject".into(), value: "Client file".into() }).unwrap();
+        made.apply(id, Edit::AddBookmark { parent: Vec::new(), index: 0, title: "Case 123456789".into(), page: 0, left: None, top: None }).unwrap();
+        let dir = folder_with("keep-elsewhere", &made.save_bytes(id).unwrap());
+        let mut options = last_four(&dir, "out", false);
+        options.target = Target::Regex(RedactRegex::new(r"\d{9}", None).unwrap());
+        options.keep_first = 4;
+        let (_, outcome) = only(&dir, &options);
+        assert!(matches!(outcome, Outcome::Redacted { matches: 1, still_holding: 1, whole: 0, .. }), "{outcome:?}");
+        let mut s = Session::new();
+        let copy = std::fs::read(dir.join("out").join("a_Redacted.pdf")).unwrap();
+        let id = s.open("x.pdf", None, Arc::new(copy), None).unwrap();
+        assert_eq!(s.get(id).unwrap().info.title, None, "the title held the whole value");
+        assert_eq!(s.get(id).unwrap().info.subject.as_deref(), Some("Client file"), "other metadata stays");
+        let page = said_by(&dir.join("out").join("a_Redacted.pdf"));
+        assert!(page.contains("1234") && page.contains("6789") && !page.contains("123456789"), "{page}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

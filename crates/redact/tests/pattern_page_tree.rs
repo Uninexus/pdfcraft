@@ -25,7 +25,7 @@ fn open(objs: Vec<Vec<u8>>) -> Document {
 }
 
 fn mark(doc: &mut Document, page: usize) {
-    let shape = Shape::Redact { quads: vec![rect_quad(AREA)], overlay: String::new(), look: Default::default() };
+    let shape = Shape::Redact { quads: vec![rect_quad(AREA)], overlay: String::new(), look: Default::default(), matched: Vec::new() };
     let style = Style::default_for(&shape);
     add_annotation(doc, &NewAnnotation { page, shape, style, contents: String::new(), author: "Synthetic test".into() }, &Meta::default()).unwrap();
 }

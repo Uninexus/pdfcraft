@@ -25,7 +25,8 @@ fn document(draws: usize, entries: usize, by_reference: bool) -> Document {
         zeros.into_bytes(),
     ];
     let mut doc = Document::open(Arc::new(Pdf::new().objs(objs).build())).unwrap();
-    let shape = Shape::Redact { quads: vec![rect_quad([0.0, 0.0, 300.0, 300.0])], overlay: String::new(), look: Default::default() };
+    let shape =
+        Shape::Redact { quads: vec![rect_quad([0.0, 0.0, 300.0, 300.0])], overlay: String::new(), look: Default::default(), matched: Vec::new() };
     let style = Style::default_for(&shape);
     add_annotation(&mut doc, &NewAnnotation { page: 0, shape, style, contents: String::new(), author: "Synthetic test".into() }, &Meta::default())
         .unwrap();
