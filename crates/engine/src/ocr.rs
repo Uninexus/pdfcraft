@@ -641,6 +641,8 @@ pub struct OcrGuard {
 
 /// Everything recognition needs from a document, detached from the session.
 pub struct OcrJob {
+    /// Keep words that lie on text the page already has.
+    every_word: bool,
     bytes: Arc<Vec<u8>>,
     password: Option<String>,
     infos: Vec<PageInfo>,
@@ -718,6 +720,13 @@ impl OcrJob {
         })
     }
 
+    /// Keep every word read, also where the page has text already: for a search that must not
+    /// trust that text (a poor earlier text layer says something else than the picture shows).
+    pub(crate) fn reading_every_word(mut self) -> Self {
+        self.every_word = true;
+        self
+    }
+
     /// Read the pages. `progress(done, total)` is called before each page; returning `false`
     /// stops (the pages read so far are returned).
     pub fn run(self, recognizers: &Recognizers, mut progress: impl FnMut(usize, usize) -> bool) -> Vec<OcrPage> {
@@ -788,13 +797,16 @@ impl OcrSteps {
         let r = &mut self.renderer;
         // The boxes of all text on the page, in view space: an earlier OCR layer's, and words
         // only /ActualText names, so neither is read again.
-        let existing: Vec<[f32; 4]> = r
+        let mut existing: Vec<[f32; 4]> = r
             .render(RenderRequest { page, kind: RequestKind::Text, scale: 1.0, ..Default::default() })
             .text
             .map(|t| t.glyphs.iter().filter(|g| !g.text.trim().is_empty()).map(|g| g.rect).collect())
             .unwrap_or_default();
         if settings.skip_text_pages && !settings.force_ocr && !existing.is_empty() && has_own_text(r, page) {
             return Err(skip("the page already contains text"));
+        }
+        if self.job.every_word {
+            existing.clear();
         }
         // A scan is read at its own resolution (enlarging it only blurs the letters), at
         // most the chosen one.
@@ -1034,7 +1046,8 @@ impl Session {
             })
             .collect();
         let guard = OcrGuard { doc: id, pages: all, revisions: doc.revision_ends().len(), bytes: doc.bytes.clone() };
-        Some(OcrJob { bytes: doc.bytes.clone(), password: doc.password.clone(), infos: doc.info.pages.clone(), native, pages, settings, guard })
+        let (bytes, password, infos) = (doc.bytes.clone(), doc.password.clone(), doc.info.pages.clone());
+        Some(OcrJob { bytes, password, infos, native, pages, settings, guard, every_word: false })
     }
 
     /// Add the words found by [`OcrJob::run`] as one undoable step. Returns the number of words.

@@ -2,8 +2,10 @@
 //! an output folder; the originals are only read.
 //!
 //! A redaction that misses something is worse than none, so a file is written only when the text
-//! of every page could be read in full. Pages with no text at all (scans) cannot be searched and
-//! are named in the file's result. Signed files, protected files and files that already hold
+//! of every page could be read in full. Pages that draw a picture (scans, also under a stamp or
+//! an earlier text layer) are searched by text recognition when asked, which can miss and
+//! misread; they and pages with no text are named in the file's result so a person can check
+//! them. Signed files, protected files and files that already hold
 //! redaction marks are left alone with the reason.
 
 use std::io::Write as _;
@@ -36,6 +38,9 @@ pub struct Options {
     /// metadata, attachments, comments, bookmarks, hidden text and layers, links and scripts,
     /// private data; form fields are flattened. A file it can't be done to gets no copy.
     pub remove_hidden: bool,
+    /// Search the pictures of pages that draw any by text recognition too. The copies get no
+    /// text layer: the words are only used to find what to black out.
+    pub recognize_scans: bool,
 }
 
 /// What happened to one file.
@@ -50,9 +55,12 @@ pub enum Outcome {
         still_holding: usize,
         /// Pages (0-based) with no text, which could not be searched.
         unsearched: Vec<usize>,
+        /// Scanned pages (0-based) searched by text recognition only, which can miss.
+        recognized: Vec<usize>,
     },
-    /// Nothing matched, so nothing was written. `unsearched` as above: a scan may still hold it.
-    NoMatch { unsearched: Vec<usize> },
+    /// Nothing matched, so nothing was written. `unsearched` and `recognized` as above: a scan
+    /// may still hold it.
+    NoMatch { unsearched: Vec<usize>, recognized: Vec<usize> },
     /// The file was not redacted, and why.
     Skipped(String),
 }
@@ -64,7 +72,7 @@ pub struct FileResult {
 }
 
 /// How a run went.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
     pub files_found: usize,
     pub redacted: usize,
@@ -73,7 +81,12 @@ pub struct Summary {
     /// The folder held more PDFs, or entries, than one run takes: some were never looked at.
     pub capped: bool,
     pub cancelled: bool,
+    /// Why scanned pages were not recognized although asked, when they were not.
+    pub unrecognized: Option<String>,
 }
+
+/// The recognition engines of one run, loaded at the first scanned page: `None` until then.
+type Engines = Option<Result<crate::ocr::Recognizers, String>>;
 
 /// Redact the PDFs of `folder` into `options.output`, calling `on_file` after each with the
 /// number of PDFs found. `cancel` is asked between files and pages. Errors only when nothing can be run at all: nothing to look
@@ -116,6 +129,7 @@ pub fn redact_folder(
     for (path, error) in listing.unlistable {
         report(&mut summary, path, Outcome::Skipped(error));
     }
+    let mut engines: Engines = None;
     for path in listing.files.into_iter().take(MAX_FILES) {
         if summary.cancelled || cancel() {
             summary.cancelled = true;
@@ -129,7 +143,7 @@ pub fn redact_folder(
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         // The folder as the caller named it: the canonical form is only for comparing.
         let destination = options.output.join(relative).join(redacted_file_name(&name));
-        let outcome = match crate::guard(|| redact_file(&root, &path, &name, (&output, &destination), options, cancel)) {
+        let outcome = match crate::guard(|| redact_file(&root, &path, &name, (&output, &destination), options, &mut engines, cancel)) {
             Ok(Some(outcome)) => outcome,
             Ok(None) => {
                 summary.cancelled = true;
@@ -139,11 +153,20 @@ pub fn redact_folder(
         };
         report(&mut summary, path, outcome);
     }
+    summary.unrecognized = engines.and_then(Result::err);
     Ok(summary)
 }
 
 /// Redact one file into `destination`; `None` when cancelled.
-fn redact_file(root: &Path, path: &Path, name: &str, to: (&Path, &Path), options: &Options, cancel: &dyn Fn() -> bool) -> Option<Outcome> {
+fn redact_file(
+    root: &Path,
+    path: &Path,
+    name: &str,
+    to: (&Path, &Path),
+    options: &Options,
+    engines: &mut Engines,
+    cancel: &dyn Fn() -> bool,
+) -> Option<Outcome> {
     let target = &options.target;
     let (output, destination) = to;
     let skip = |why: &str| Some(Outcome::Skipped(why.into()));
@@ -177,6 +200,8 @@ fn redact_file(root: &Path, path: &Path, name: &str, to: (&Path, &Path), options
     let mut marks = Vec::new();
     let mut matches = 0usize;
     let mut unsearched = Vec::new();
+    // Pages that draw a picture: its words are not the page's text, whatever text the page has.
+    let mut pictured = Vec::new();
     for (page, info) in doc.info.pages.iter().enumerate() {
         if cancel() {
             return None;
@@ -188,23 +213,59 @@ fn redact_file(root: &Path, path: &Path, name: &str, to: (&Path, &Path), options
                 page.saturating_add(1)
             )));
         };
+        if doc.editor.as_ref().is_none_or(|e| pdfcraft_edit::draws_picture(&e.cos, page)) {
+            pictured.push(page);
+        }
         if text.glyphs.is_empty() {
             unsearched.push(page);
             continue;
         }
-        for range in found(&text, target) {
-            let quads: Vec<[f64; 8]> = text.line_rects(range).into_iter().map(|r| info.view_rect_to_quad(r)).collect();
-            if quads.is_empty() {
-                continue;
+        matches += mark(&mut marks, page, info, &text, target, 0.0);
+    }
+    let mut recognized = Vec::new();
+    if options.recognize_scans && !pictured.is_empty() {
+        let found = match session.ocr_job(id, &pictured, scan_settings()) {
+            Some(job) => match engines.get_or_insert_with(|| crate::ocr::recognizers(&job.settings)) {
+                Ok(engines) => job.reading_every_word().run(engines, |_, _| !cancel()),
+                Err(_) => Vec::new(),
+            },
+            None => Vec::new(),
+        };
+        if cancel() {
+            return None;
+        }
+        if found.iter().any(|p| !p.words.is_empty()) {
+            // Pages holding only the recognized words, to find where they are.
+            let (bytes, config) = match words_only(session.get(id)?, &found) {
+                Ok(copy) => copy,
+                Err(e) => return Some(Outcome::Skipped(format!("its pictures could not be searched: {e}"))),
+            };
+            let mut reader = PageRenderer::new(bytes, config);
+            for page in found.iter().filter(|p| !p.words.is_empty()).map(|p| p.page) {
+                let rendered = reader.render(RenderRequest { page, kind: RequestKind::Text, tile: None, scale: 1.0, tag: 0, preview: false });
+                let text = rendered.text.filter(|t| rendered.error.is_none() && !t.truncated);
+                let (Some(text), Some(info)) = (text, session.get(id)?.info.pages.get(page)) else {
+                    return Some(Outcome::Skipped(format!(
+                        "the words recognized on page {} could not be read in full, so a match there could be missed",
+                        page.saturating_add(1)
+                    )));
+                };
+                matches += mark(&mut marks, page, info, &text, target, SCAN_PADDING);
             }
-            matches += 1;
-            let shape = Shape::Redact { quads, overlay: String::new(), look: Default::default() };
-            let style = Style::default_for(&shape);
-            marks.push(Edit::AddAnnotation(NewAnnotation { page, shape, style, contents: String::new(), author: String::new() }));
+        }
+        // A page recognition read counts as searched that way, unless it found nothing on a page
+        // that has no text either: that one stays unsearched.
+        for page in found.iter().filter(|p| p.skipped.is_none() && (!p.words.is_empty() || !unsearched.contains(&p.page))) {
+            recognized.push(page.page);
         }
     }
+    // A picture recognition did not read may hold what is looked for.
+    unsearched.extend(pictured.iter().filter(|p| !recognized.contains(p)));
+    unsearched.sort_unstable();
+    unsearched.dedup();
+    unsearched.retain(|p| !recognized.contains(p));
     if matches == 0 {
-        return Some(Outcome::NoMatch { unsearched });
+        return Some(Outcome::NoMatch { unsearched, recognized });
     }
     let applied = session
         .apply(id, Edit::Batch { label: "Mark for redaction".into(), edits: marks })
@@ -226,9 +287,77 @@ fn redact_file(root: &Path, path: &Path, name: &str, to: (&Path, &Path), options
         Err(e) => return Some(Outcome::Skipped(e.to_string())),
     };
     match write_new(output, destination, &redacted) {
-        Ok(()) => Some(Outcome::Redacted { output: destination.to_path_buf(), matches, still_holding, unsearched }),
+        Ok(()) => Some(Outcome::Redacted { output: destination.to_path_buf(), matches, still_holding, unsearched, recognized }),
         Err(e) => Some(Outcome::Skipped(format!("{}: {e}", destination.display()))),
     }
+}
+
+/// How far a box found by text recognition is widened on every side, as a share of its height:
+/// recognized boxes can sit inside the ink.
+const SCAN_PADDING: f32 = 0.2;
+
+/// Add a redaction mark over each match of `target` in `text`, its boxes widened by `padding`
+/// times their height. Returns how many matches were at places not already marked.
+fn mark(marks: &mut Vec<Edit>, page: usize, info: &pdfcraft_render::PageInfo, text: &PageText, target: &Target, padding: f32) -> usize {
+    let mut new = 0;
+    for range in found(text, target) {
+        let quads: Vec<[f64; 8]> = text
+            .line_rects(range)
+            .into_iter()
+            .map(|[x0, y0, x1, y1]| {
+                let by = (y1 - y0).abs() * padding;
+                info.view_rect_to_quad([x0 - by, y0 - by, x1 + by, y1 + by])
+            })
+            .collect();
+        if quads.is_empty() {
+            continue;
+        }
+        // Marked all the same (the picture's box may reach further than the text's), but a place
+        // already marked is one match.
+        if !quads.iter().all(|q| marks.iter().any(|m| covers(m, page, q))) {
+            new += 1;
+        }
+        let shape = Shape::Redact { quads, overlay: String::new(), look: Default::default() };
+        let style = Style::default_for(&shape);
+        marks.push(Edit::AddAnnotation(NewAnnotation { page, shape, style, contents: String::new(), author: String::new() }));
+    }
+    new
+}
+
+/// Whether the mark `edit` on `page` already covers the middle of `quad`.
+fn covers(edit: &Edit, page: usize, quad: &[f64; 8]) -> bool {
+    let Edit::AddAnnotation(NewAnnotation { page: on, shape: Shape::Redact { quads, .. }, .. }) = edit else { return false };
+    let (x, y) = ((quad[0] + quad[2] + quad[4] + quad[6]) / 4.0, (quad[1] + quad[3] + quad[5] + quad[7]) / 4.0);
+    *on == page
+        && quads.iter().any(|q| {
+            let xs = [q[0], q[2], q[4], q[6]];
+            let ys = [q[1], q[3], q[5], q[7]];
+            xs.iter().any(|v| *v <= x) && xs.iter().any(|v| *v >= x) && ys.iter().any(|v| *v <= y) && ys.iter().any(|v| *v >= y)
+        })
+}
+
+/// How the pictures of a page are read for a search: whatever text the page has, comments left
+/// out of the picture.
+fn scan_settings() -> crate::ocr::OcrSettings {
+    crate::ocr::OcrSettings { skip_text_pages: false, native_text_only: true, ..Default::default() }
+}
+
+/// A copy of `doc` whose pages in `found` hold only the recognized words, to search them
+/// without the page's own text getting in the way. Never written to disk.
+fn words_only(doc: &crate::Document, found: &[crate::ocr::OcrPage]) -> Result<(Arc<Vec<u8>>, RenderConfig), String> {
+    let mut cos = doc.editor.as_ref().ok_or("the document can't be read")?.cos.clone();
+    let pages = pdfcraft_model::pages(&cos);
+    for page in found.iter().filter(|p| !p.words.is_empty()) {
+        let object = pages.get(page.page).ok_or("a page is missing")?.obj;
+        cos.update_dict(object, |d| {
+            d.remove(b"Contents");
+            d.remove(b"Annots");
+        })
+        .map_err(|e| e.to_string())?;
+        crate::ocr::layer::add_text(&mut cos, page.page, &page.words).map_err(|e| e.to_string())?;
+    }
+    let bytes = pdfcraft_cos::write_incremental(&cos, &pdfcraft_cos::SaveOptions::default()).map_err(|e| e.to_string())?;
+    Ok((Arc::new(bytes), doc.config.clone()))
 }
 
 /// The ranges of `text` that `target` names.
@@ -309,6 +438,7 @@ mod tests {
             recursive: true,
             output: out.clone(),
             remove_hidden: false,
+            recognize_scans: false,
         };
         let run = || {
             let mut results = Vec::new();
@@ -318,7 +448,7 @@ mod tests {
         let (summary, results) = run();
         assert_eq!((summary.redacted, summary.no_match, summary.skipped), (2, 2, 1), "{results:?}");
         let of = |name: &str| &results.iter().find(|r| r.path.ends_with(name)).unwrap().outcome;
-        assert!(matches!(of("c.pdf"), Outcome::NoMatch { unsearched } if unsearched == &[0]), "a page without text is named");
+        assert!(matches!(of("c.pdf"), Outcome::NoMatch { unsearched, .. } if unsearched == &[0]), "a page without text is named");
         assert!(matches!(of("d.pdf"), Outcome::Skipped(_)));
         let copy = std::fs::read(out.join("a_Redacted.pdf")).unwrap();
         assert!(!copy.windows(8).any(|w| w.eq_ignore_ascii_case(b"Zebedee ")), "no earlier revision keeps the words");
@@ -364,6 +494,7 @@ mod tests {
                 recursive: false,
                 output: dir.join(out),
                 remove_hidden,
+                recognize_scans: false,
             };
             redact_folder(&dir.join("in"), &options, &|| false, &mut |_, _| {}).unwrap();
             let copy = std::fs::read(dir.join(out).join("a_Redacted.pdf")).unwrap();
@@ -374,6 +505,125 @@ mod tests {
         };
         assert_eq!(title(false, "kept").0.as_deref(), Some("Client file"));
         assert_eq!(title(true, "clean"), (None, true), "not even in an earlier revision");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A scanned page is searched by recognition: the word goes from the picture, the rest of
+    /// the page stays readable, the copy gets no text layer and the page is named for a check.
+    #[test]
+    fn a_scanned_page_is_searched_by_text_recognition() {
+        if crate::ocr::recognizers(&crate::ocr::OcrSettings::default()).is_err() {
+            eprintln!("skipped: OCR models not installed");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("pdfcraft-redact-folder-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("in")).unwrap();
+        // A typed page, drawn as a picture, as a scanner would.
+        let mut s = Session::new();
+        let id = s.open("typed.pdf", None, Arc::new(says("Invoice for Zebedee dated Friday")), None).unwrap();
+        let mut exporter = crate::export::Exporter::new(s.get(id).unwrap());
+        let mut pictures = Vec::new();
+        exporter
+            .images(&[0], 200.0, crate::export::ImageFormat::Png, |_, png| {
+                pictures.push(("scan.png".to_string(), png));
+                Ok(())
+            })
+            .unwrap();
+        std::fs::write(dir.join("in").join("scan.pdf"), s.create_from_images(&pictures).unwrap().as_slice()).unwrap();
+        let options = Options {
+            target: Target::Words { words: vec!["zebedee".into()], case_sensitive: false, whole_words: false },
+            recursive: false,
+            output: dir.join("out"),
+            remove_hidden: false,
+            recognize_scans: true,
+        };
+        let mut results = Vec::new();
+        redact_folder(&dir.join("in"), &options, &|| false, &mut |_, r| results.push(r)).unwrap();
+        assert!(
+            matches!(&results[0].outcome, Outcome::Redacted { matches: 1, unsearched, recognized, .. } if unsearched.is_empty() && recognized == &[0]),
+            "{results:?}"
+        );
+        let copy = std::fs::read(dir.join("out").join("scan_Redacted.pdf")).unwrap();
+        let mut after = Session::new();
+        let id = after.open("x.pdf", None, Arc::new(copy), None).unwrap();
+        let mut renderer = PageRenderer::new(after.get(id).unwrap().bytes.clone(), RenderConfig::default());
+        let text = renderer.render(RenderRequest { page: 0, kind: RequestKind::Text, tile: None, scale: 1.0, tag: 0, preview: false }).text.unwrap();
+        assert!(text.glyphs.is_empty(), "no text layer is added to the copy");
+        // Reading the copy again: the name is gone from the picture, its neighbours are not.
+        let read = after.recognize_text(id, &[], crate::ocr::OcrSettings::default()).unwrap();
+        let said: String = read.iter().flat_map(|p| &p.words).map(|w| w.text.to_lowercase()).collect::<Vec<_>>().join(" ");
+        assert!(!said.contains("zeb") && said.contains("invoice") && said.contains("friday"), "{said}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A picture under typed text (a stamp, a header, an old text layer) is still searched, and
+    /// without recognition such a page is named as unread.
+    #[test]
+    fn a_picture_on_a_page_with_text_is_searched_too() {
+        if crate::ocr::recognizers(&crate::ocr::OcrSettings::default()).is_err() {
+            eprintln!("skipped: OCR models not installed");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("pdfcraft-redact-folder-mixed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("in")).unwrap();
+        let mut s = Session::new();
+        let id = s.open("typed.pdf", None, Arc::new(says("Invoice for Zebedee dated Friday")), None).unwrap();
+        let mut exporter = crate::export::Exporter::new(s.get(id).unwrap());
+        let mut pictures = Vec::new();
+        exporter
+            .images(&[0], 200.0, crate::export::ImageFormat::Png, |_, png| {
+                pictures.push(("scan.png".to_string(), png));
+                Ok(())
+            })
+            .unwrap();
+        let scan = s.create_from_images(&pictures).unwrap();
+        // A header typed over the scan, as a scanner or a stamp adds one.
+        let id = s.open("scan.pdf", None, scan, None).unwrap();
+        let header = crate::HeaderFooter {
+            text: ["Received".into(), String::new(), String::new(), String::new(), String::new(), String::new()],
+            ..Default::default()
+        };
+        s.apply(id, Edit::AddHeaderFooter { pages: vec![0], settings: header, replace: false }).unwrap();
+        std::fs::write(dir.join("in").join("scan.pdf"), s.save_bytes(id).unwrap().as_slice()).unwrap();
+        let run = |recognize_scans: bool, out: &str| {
+            let options = Options {
+                target: Target::Words { words: vec!["zebedee".into()], case_sensitive: false, whole_words: false },
+                recursive: false,
+                output: dir.join(out),
+                remove_hidden: false,
+                recognize_scans,
+            };
+            let mut results = Vec::new();
+            redact_folder(&dir.join("in"), &options, &|| false, &mut |_, r| results.push(r)).unwrap();
+            results.remove(0).outcome
+        };
+        let without = run(false, "plain");
+        assert!(matches!(&without, Outcome::NoMatch { unsearched, .. } if unsearched == &[0]), "{without:?}");
+        let with = run(true, "read");
+        assert!(matches!(&with, Outcome::Redacted { matches: 1, recognized, .. } if recognized == &[0]), "{with:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A picture drawn inline, under typed text, counts as one: unread, its page is named.
+    #[test]
+    fn an_inline_picture_is_not_overlooked() {
+        let dir = std::env::temp_dir().join(format!("pdfcraft-redact-folder-inline-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("in")).unwrap();
+        let page = pdf("q 100 0 0 100 72 500 cm BI /W 1 /H 1 /BPC 8 /CS /G ID A EI Q BT /F1 14 Tf 72 700 Td (Received) Tj ET");
+        std::fs::write(dir.join("in").join("a.pdf"), page).unwrap();
+        let options = Options {
+            target: Target::Words { words: vec!["zebedee".into()], case_sensitive: false, whole_words: false },
+            recursive: false,
+            output: dir.join("out"),
+            remove_hidden: false,
+            recognize_scans: false,
+        };
+        let mut results = Vec::new();
+        redact_folder(&dir.join("in"), &options, &|| false, &mut |_, r| results.push(r)).unwrap();
+        assert!(matches!(&results[0].outcome, Outcome::NoMatch { unsearched, .. } if unsearched == &[0]), "{results:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
