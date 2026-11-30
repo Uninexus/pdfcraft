@@ -532,6 +532,7 @@ impl PdfCraftApp {
             "actions.optimize_scans" => crate::actions_ui::open_wizard(self, ctx, Some("Optimize Scanned Documents")),
             "actions.archive" => crate::actions_ui::open_wizard(self, ctx, Some("Archive Documents")),
             "create.blank" => self.create_blank(),
+            "create.blank_custom" => self.open_blank_dialog(ctx),
             "create.file" => self.open_dialog(),
             "create.multiple" => self.create_multiple_dialog(),
             "create.multiple_separate" => self.create_multiple_separate_dialog(),

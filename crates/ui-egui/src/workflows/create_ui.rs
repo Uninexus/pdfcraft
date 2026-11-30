@@ -165,7 +165,12 @@ impl PdfCraftApp {
     /// Create ▸ Blank page: a new untitled document on the system region's paper (#5644).
     pub(crate) fn create_blank(&mut self) {
         let (w, h) = self.blank_paper.points();
-        let created = self.session.create_blank(w, h, 1).map_err(|e| e.to_string());
+        self.create_blank_of(w, h, 1);
+    }
+
+    /// A new unsaved document of `pages` blank pages, each `width` by `height` points.
+    pub(crate) fn create_blank_of(&mut self, width: f64, height: f64, pages: usize) {
+        let created = self.session.create_blank(width, height, pages).map_err(|e| e.to_string());
         if let Err(e) = created.and_then(|bytes| self.open_new_document("Untitled.pdf", bytes)) {
             self.notify_fmt("Couldn't create a PDF: {e}", &[("e", &e.to_string())]);
         }

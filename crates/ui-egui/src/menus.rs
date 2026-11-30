@@ -99,6 +99,7 @@ const SEP: &str = "---";
 
 const FILE: &[&str] = &[
     "create.blank",
+    "create.blank_custom",
     "file.open",
     "file.open_recent",
     "file.pin_folder",
