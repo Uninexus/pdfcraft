@@ -1520,7 +1520,12 @@ impl Session {
 /// A page's words for form-field detection, in user space (underscore runs split from the
 /// text around them).
 fn detection_words(text: &pdfcraft_render::PageText, info: &pdfcraft_render::PageInfo) -> Vec<pdfcraft_forms::detect::Word> {
-    page_words(text, info).into_iter().map(|(text, rect)| pdfcraft_forms::detect::Word { text, rect }).collect()
+    // A dotted leader is a word of its own, as an underscore run is, also when typed against its
+    // label.
+    words_split(text, |x, y| info.view_to_user(x, y), &leader_glyphs(text))
+        .into_iter()
+        .map(|(text, r)| pdfcraft_forms::detect::Word { text, rect: r.map(f64::from) })
+        .collect()
 }
 
 /// A page's words in reading order, in user space ([x0, y0, x1, y1]); runs of underscores are
@@ -1538,15 +1543,44 @@ thread_local! {
     static UNDERSCORE_CHARS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Which glyphs are in a dotted leader: dots and ellipses in a row on one line, long enough to be
+/// a blank.
+fn leader_glyphs(text: &pdfcraft_render::PageText) -> Vec<bool> {
+    use pdfcraft_forms::detect::{MIN_LEADER_DOTS, leader_dots};
+    let mut leader = vec![false; text.glyphs.len()];
+    let (mut start, mut dots) = (0, 0usize);
+    for i in 0..=text.glyphs.len() {
+        let here = text.glyphs.get(i).and_then(|g| leader_dots(&g.text).filter(|n| *n > 0));
+        let apart = i > start && (text.line_of.get(i) != text.line_of.get(i - 1) || text.space_before.get(i).copied().unwrap_or(false));
+        if here.is_none() || apart {
+            if dots >= MIN_LEADER_DOTS {
+                leader.iter_mut().take(i).skip(start).for_each(|l| *l = true);
+            }
+            (start, dots) = (i, 0);
+        }
+        match here {
+            Some(n) => dots = dots.saturating_add(n),
+            None => start = i + 1,
+        }
+    }
+    leader
+}
+
 /// A page's words in reading order, their boxes mapped from view space by `map` (and ordered
 /// again, so that [x0, y0, x1, y1] holds whatever way `map` turns them).
 pub(crate) fn words_with(text: &pdfcraft_render::PageText, map: impl Fn(f32, f32) -> [f32; 2]) -> Vec<(String, [f32; 4])> {
+    words_split(text, map, &[])
+}
+
+/// [`words_with`], the glyphs marked in `leaders` making words of their own.
+fn words_split(text: &pdfcraft_render::PageText, map: impl Fn(f32, f32) -> [f32; 2], leaders: &[bool]) -> Vec<(String, [f32; 4])> {
     let mut words: Vec<(String, [f32; 4])> = Vec::new();
     let mut last_line = u32::MAX;
     // A space glyph ends the word before it.
     let mut gap = false;
-    // Whether the last word is an underscore run (a form's blank), which other glyphs don't join.
-    let mut last_under = false;
+    // The kind of the last word: an underscore run or a dotted leader (a form's blank) is one
+    // other glyphs don't join.
+    let mut last_blank = (false, false);
     for (i, g) in text.glyphs.iter().enumerate() {
         let line = text.line_of.get(i).copied().unwrap_or(0);
         if g.text.trim().is_empty() {
@@ -1556,7 +1590,8 @@ pub(crate) fn words_with(text: &pdfcraft_render::PageText, map: impl Fn(f32, f32
         let under = g.text.chars().all(|c| c == '_');
         #[cfg(test)]
         UNDERSCORE_CHARS_READ.with(|n| n.set(n.get() + g.text.len()));
-        let breaks = words.is_empty() || gap || line != last_line || text.space_before.get(i).copied().unwrap_or(false) || last_under != under;
+        let blank = (under, leaders.get(i).copied().unwrap_or(false));
+        let breaks = words.is_empty() || gap || line != last_line || text.space_before.get(i).copied().unwrap_or(false) || last_blank != blank;
         gap = false;
         last_line = line;
         match words.last_mut() {
@@ -1569,7 +1604,7 @@ pub(crate) fn words_with(text: &pdfcraft_render::PageText, map: impl Fn(f32, f32
             }
             _ => {
                 words.push((g.text.clone(), g.rect));
-                last_under = under;
+                last_blank = blank;
             }
         }
     }

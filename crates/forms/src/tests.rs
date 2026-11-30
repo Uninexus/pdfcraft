@@ -3517,6 +3517,38 @@ fn detection_finds_blanks_rules_boxes_and_names_them() {
     assert!(again.is_empty(), "{again:?}");
 }
 
+/// A dotted leader is a blank to fill in; one leading to a page number or price is not.
+#[test]
+fn detection_reads_dotted_leaders_but_not_a_contents_list() {
+    use crate::detect::*;
+    let w = |t: &str, x0: f64, y0: f64, x1: f64| Word { text: t.into(), rect: [x0, y0, x1, y0 + 10.0] };
+    let words = vec![
+        w("Name", 50.0, 700.0, 80.0),
+        w("..............", 85.0, 700.0, 250.0),
+        w("Address", 50.0, 680.0, 90.0),
+        w("\u{2026}\u{2026}\u{2026}", 95.0, 680.0, 250.0),
+        w("Wait", 50.0, 660.0, 75.0),
+        w("....", 76.0, 660.0, 90.0),
+        w("Introduction", 50.0, 600.0, 120.0),
+        w("..............", 125.0, 600.0, 500.0),
+        w("3", 504.0, 600.0, 510.0),
+        w("Appendix", 50.0, 580.0, 110.0),
+        w("..............", 115.0, 580.0, 495.0),
+        w("A-12", 498.0, 580.0, 520.0),
+        // A price list with a second column, and a date whose year is left to write.
+        w("Latte", 50.0, 560.0, 80.0),
+        w("..............", 85.0, 560.0, 300.0),
+        w("3.50", 304.0, 560.0, 325.0),
+        w("4.25", 340.0, 560.0, 361.0),
+        w("Month", 50.0, 540.0, 85.0),
+        w("..............", 90.0, 540.0, 250.0),
+        w(",20", 250.0, 540.0, 265.0),
+    ];
+    let found = detect(&words, &Shapes::default(), &[], &[]);
+    let names: Vec<&str> = found.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Name", "Address", "Month"], "{found:?}");
+}
+
 #[test]
 fn detection_makes_a_row_of_touching_cells_one_comb_field() {
     use crate::detect::*;

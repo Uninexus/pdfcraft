@@ -7881,6 +7881,18 @@ fn edit_history_does_not_replay_field_script_side_effects() {
     assert!(s.take_js_output(id).is_empty(), "redoing the scripted edit restores its snapshot without replay");
 }
 
+/// A leader typed against its label is split from it, and the field sits on the dots.
+#[test]
+fn a_dotted_leader_typed_against_its_label_becomes_a_field() {
+    let mut s = Session::new();
+    let text = s.create_from_text("t", "Name:..............................\n\ne.g. 3.14 is no blank.").unwrap();
+    let id = s.open("paper.pdf", None, text, None).unwrap();
+    let found = s.detect_fields(id, &[]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].1.name, "Name");
+    assert!(found[0].1.rect[0] > 72.0 + 20.0, "right of the label: {found:?}");
+}
+
 #[test]
 fn detecting_fields_on_a_printed_form() {
     let mut s = Session::new().with_clock(|| 1_700_000_000);
