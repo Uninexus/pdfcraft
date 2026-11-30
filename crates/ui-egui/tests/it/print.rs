@@ -12,7 +12,7 @@ use craft_ui::dialog::{DialogId, HeldOk};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use pdfcraft_engine::print::spool;
+use pdfcraft_engine::print::{SizeMode, spool};
 use pdfcraft_ui_egui::PdfCraftApp;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -1903,4 +1903,54 @@ fn comment_summary_is_unavailable_for_a_document_that_withholds_copying() {
     let ctx = h.ctx.clone();
     let refused = h.state_mut().print_now(&ctx).expect_err("refused up front");
     assert!(refused.contains("copying"), "{refused:?}");
+}
+
+/// The dialog starts from the document's print dialog presets, and they are that document's only:
+/// the user's own sizing and two-sided choices come back for the next one.
+#[test]
+fn print_dialog_starts_from_the_documents_presets() {
+    use pdfcraft_engine::{Duplex, Edit, PrintPresets, PrintScaling};
+    use pdfcraft_ui_egui::PrintWhich;
+    let mut h = harness();
+    list_printers(&mut h, &["Office", "Hall"]);
+    let bytes = h.state().session.create_blank(200.0, 300.0, 5).unwrap();
+    let ctx_h = h.ctx.clone();
+    h.state_mut().open_bytes(&ctx_h, "five.pdf", None, bytes.as_ref().clone()).unwrap();
+    h.run_steps(3);
+    h.open();
+    h.settle();
+    let own = (h.state().print_draft.size, h.state().print_draft.duplex);
+    h.close();
+    let presets = PrintPresets {
+        scaling: PrintScaling::None,
+        duplex: Some(Duplex::FlipLongEdge),
+        copies: Some(3),
+        page_ranges: vec![(2, 3), (5, 5)],
+        ..Default::default()
+    };
+    assert!(h.state_mut().apply_edit(&ctx_h, Edit::SetPrintPresets(Box::new(presets))));
+    h.open();
+    h.settle();
+    let d = &h.state().print_draft;
+    assert_eq!((d.copies, d.which, d.range.as_str()), (3, PrintWhich::Range, "2-3, 5"));
+    assert_eq!((d.size, d.duplex), (SizeMode::Actual, Some(spool::Duplex::LongEdge)));
+    assert_eq!(h.pager(), (1, 3));
+    let saved = h.state().settings_snapshot().print;
+    // Sizing changed in the dialog stays changed when another printer is picked.
+    h.set("size", json!("shrink"));
+    h.pick(Some("Hall"));
+    h.settle();
+    assert_eq!(h.state().print_draft.size, SizeMode::Shrink);
+    h.close();
+    // The first document again, with the user's own choices (the sizing just made included).
+    h.state_mut().active = Some(0);
+    h.run_steps(3);
+    h.open();
+    h.settle();
+    let own = (SizeMode::Shrink, own.1);
+    let d = &h.state().print_draft;
+    assert_eq!((d.copies, d.which), (1, PrintWhich::All));
+    assert_eq!((d.size, d.duplex), own);
+    let now = h.state().settings_snapshot().print;
+    assert_eq!(saved.duplex, now.duplex, "a document's presets are not saved as the user's");
 }

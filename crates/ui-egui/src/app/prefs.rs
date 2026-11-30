@@ -191,11 +191,11 @@ impl PdfCraftApp {
             print_paper_size: Some([size.0, size.1]),
             print_paper_overridden: Some(d.paper_overridden),
             print_printers: json_text(&crate::print_ui::setups_to_json(&d.setups)),
-            duplex: Some(print_names::duplex(d.duplex).to_string()),
+            duplex: Some(print_names::duplex(d.own_duplex()).to_string()),
             grayscale: Some(d.grayscale),
             collate: Some(d.collate),
             custom_scale: Some(d.custom_scale),
-            size: Some(print_names::size_mode(d.size).to_string()),
+            size: Some(print_names::size_mode(d.own_size()).to_string()),
             comments_forms: Some(print_names::content(d.content).to_string()),
             binding: Some(print_names::binding(d.binding).to_string()),
             as_image: Some(d.as_image),
@@ -507,6 +507,7 @@ impl PdfCraftApp {
         let draft = &mut self.print_draft;
         if let Some(duplex) = p.duplex.as_deref().and_then(print_names::parse_duplex) {
             draft.duplex = duplex;
+            draft.chose_duplex();
         }
         if let Some(on) = p.grayscale {
             draft.grayscale = on;
@@ -519,6 +520,7 @@ impl PdfCraftApp {
         }
         if let Some(size) = p.size.as_deref().and_then(|name| print_names::parse_size_mode(name, draft.custom_scale)) {
             draft.size = size;
+            draft.chose_size();
         }
         if let Some(content) = p.comments_forms.as_deref().and_then(print_names::parse_content) {
             draft.content = content;

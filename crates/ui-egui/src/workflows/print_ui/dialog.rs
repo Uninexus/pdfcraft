@@ -5,8 +5,9 @@ use craft_ui::patterns::form_dialogs::PagerStep;
 use craft_ui::primitives::{ThumbnailOptions, Thumbnails};
 use craft_ui::runtime::env::Label;
 use pdfcraft_engine::print::{self, spool};
+use pdfcraft_engine::{Duplex as PresetDuplex, PrintScaling};
 
-use super::draft::{Handling, PrintDraft, Which};
+use super::draft::{FromDocument, Handling, PrintDraft, Which};
 use super::sheet::SheetInput;
 use super::{PREVIEW_MAX_SIDE, PrintStart, body, default_printer, listed_printers, offered, offered_printers, sheet, still_looking};
 use crate::PdfCraftApp;
@@ -48,6 +49,13 @@ fn settings_of(d: &PrintDraft, looking: bool) -> Settings {
     s
 }
 
+#[derive(Default)]
+struct DocumentPresets {
+    copies: Option<u32>,
+    range: Option<String>,
+    choices: FromDocument,
+}
+
 impl PdfCraftApp {
     /// Open the Print dialog, preselecting the default printer and reading papers in the background.
     pub fn open_print(&mut self) {
@@ -70,6 +78,9 @@ impl PdfCraftApp {
         if keep.handling == Handling::Label {
             keep.set_handling(Handling::Size);
         }
+        // Another document's presets don't carry over.
+        keep.restore_own_choices();
+        let presets = self.document_presets(id);
         let default = default_printer(&keep, &printers);
         // The printer picked last time, Save as PDF included, while it is still listed (#3537).
         let picked = keep.printer_picked && offered(keep.printer.as_deref(), &printers);
@@ -78,7 +89,12 @@ impl PdfCraftApp {
         // the same one keeps this session's choices.
         let changed = printer != keep.printer;
         // Picked pages are what Print is for (Acrobat's "Selected pages"); without any, the whole document.
-        let which = if selected.is_empty() { Which::All } else { Which::Selected };
+        let range = presets.range.filter(|_| selected.is_empty());
+        let which = match (&range, selected.is_empty()) {
+            (Some(_), _) => Which::Range,
+            (None, true) => Which::All,
+            (None, false) => Which::Selected,
+        };
         // Copies, pages, the layout with its own options and orientation are this job's, and start from the defaults
         // each time the dialog opens: ISO 32000-2 Table 147 initialises them per document when the print dialog opens
         // (NumCopies, "typically 1"; PrintPageRange). The choices that describe how this computer prints (two-sided,
@@ -87,8 +103,9 @@ impl PdfCraftApp {
         let fresh = PrintDraft::default();
         let (no_copying, low_resolution) = self.summary_permissions(id);
         self.print_draft = PrintDraft {
-            copies: fresh.copies,
-            range: fresh.range,
+            copies: presets.copies.unwrap_or(fresh.copies),
+            range: range.unwrap_or(fresh.range),
+            from_document: presets.choices,
             subset: fresh.subset,
             reverse: fresh.reverse,
             handling: fresh.handling,
@@ -128,6 +145,7 @@ impl PdfCraftApp {
         if changed {
             self.print_draft.apply_setup();
         }
+        self.print_draft.use_document_choices();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(p) = printer {
             self.read_papers_in_background(p);
@@ -152,6 +170,28 @@ impl PdfCraftApp {
         dialog.set_printer_search(true);
         // PLAN: assumed `dialogs::host::open<D: StackDialog>(app: &mut PdfCraftApp, dialog: D)` (pdf-dialogs-w4).
         crate::dialogs::host::open(self, dialog);
+    }
+
+    /// What the document's print dialog presets start the dialog with.
+    fn document_presets(&self, id: pdfcraft_engine::DocId) -> DocumentPresets {
+        let Some(doc) = self.session.get(id) else { return Default::default() };
+        let (presets, _) = doc.print_presets();
+        // A typed range is read by page label, so the preset's page numbers are only put there
+        // when the labels are the page numbers.
+        let numbered = doc.info.pages.iter().enumerate().all(|(i, p)| p.label.is_empty() || p.label == (i + 1).to_string());
+        DocumentPresets {
+            copies: presets.copies.map(u32::from),
+            range: presets.page_range_text(doc.info.pages.len()).filter(|_| numbered),
+            choices: FromDocument {
+                actual_size: presets.scaling == PrintScaling::None,
+                duplex: presets.duplex.map(|d| match d {
+                    PresetDuplex::Simplex => spool::Duplex::Off,
+                    PresetDuplex::FlipShortEdge => spool::Duplex::ShortEdge,
+                    PresetDuplex::FlipLongEdge => spool::Duplex::LongEdge,
+                }),
+                ..Default::default()
+            },
+        }
     }
 
     /// What the document's permissions stop Include a summary of the comments from: it withholds copying, or allows only
@@ -235,6 +275,7 @@ impl PdfCraftApp {
         // The dialog's settings and edited rows into the draft.
         let d = &mut self.print_draft;
         let before = d.printer.clone();
+        let (size, duplex) = (d.size, d.duplex);
         d.copies = settings.copies;
         d.collate = settings.collate;
         d.grayscale = settings.grayscale;
@@ -248,6 +289,13 @@ impl PdfCraftApp {
         }
         let summed = d.comment_summary;
         body::draft_from_fields(d, &fields, &edited);
+        // What the user changes in the dialog is theirs from now on.
+        if d.size != size {
+            d.chose_size();
+        }
+        if d.duplex != duplex {
+            d.chose_duplex();
+        }
         d.drop_blocked_comment_summary();
         // Ticking the summary adds its sort row, which lies below what the dialog shows at its usual size. The row has
         // no height yet in the pass that adds it, so it is asked for in a few passes.
