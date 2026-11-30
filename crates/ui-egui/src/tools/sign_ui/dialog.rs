@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use craft::behavior::{DisplayOrder, ItemSource, Selection, SelectionChange};
 use craft::host::PickRequest;
-use craft::review::ui::signature::paint_signature;
+use craft::review::ui::signature::{SignaturePadDialog, paint_signature};
 use craft::review::{SavedSignature, SignatureImage};
 use craft::theme::variant::Tone;
 use craft::ui::buttons::Button;
@@ -20,6 +20,7 @@ use craft::ui::notices::{Notice, NoticeAction};
 use craft::ui::patterns::form_dialogs::FormDialog;
 use craft::ui::pickers::Select;
 use craft::ui::primitives::{DocRun, DocText, PaintShape};
+use craft::ui::runtime::focus::FocusRequest;
 use craft::ui::sections::{DialogRole, FooterButton};
 use craft::ui::style::DataColor;
 use craft::ui::text::TextField;
@@ -88,6 +89,8 @@ struct Asked {
     remove: Option<usize>,
     /// Browse… for a Digital ID file.
     browse: bool,
+    /// Draw signature…
+    draw: bool,
     /// Choose image…
     image: bool,
     /// Choose background image…
@@ -100,9 +103,10 @@ struct Asked {
     delete_preset: Option<usize>,
 }
 
-/// Shows the signing dialog while a signing draft is open, and carries out what it asks.
-pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
-    let Some(step) = app.sign_draft.as_ref().map(|d| d.step) else { return };
+/// Shows the signing dialog while a signing draft is open, and carries out what it asks, except Draw signature…:
+/// `true` says it was asked for, and the dialog host opens the pad.
+pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> bool {
+    let Some(step) = app.sign_draft.as_ref().map(|d| d.step) else { return false };
     // The time as the signature will show it (signing takes the session clock then).
     let date = sign::pdf::display_date(&app.session.signing_date());
     let title = match (step, app.sign_draft.as_ref()) {
@@ -113,7 +117,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             let verb = if d.certify.is_some() { tl!("Certify") } else { tl!("Sign") };
             crate::i18n::fmt(tl!("{verb} as \"{name}\""), &[("verb", verb), ("name", name)])
         }
-        (SignStep::SignAs, None) => return,
+        (SignStep::SignAs, None) => return false,
     };
     let configure_creates = app.sign_draft.as_ref().is_some_and(|d| d.new_id.create);
     let ok_label = match step {
@@ -137,12 +141,16 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     };
     let mut seen = std::collections::HashSet::new();
     lockable.retain(|name| seen.insert(name.clone()));
+    // Under its own signature pad Sign is a plain window. A modal one shown beside the dialog host keeps itself, with
+    // the drag strip it adds over the title bar, above the host's pad, and takes its keys and focus.
+    let under_pad = app.signature_pad_for_signing && app.dialogs.is_open::<SignaturePadDialog>();
     let mut asked = Asked::default();
+    let refocus = std::mem::take(&mut app.refocus_draw_signature);
     let mut open = true;
     let out = {
         let PdfCraftApp { sign_draft, digital_ids, signature, sign_presets, .. } = &mut *app;
         let presets: &[SignPreset] = sign_presets;
-        let Some(draft) = sign_draft.as_mut() else { return };
+        let Some(draft) = sign_draft.as_mut() else { return false };
         let ids: &[DigitalIdEntry] = digital_ids;
         let extras = extra_buttons(draft, ids);
         let ok_enabled = step != SignStep::Choose || draft.selected.is_some();
@@ -153,6 +161,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             .ok_enabled(ok_enabled)
             .accept_stays_open(true)
             .extra_buttons(extras)
+            .shaped(move |dialog| if under_pad { dialog.modeless() } else { dialog })
             .show(ui, |ui, _, d| {
                 match d.step {
                     SignStep::Choose => choose(ui, d, ids, &mut asked),
@@ -161,7 +170,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                         ui,
                         d,
                         ids,
-                        Kept { signature: signature.as_ref(), presets, warnings: &warnings, lockable: &lockable },
+                        Kept { signature: signature.as_ref(), presets, warnings: &warnings, lockable: &lockable, refocus },
                         &date,
                         english_note,
                         &mut asked,
@@ -173,9 +182,11 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     if out.closed.is_some() {
         // Escape and Cancel; the draft's `Drop` clears the passwords.
         app.sign_draft = None;
-        return;
+        return false;
     }
+    let draw = asked.draw;
     run(ui.ctx(), app, step, out.picked, asked);
+    draw
 }
 
 /// The footer buttons that follow OK and Cancel at this step.
@@ -609,6 +620,8 @@ struct Kept<'a> {
     warnings: &'a [Finding],
     /// The names of the fields a lock can be narrowed to.
     lockable: &'a [String],
+    /// Put the focus back on Draw signature…: its pad has just closed.
+    refocus: bool,
 }
 
 /// A check box for each field the lock can be narrowed to; none ticked locks them all.
@@ -644,7 +657,7 @@ fn warn_before_signing(ui: &mut egui::Ui, warnings: &[Finding]) {
 
 /// Sign as: appearance, graphic, permissions, reason, location and the ID's password.
 fn sign_as(ui: &mut egui::Ui, d: &mut SignDraft, ids: &[DigitalIdEntry], kept: Kept<'_>, date: &str, english_note: &str, asked: &mut Asked) {
-    let Kept { signature: saved, presets, warnings, lockable } = kept;
+    let Kept { signature: saved, presets, warnings, lockable, refocus } = kept;
     let Some(entry) = d.selected.and_then(|i| ids.get(i)) else {
         d.step = SignStep::Choose;
         return;
@@ -687,8 +700,29 @@ fn sign_as(ui: &mut egui::Ui, d: &mut SignDraft, ids: &[DigitalIdEntry], kept: K
             (2, Some(image), _) => SignGraphic::Image(image.clone()),
             (_, _, current) => current.clone(),
         };
-        if Button::new(tl!("Choose image…")).show(ui).clicked() {
-            asked.image = true;
+        // The pad writes the one Fill & Sign signature slot, so say what that does to one already there: under the
+        // buttons, and as the description of the button that opens the pad.
+        let replaces = saved.map(|saved| match saved {
+            SavedSignature::Drawn(_) => tl!("The pad opens with your saved Fill & Sign signature. What you apply there replaces it."),
+            _ => tl!("What you apply on the pad replaces your saved Fill & Sign signature."),
+        });
+        Row::new().wrap(true).show(ui, |ui, _| {
+            let mut draw = Button::new(tl!("Draw signature…"));
+            if let Some(note) = replaces {
+                draw = draw.description(note);
+            }
+            if refocus {
+                draw = draw.request_focus(FocusRequest::Take);
+            }
+            if draw.show(ui).clicked() {
+                asked.draw = true;
+            }
+            if Button::new(tl!("Choose image…")).show(ui).clicked() {
+                asked.image = true;
+            }
+        });
+        if let Some(note) = replaces {
+            caption(note).show(ui);
         }
         Row::new().wrap(true).show(ui, |ui, _| {
             if Button::new(tl!("Choose background image…")).show(ui).clicked() {

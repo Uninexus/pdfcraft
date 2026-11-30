@@ -1272,3 +1272,163 @@ fn signature_properties_can_trust_the_signer() {
     assert_eq!(h.state().session.trusted_certificates().len(), 1);
     assert!(h.query_by_label("Add to trusted certificates").is_none(), "nothing left to trust");
 }
+
+/// The Sign as step of a visible signature, with an area, a reason and a password typed.
+fn sign_as_with_a_draft(h: &mut Harness<'static, PdfCraftApp>) {
+    let p12 = concat!(env!("CARGO_MANIFEST_DIR"), "/../sign/tests/data/ec-p256.p12");
+    let cert = pdfcraft_engine::sign::pkcs12::open(&std::fs::read(p12).unwrap(), "test").unwrap().certificate;
+    let ctx = h.ctx.clone();
+    h.state_mut().start_signing(&ctx, 0, Some([20.0, 20.0, 280.0, 80.0]), None, None);
+    let entry = h.state_mut().add_digital_id(p12, &cert);
+    let d = h.state_mut().sign_draft.as_mut().expect("signing");
+    (d.selected, d.step) = (Some(entry), SignStep::SignAs);
+    (d.password, d.reason) = ("test".into(), "I approve".into());
+    h.run_steps(4);
+}
+
+fn signature_pad_open(h: &Harness<'static, PdfCraftApp>) -> bool {
+    h.state().dialogs.is_open::<craft::review::ui::signature::SignaturePadDialog>()
+}
+
+/// The area, reason and password of the open Sign draft.
+fn typed_so_far(h: &Harness<'static, PdfCraftApp>) -> (Option<[f64; 4]>, String, String) {
+    let d = h.state().sign_draft.as_ref().expect("the Sign dialog stayed open");
+    (d.rect, d.reason.clone(), d.password.clone())
+}
+
+/// Sign as ▸ Draw signature…: the pad's drawing becomes the Fill & Sign signature and the digital signature's
+/// graphic, without arming the placement tool, and the Sign dialog keeps what was typed.
+#[test]
+fn the_sign_dialog_draws_a_new_signature_without_arming_placement() {
+    let dir = dir().join("sign-draw");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = harness(dir.clone());
+    sign_as_with_a_draft(&mut h);
+    let before = typed_so_far(&h);
+    let tools = (h.state().quick_tool, h.state().fill_tool);
+
+    h.get_by_label("Draw signature…").click();
+    h.run_steps(4);
+    assert!(signature_pad_open(&h));
+    assert_eq!(typed_so_far(&h), before, "opening the pad keeps the draft");
+
+    // The pad is above the Sign dialog: the drag draws on it.
+    let pad = h.get_by_role_and_label(egui::accesskit::Role::Image, "Draw").rect();
+    drag(&mut h, pad.left_center() + egui::vec2(20.0, 0.0), pad.center() + egui::vec2(40.0, 20.0));
+    h.get_by_label("Apply").click();
+    h.run_steps(4);
+
+    assert!(!signature_pad_open(&h));
+    assert!(matches!(h.state().signature, Some(craft::review::SavedSignature::Drawn(_))));
+    assert_eq!(h.state().sign_draft.as_ref().expect("signing").graphic, pdfcraft_ui_egui::SignGraphic::FillSign);
+    assert_eq!(typed_so_far(&h), before);
+    assert_eq!((h.state().quick_tool, h.state().fill_tool), tools, "no placement tool is armed");
+
+    // The same draft signs.
+    support::outside_menus(&h, "Sign").click();
+    h.run_steps(6);
+    assert!(h.state().sign_draft.is_none(), "{:?}", h.state().sign_draft.as_ref().and_then(|d| d.error.clone()));
+    assert!(dir.join("contract_signed.pdf").exists());
+}
+
+/// By keyboard: Enter on Draw signature… opens the pad rather than signing, focus moves into the pad, and Escape
+/// closes the pad alone, leaving the saved signature, the graphic and the draft as they were.
+#[test]
+fn cancelling_the_pad_from_the_sign_dialog_changes_nothing() {
+    use craft::review::SavedSignature;
+    let mut h = harness(dir().join("sign-draw-cancel"));
+    let saved = Some(SavedSignature::Drawn(vec![vec![[0.1, 0.5], [0.9, 0.5]]]));
+    h.state_mut().signature = saved.clone();
+    sign_as_with_a_draft(&mut h);
+    let before = typed_so_far(&h);
+    let graphic = h.state().sign_draft.as_ref().expect("signing").graphic.clone();
+
+    let note = "The pad opens with your saved Fill & Sign signature. What you apply there replaces it.";
+    h.get_by_label(note);
+    assert_eq!(h.get_by_label("Draw signature…").accesskit_node().description().as_deref(), Some(note), "the button says it too");
+    h.get_by_label("Draw signature…").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(signature_pad_open(&h));
+    assert!(!h.get_by_label("Apply").accesskit_node().is_disabled(), "the saved drawing is on the pad");
+    let pad = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "Change signature");
+    assert!(pad.query_all_by(|n| n.is_focused()).next().is_some(), "focus is in the pad");
+
+    // Keys are the pad's: Tab stays inside it.
+    for _ in 0..12 {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        let pad = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "Change signature");
+        assert!(pad.query_all_by(|n| n.is_focused()).next().is_some(), "Tab left the pad");
+    }
+
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(!signature_pad_open(&h));
+    assert_eq!(h.state().signature, saved);
+    assert_eq!(h.state().sign_draft.as_ref().expect("Escape closed the pad alone").graphic, graphic);
+    assert_eq!(typed_so_far(&h), before);
+    assert!(
+        h.get_by_label("Draw signature…").is_focused(),
+        "focus goes back to the button: {:?}",
+        h.query_by(|n| n.is_focused()).map(|n| (n.accesskit_node().role(), n.accesskit_node().label()))
+    );
+
+    // The Cancel button does the same.
+    h.get_by_label("Draw signature…").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, "Change signature").get_by_label("Cancel").click();
+    h.run_steps(4);
+    assert!(!signature_pad_open(&h));
+    assert_eq!(h.state().signature, saved);
+    assert_eq!(typed_so_far(&h), before);
+}
+
+/// A dialog opened over the Sign dialog's pad ends the Sign draft, password and all. The pad goes with it, so a later
+/// Apply cannot replace the saved signature for a dialog that is gone.
+#[test]
+fn the_signature_pad_closes_when_its_sign_dialog_is_discarded() {
+    let mut h = harness(dir().join("sign-draw-discarded"));
+    let saved = Some(craft::review::SavedSignature::Drawn(vec![vec![[0.1, 0.5], [0.9, 0.5]]]));
+    h.state_mut().signature = saved.clone();
+    sign_as_with_a_draft(&mut h);
+    h.get_by_label("Draw signature…").click();
+    h.run_steps(4);
+    assert!(signature_pad_open(&h));
+
+    h.set_option("dialog", "about").unwrap();
+    h.run_steps(4);
+    assert!(h.state().sign_draft.is_none(), "the draft and its password are dropped");
+    assert!(!signature_pad_open(&h), "the pad does not outlive the dialog that opened it");
+    assert_eq!(h.state().dialogs.open_dialogs().len(), 1, "the other dialog stays");
+    assert_eq!(h.state().signature, saved);
+}
+
+/// The Sign dialog stays on screen under its pad, and clicks on its controls there do nothing.
+#[test]
+fn clicks_behind_the_signature_pad_do_nothing() {
+    use egui::accesskit::Role;
+    let mut h = harness(dir().join("sign-draw-behind"));
+    sign_as_with_a_draft(&mut h);
+    // Where the Sign dialog's controls are, noted before the pad covers the window.
+    let mut spots: Vec<Pos2> = ["Back", "Cancel"].iter().map(|name| h.get_by_role_and_label(Role::Button, name).rect().center()).collect();
+    spots.push(h.get_by_role_and_label(Role::CheckBox, "Name").rect().center());
+    spots.push(support::outside_menus(&h, "Sign").rect().center());
+    h.get_by_label("Draw signature…").click();
+    h.run_steps(4);
+    let pad = h.get_by_role_and_label(Role::Dialog, "Create signature").rect();
+    let before = h.state().sign_draft.clone();
+
+    for spot in spots {
+        assert!(!pad.contains(spot), "{spot:?} is not behind the pad");
+        h.hover_at(spot);
+        h.run_steps(1);
+        h.drag_at(spot);
+        h.run_steps(1);
+        h.drop_at(spot);
+        h.run_steps(3);
+        assert!(signature_pad_open(&h), "a click at {spot:?} closed the pad");
+        assert_eq!(h.state().sign_draft, before, "a click at {spot:?} reached the Sign dialog");
+    }
+}

@@ -9,10 +9,28 @@ use crate::editing::PendingLock;
 use crate::fill_sign::FillTool;
 // PLAN: `fill_sign::scan` must be `pub(crate) mod scan` (pdf-forms-w5 owns `fill_sign.rs`).
 use crate::fill_sign::scan;
+use crate::sign_ui::SignGraphic;
 
 /// Opens the signature pad (initials, else the signature), filled from the saved slot when there is one. The draft
 /// holds a copy, so Cancel leaves the slot alone. `editing` makes the title say Change.
 pub(crate) fn open(app: &mut PdfCraftApp, initials: bool, editing: bool) {
+    app.signature_pad_for_signing = false;
+    let draft = draft_from_saved(app, initials, editing);
+    show_pad(app, draft);
+}
+
+/// The Sign dialog's Draw signature…: the signature pad on its Draw tab, over the Sign dialog. The saved signature is
+/// on the tab of its own kind, so a drawn one is on the pad. [`finish`] then selects the result as the digital
+/// signature's graphic and arms no placement tool.
+pub(crate) fn open_for_signing(app: &mut PdfCraftApp) {
+    app.signature_pad_for_signing = true;
+    let mut draft = draft_from_saved(app, false, app.signature.is_some());
+    draft.tab = SignatureTab::Draw;
+    show_pad(app, draft);
+}
+
+/// A pad draft filled from the saved slot.
+fn draft_from_saved(app: &PdfCraftApp, initials: bool, editing: bool) -> SignatureDraft {
     let mut draft = SignatureDraft::new(initials, &app.comment_prefs.author);
     let saved = if initials { app.initials.as_ref() } else { app.signature.as_ref() };
     match saved {
@@ -31,14 +49,29 @@ pub(crate) fn open(app: &mut PdfCraftApp, initials: bool, editing: bool) {
         None => {}
     }
     draft.editing = editing;
+    draft
+}
+
+fn show_pad(app: &mut PdfCraftApp, draft: SignatureDraft) {
     let tab = scan::tab(app.host.clone(), app.wake.clone());
     // PLAN: assumed `dialogs::host::open<D: StackDialog>(app: &mut PdfCraftApp, dialog: D) -> DialogId` (pdf-hub-w2).
     crate::dialogs::host::open(app, SignaturePadDialog::new(draft).scan(tab));
 }
 
-/// The pad's answer: Apply stores the slot and selects its Fill & Sign tool; Cancel changes nothing.
+/// The pad's answer: Apply stores the slot and selects its Fill & Sign tool, or, for the pad the Sign dialog opened,
+/// that dialog's graphic; Cancel changes nothing.
 pub(crate) fn finish(app: &mut PdfCraftApp, result: DialogResult<SignaturePadResult>) {
+    let for_signing = std::mem::take(&mut app.signature_pad_for_signing);
+    app.refocus_draw_signature = for_signing && app.sign_draft.is_some();
     let DialogResult::Ok(done) = result else { return };
+    if for_signing {
+        // A control request can answer the pad after the draft went and before a frame closed the pad.
+        if let Some(draft) = app.sign_draft.as_mut() {
+            app.signature = Some(done.signature);
+            draft.graphic = SignGraphic::FillSign;
+        }
+        return;
+    }
     let tool = if done.initials {
         app.initials = Some(done.signature);
         FillTool::Initials

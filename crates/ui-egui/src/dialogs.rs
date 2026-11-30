@@ -52,12 +52,16 @@ pub(super) mod word_count_ui;
 
 pub(crate) use prompts::shorten_middle;
 
+use craft::review::ui::signature::SignaturePadDialog;
+
 /// Drop (and zeroize) the Sign password draft once Sign is no longer the active window: Sign is a window beside the
 /// dialog host, so any dialog open on the host ends it. `host::open` and `host::open_over` call this after opening,
 /// and commands and control requests after they run, since a close and a reopen can happen between frames; a command
-/// that starts signing opens no dialog, so its draft stays.
+/// that starts signing opens no dialog, so its draft stays. The one exception is the signature pad that Sign itself
+/// opened (Draw signature…), alone on the host: Sign stays open under it.
 pub(crate) fn discard_inactive_password_drafts(app: &mut PdfCraftApp) {
-    if app.dialogs.stack().top().is_some() {
+    let own_pad = app.signature_pad_for_signing && app.dialogs.is_open::<SignaturePadDialog>() && app.dialogs.open_dialogs().len() == 1;
+    if app.dialogs.stack().top().is_some() && !own_pad {
         app.sign_draft = None;
     }
 }
@@ -112,6 +116,26 @@ mod password_draft_tests {
                 assert_eq!(sign.new_id, crate::sign_ui::NewIdDraft::default());
             }
         }
+    }
+
+    #[test]
+    fn a_signature_pad_whose_sign_draft_was_dropped_saves_nothing() {
+        use craft::review::SavedSignature;
+        let ctx = egui::Context::default();
+        let mut app = PdfCraftApp::for_unit_tests();
+        seed_password_drafts(&mut app);
+        app.signature = Some(SavedSignature::Drawn(vec![vec![[0.1, 0.5], [0.9, 0.5]]]));
+        signature::open_for_signing(&mut app);
+        assert!(app.sign_draft.is_some(), "its own pad keeps the draft");
+        let kept = Some(SavedSignature::Typed("Ada".into()));
+        app.signature = kept.clone();
+        app.set_option(&ctx, "dialog", "about").unwrap();
+        assert!(app.sign_draft.is_none(), "another dialog ends the draft");
+        // A control request can confirm the pad before a frame has closed it.
+        assert!(app.dialogs.confirm::<SignaturePadDialog>(&ctx));
+        let result = app.dialogs.take::<SignaturePadDialog>().unwrap();
+        signature::finish(&mut app, result);
+        assert_eq!(app.signature, kept);
     }
 
     #[test]

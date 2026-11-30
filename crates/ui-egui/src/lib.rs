@@ -694,6 +694,10 @@ pub struct PdfCraftApp {
     pub(crate) summarize_dialog: Option<craft::ui::dialog::DialogId>,
     /// The signing dialogs' state.
     pub sign_draft: Option<SignDraft>,
+    /// The open signature pad was opened by the Sign dialog (`dialogs::signature::open_for_signing`).
+    pub(crate) signature_pad_for_signing: bool,
+    /// That pad closed: the Sign dialog puts the focus back on Draw signature….
+    pub(crate) refocus_draw_signature: bool,
     /// A dynamic form's preSign step, run when signing a field began: the document and its undo
     /// depth after the step. Taken back if signing ends without a signature.
     pub(crate) presign: Option<(DocId, usize)>,
