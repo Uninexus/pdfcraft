@@ -152,8 +152,8 @@ pub enum EditNotice {
     /// own, or lost (see [`RedactionIdentification`](crate::RedactionIdentification)).
     RedactionIdentification(pdfcraft_redact::Identification),
     /// Applying redactions removed a picture painted through a tiling pattern whole on these
-    /// pages (0-based, ascending), the parts outside the marks too: such a painting can't be
-    /// cleared in part. Undo brings it back.
+    /// pages (0-based, ascending), perhaps with parts outside the marks: such a painting can't
+    /// be cleared in part. Undo brings it back.
     RedactionWholePictures { pages: Vec<usize> },
     /// Text edits drew paragraphs in a stand-in font because their own font (usually a subset that
     /// holds only the letters the document used) lacked letters of the new text. `fonts` are the
@@ -185,7 +185,7 @@ impl std::fmt::Display for EditNotice {
                 let which = if pages.len() == 1 { "page" } else { "pages" };
                 write!(
                     f,
-                    "on {which} {} a picture painted through a pattern was removed whole, the parts outside the marks too; Undo restores it",
+                    "on {which} {} a picture painted through a pattern was removed whole, which may include parts outside the marks; Undo restores it",
                     page_runs(pages)
                 )
             }

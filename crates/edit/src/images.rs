@@ -1209,9 +1209,35 @@ pub fn draws_pattern_picture(doc: &Document, page: usize) -> bool {
     walk_images(doc, page).map_or(true, |(_, other)| other.pattern)
 }
 
-/// Whether the tiling pattern `name` of `resources` may show a picture ([`PatternReads`]).
-pub fn pattern_may_show_picture(doc: &Document, resources: &Dict, name: &[u8]) -> bool {
-    PatternReads::new().may_show(doc, resources, name, 0)
+/// Whether tiling patterns may show a picture ([`PatternReads`]), for a caller that asks again and
+/// again, such as one redaction run: every question reads within one allowance
+/// ([`crate::text::MAX_FORM_VISITS`] and one decode budget; once spent, the answer is "may"), and a
+/// pattern with resources of its own is read once, whatever names and forms lead to it.
+#[derive(Default)]
+pub struct PatternPictures {
+    reads: PatternReads,
+    known: std::collections::HashMap<ObjRef, bool>,
+}
+
+impl PatternPictures {
+    /// Whether the pattern `name` of `resources` may show a picture.
+    pub fn may_show(&mut self, doc: &Document, resources: &Dict, name: &[u8]) -> bool {
+        let mut held = None;
+        let r = crate::text::resource_dict(doc, resources, b"Pattern", &mut held).and_then(|d| d.get(name)).and_then(Object::as_ref);
+        if let Some(known) = r.and_then(|r| self.known.get(&r)) {
+            return *known;
+        }
+        // `seen` guards one reading against cycles. It says nothing of an earlier answer.
+        self.reads.seen.clear();
+        let shows = self.reads.may_show(doc, resources, name, 0);
+        // Without resources of its own a cell reads its caller's names, so its answer is not kept.
+        if let Some(r) = r
+            && matches!(&*doc.get(r), Object::Stream(cell) if cell.dict.get(b"Resources").is_some())
+        {
+            self.known.insert(r, shows);
+        }
+        shows
+    }
 }
 
 /// What [`walk_images`] meets besides image XObjects.
@@ -1237,6 +1263,12 @@ struct PatternReads {
     seen: std::collections::HashSet<ObjRef>,
     reads: usize,
     decode: pdfcraft_cos::DecodeBudget,
+}
+
+impl Default for PatternReads {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PatternReads {

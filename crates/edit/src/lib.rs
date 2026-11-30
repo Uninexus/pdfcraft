@@ -55,7 +55,7 @@ pub use flatten::{flatten, flatten_fill_sign};
 pub mod images;
 mod ungroup;
 pub use images::{
-    ArrangeOrder, ImageChange, PageImage, change_image, draws_pattern_picture, draws_picture, page_images, pattern_may_show_picture, picture_areas,
+    ArrangeOrder, ImageChange, PageImage, PatternPictures, change_image, draws_pattern_picture, draws_picture, page_images, picture_areas,
     reading_images, rect_to_rect, turn_about_centre, turn_by_degrees,
 };
 pub mod bidi;

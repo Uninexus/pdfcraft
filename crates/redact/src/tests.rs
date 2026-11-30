@@ -500,6 +500,7 @@ fn removed_text_kept_for_the_metadata_check_is_bounded_per_document() {
         removed_appearances: HashSet::new(),
         appearance_scan_limit: false,
         pruned_patterns: Vec::new(),
+        pictures: Default::default(),
     };
     let rects = [[5.0, 99.0, 200.0, 102.0]];
     let kept = |a: &Applying| a.removed_text.iter().map(String::len).sum::<usize>();
@@ -7543,4 +7544,70 @@ fn a_pattern_painted_picture_lost_past_the_marks_is_reported() {
     assert_eq!(lost(picture, [20.0, 20.0, 60.0, 60.0]), [0]);
     assert!(lost(picture, [0.0, 0.0, 300.0, 300.0]).is_empty(), "everything shown was marked");
     assert!(lost("0 0 5 5 re f", [20.0, 20.0, 60.0, 60.0]).is_empty(), "no picture in the cell");
+}
+
+const TILING: &str = "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 300 300] /XStep 300 /YStep 300";
+
+/// The pages named after redacting a corner of `doc`'s first page.
+fn whole_pictures_after_a_corner(mut doc: Document) -> Vec<usize> {
+    mark(&mut doc, 0, &[[20.0, 20.0, 60.0, 60.0]], "");
+    apply(&mut doc, None).unwrap().whole_picture_pages
+}
+
+/// A form entered after the page selects its pattern may name another pattern the same, or none:
+/// the path it paints still paints with the page's, so that is the one to read.
+#[test]
+fn a_pattern_selected_outside_a_form_is_read_where_it_was_selected() {
+    let form =
+        |resources: &str| stream(&format!("/Type /XObject /Subtype /Form /BBox [0 0 300 300] /Resources << {resources} >>"), b"0 0 300 300 re f");
+    let doc = |cell: &[u8], resources: &str| {
+        one_page(
+            b"/Pattern cs /P0 scn /Fm Do",
+            "/Pattern << /P0 7 0 R >> /XObject << /Fm 8 0 R >>",
+            vec![
+                stream(&format!("{TILING} /Resources << >>"), cell),
+                form(resources),
+                stream(&format!("{TILING} /Resources << >>"), b"0 0 5 5 re f"),
+            ],
+        )
+    };
+    // Plain vectors on the page: not a picture, though the form has no pattern of that name.
+    assert!(whole_pictures_after_a_corner(doc(b"0 0 5 5 re f", "")).is_empty());
+    // A picture on the page behind the form's own vectors can't go unsaid: the page's pattern
+    // stays in use by the form's entry, and a retained picture is refused.
+    let mut scan = doc(b"BI /W 1 /H 1 /CS /G /BPC 8 ID A EI", "/Pattern << /P0 9 0 R >>");
+    mark(&mut scan, 0, &[[20.0, 20.0, 60.0, 60.0]], "");
+    assert!(matches!(apply(&mut scan, None), Err(RedactError::Pattern { reason: PatternProblem::Content, .. })));
+}
+
+/// A cell of plain vectors that takes a mebibyte to read: 300 readings pass one page's allowance
+/// of decoded bytes (`pdfcraft_cos::MAX_PAGE_DECODED`).
+fn long_vector_cell() -> Vec<u8> {
+    let mut cell = vec![b'%'; 1 << 20];
+    cell.extend_from_slice(b"\n0 0 5 5 re f");
+    cell
+}
+
+/// Hostile input: many names for one pattern whose cell is long. The pattern is read once, so the
+/// allowance is not spent and the page is not named.
+#[test]
+fn a_pattern_with_many_names_is_read_once() {
+    let names: String = (0..300).map(|i| format!("/P{i} 7 0 R ")).collect();
+    let content: String = (0..300).map(|i| format!("/P{i} scn 0 0 300 300 re f ")).collect();
+    let doc = one_page(
+        format!("/Pattern cs {content}").as_bytes(),
+        &format!("/Pattern << {names}>>"),
+        vec![stream(&format!("{TILING} /Resources << >>"), long_vector_cell())],
+    );
+    assert!(whole_pictures_after_a_corner(doc).is_empty());
+}
+
+/// Hostile input: paint after paint with a long cell that has no resources of its own, so its
+/// answer can't be kept. The readings share one allowance, and once it is spent the pattern counts
+/// as one that may show a picture instead of being read without end.
+#[test]
+fn reading_patterns_again_and_again_stays_within_one_allowance() {
+    let content = format!("/Pattern cs /P0 scn {}", "0 0 300 300 re f ".repeat(300));
+    let doc = one_page(content.as_bytes(), "/Pattern << /P0 7 0 R >>", vec![stream(TILING, long_vector_cell())]);
+    assert_eq!(whole_pictures_after_a_corner(doc), [0]);
 }

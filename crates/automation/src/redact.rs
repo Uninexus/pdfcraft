@@ -339,7 +339,7 @@ impl Automation {
         };
         let id = self.doc(a)?.redaction_identification().unwrap_or_default();
         out["identification"] = json!({ "pdfa": claim(id.pdfa), "pdfua": claim(id.pdfua) });
-        // Pictures that went whole, past their marks (`warnings` says it in words).
+        // Pages where a picture went whole, perhaps past its marks; `count` is of those pages.
         let whole: Vec<usize> = self.doc(a)?.redaction_whole_pictures().iter().map(|p| p + 1).collect();
         out["whole_pictures_removed"] = json!({ "count": whole.len(), "pages": whole });
         // The name to save the redacted copy under, as Save does in the app.
