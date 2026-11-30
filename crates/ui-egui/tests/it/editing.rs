@@ -2083,6 +2083,26 @@ fn inserting_a_file_goes_after_the_selection_and_undoes() {
     assert_eq!(texts_of(h.state(), 0), ["Page 1", "Page 2"]);
 }
 
+/// New blank PDF with page size: the document has the paper, way round and page count chosen.
+#[test]
+fn a_blank_document_takes_the_chosen_size_and_pages() {
+    let mut h = organize(1);
+    assert!(h.execute("create.blank_custom"));
+    h.run_steps(3);
+    let dialog = h.state_mut().dialogs.get_mut_by_id::<HostedParamDialog>(dialog_id("create.blank_custom")).expect("open");
+    dialog.set_field("paper", FieldValue::Text("US Legal".into()));
+    dialog.set_field("orientation", FieldValue::Text("landscape".into()));
+    dialog.set_field("pages", FieldValue::from(3i64));
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(4);
+    let app = h.state();
+    let id = app.views[app.active.expect("a document")].id;
+    let pages = &app.session.get(id).expect("open").info.pages;
+    assert_eq!(pages.len(), 3);
+    assert!(pages.iter().all(|p| p.width > p.height && (p.width - 1008.0).abs() < 1.0), "{} x {}", pages[0].width, pages[0].height);
+}
+
 /// Insert page range: the pages typed go in after the selection, in the order typed, and a range
 /// the file doesn't have keeps the dialog's button off.
 #[test]

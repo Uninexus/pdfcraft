@@ -14,6 +14,7 @@ use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, HostedParamDia
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::Label;
 use craft::ui::runtime::memory::SaveKey;
+use pdfcraft_engine::print::PAPERS;
 use pdfcraft_engine::split_name::Template;
 use pdfcraft_engine::{Edit, LabelStyle, PageOrientation, PageParity};
 
@@ -26,6 +27,9 @@ const EXTRACT: &str = "page.extract";
 const ROTATE: &str = "page.rotate_dialog";
 const NUMBER: &str = "page.number";
 const REPLACE: &str = "page.replace";
+const BLANK: &str = "create.blank_custom";
+/// Most pages the New blank PDF dialog makes.
+const MAX_BLANK_PAGES: i64 = 10_000;
 const INSERT_RANGE: &str = "page.insert_range";
 
 /// `(id, label)` options of a radio or choice row.
@@ -324,6 +328,24 @@ fn number_dialog<'b>(fields: &'b mut DialogFields, count: usize) -> ParamDialog<
         .values(Bind::bound(fields))
 }
 
+/// The page size, in points, the New blank PDF dialog asks for.
+fn blank_size(fields: &DialogFields) -> (f64, f64) {
+    let name = fields.text("paper").unwrap_or_default();
+    let (short, long) = PAPERS.iter().find(|(paper, _)| *paper == name).map_or(PAPERS[0].1, |(_, size)| *size);
+    if fields.text("orientation") == Some("landscape") { (long, short) } else { (short, long) }
+}
+
+fn blank_dialog(fields: &mut DialogFields) -> ParamDialog<'_> {
+    let papers = PAPERS.iter().map(|(name, _)| (name.to_string(), Label::from(name.to_string()))).collect();
+    let ways = vec![("portrait".to_string(), tl!("Portrait").into()), ("landscape".to_string(), tl!("Landscape").into())];
+    let params = vec![
+        Param::new("paper", tl!("Page size"), ParamKind::choice(papers, Some(PAPERS[0].0.to_string()))),
+        Param::new("orientation", tl!("Orientation"), ParamKind::choice(ways, Some("portrait".into()))),
+        Param::new("pages", tl!("Pages"), ParamKind::int(Some(1), Some(MAX_BLANK_PAGES), 1)),
+    ];
+    ParamDialog::new(BLANK, tl!("New blank PDF"), params).remember(SaveKey::new("pdfcraft.create_blank")).values(Bind::bound(fields))
+}
+
 /// The file and document an Insert page range dialog was opened for.
 pub(crate) struct InsertSource {
     name: String,
@@ -482,6 +504,13 @@ impl PdfCraftApp {
         self.open_page_dialog(ctx, NUMBER, seeds, move |fields| number_dialog(fields, count));
     }
 
+    /// Show New blank PDF with page size, on the paper New blank PDF uses.
+    pub fn open_blank_dialog(&mut self, ctx: &egui::Context) {
+        let usual = self.blank_paper.points();
+        let paper = PAPERS.iter().find(|(_, (w, h))| (w - usual.0).abs() < 1.0 && (h - usual.1).abs() < 1.0).map_or(PAPERS[0].0, |(name, _)| *name);
+        self.open_page_dialog(ctx, BLANK, vec![("paper", FieldValue::from(paper))], blank_dialog);
+    }
+
     /// Open the Insert Pages dialog for `bytes`, to choose which of its pages go in.
     pub fn start_insert_range(&mut self, ctx: &egui::Context, name: String, bytes: Vec<u8>) {
         let Some((_, id)) = self.active_ids() else { return };
@@ -575,6 +604,11 @@ impl PdfCraftApp {
                     first: result.fields.int("start").map_or(1, |n| n.max(1) as u32),
                 },
             );
+        }
+        if let Some(result) = self.answered(ctx, BLANK) {
+            let (width, height) = blank_size(&result.fields);
+            let pages = result.fields.int("pages").map_or(1, |n| n.clamp(1, MAX_BLANK_PAGES) as usize);
+            self.create_blank_of(width, height, pages);
         }
         if let Some(done) = self.dialogs.take_by_id::<HostedParamDialog>(dialog_id(INSERT_RANGE)) {
             let source = self.insert_source.take();
