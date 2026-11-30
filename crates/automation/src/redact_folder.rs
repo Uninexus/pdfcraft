@@ -2,7 +2,7 @@
 //! folder runs it (the engine's `redact_folder`).
 
 use pdfcraft_engine::redact_folder::{self, Options, Outcome, Target};
-use pdfcraft_engine::{REDACT_MAX_WORDS, RedactPattern, redact_word_list};
+use pdfcraft_engine::{REDACT_MAX_WORDS, RedactPattern, RedactRegex, RedactValidator, redact_word_list};
 
 use super::error::{Result, ToolError, failed};
 use super::json::Args;
@@ -12,7 +12,25 @@ impl Automation {
     pub(crate) fn redact_folder(&self, a: &Args) -> Result<Value> {
         let case_sensitive = a.opt_bool("case_sensitive")?.unwrap_or(false);
         let whole_words = a.opt_bool("whole_words")?.unwrap_or(false);
+        let expression = a.opt_str("regex")?;
+        if a.get("validate").is_some() && expression.is_none() {
+            return Err(ToolError::InvalidArgs("validate applies only to regex".into()));
+        }
         let target = match (a.get("words"), a.opt_str("pattern")?) {
+            _ if expression.is_some() && (a.get("words").is_some() || a.get("pattern").is_some()) => {
+                return Err(ToolError::InvalidArgs("pass exactly one of words, pattern or regex".into()));
+            }
+            (None, None) if expression.is_some() => {
+                if case_sensitive || whole_words {
+                    return Err(ToolError::InvalidArgs("case_sensitive and whole_words apply only to words".into()));
+                }
+                let validator = match a.opt_str("validate")? {
+                    Some(v) => Some(RedactValidator::from_id(v).ok_or_else(|| ToolError::InvalidArgs(format!("unknown validate {v:?}")))?),
+                    None => None,
+                };
+                let source = expression.unwrap_or_default();
+                Target::Regex(RedactRegex::new(source, validator).map_err(|e| ToolError::InvalidArgs(e.to_string()))?)
+            }
             (Some(_), None) => {
                 let raw = a.strs("words")?;
                 if raw.len() > REDACT_MAX_WORDS {
@@ -30,7 +48,7 @@ impl Automation {
                 }
                 Target::Pattern(RedactPattern::from_id(id).ok_or_else(|| ToolError::InvalidArgs(format!("unknown pattern {id:?}")))?)
             }
-            _ => return Err(ToolError::InvalidArgs("pass exactly one of words or pattern".into())),
+            _ => return Err(ToolError::InvalidArgs("pass exactly one of words, pattern or regex".into())),
         };
         let requested = a.str("folder")?;
         let out = a.str("out")?;

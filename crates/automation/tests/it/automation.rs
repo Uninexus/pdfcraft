@@ -17121,6 +17121,12 @@ fn redact_folder_through_tools() {
     let r = ok(&mut a, "redact_folder", words("out"));
     assert_eq!((r["redacted"].as_u64(), r["skipped"].as_u64()), (Some(1), Some(1)), "{r}");
     assert!(dir.join("out").join("a_Redacted.pdf").is_file(), "{r}");
+    // A regular expression instead of words; two targets at once are refused.
+    let r = ok(&mut a, "redact_folder", json!({ "folder": "in", "out": "re", "regex": "Pa[a-z]+" }));
+    assert_eq!(r["redacted"], 1, "{r}");
+    let mut both = words("both");
+    both["regex"] = json!("Page");
+    assert!(matches!(a.call("redact_folder", &both), Err(ToolError::InvalidArgs(_))));
     // An overlay that repeats the word is refused.
     let mut echo = words("echo");
     echo["overlay"] = json!("Page one");

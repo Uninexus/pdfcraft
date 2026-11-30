@@ -15,7 +15,7 @@ use std::sync::Arc;
 use pdfcraft_render::{PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind};
 
 use crate::folder_search::{self, MAX_FILE_BYTES, MAX_FILES, SkipReason};
-use crate::{Edit, EditError, NewAnnotation, RedactPattern, Session, Shape, Style, find_pattern, redacted_file_name};
+use crate::{Edit, EditError, NewAnnotation, RedactPattern, RedactRegex, Session, Shape, Style, find_pattern, redacted_file_name};
 
 /// What to redact.
 #[derive(Clone, Debug)]
@@ -24,6 +24,8 @@ pub enum Target {
     Words { words: Vec<String>, case_sensitive: bool, whole_words: bool },
     /// Every match of a built-in pattern.
     Pattern(RedactPattern),
+    /// Every match of a caller's regular expression.
+    Regex(RedactRegex),
 }
 
 /// One run: what to redact, in which PDFs, and where the redacted copies go.
@@ -60,14 +62,19 @@ fn check_overlay(overlay: &str, target: &Target) -> Result<(), String> {
     if let Some(c) = pdfcraft_fonts::first_undrawable(overlay) {
         return Err(format!("the overlay text has a character that can't be drawn ({})", c.escape_default()));
     }
+    // As a page's text reads to a pattern: no invisible characters, and every space a plain one.
+    let seen: Vec<char> = overlay
+        .chars()
+        .filter(|c| !matches!(c, '\u{ad}' | '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}'))
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .collect();
     let holds = match target {
         // Matched as pages are searched (invisible characters, spacing, ligatures and letter
         // case do not hide a word), and more strictly: any case, also inside a longer word.
         Target::Words { words, .. } => words.iter().any(|w| !pdfcraft_render::text::find_in_text(overlay, w, false, false, 1).is_empty()),
-        Target::Pattern(pattern) => {
-            let seen: Vec<char> = overlay.chars().filter(|c| !matches!(c, '\u{ad}' | '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}')).collect();
-            !find_pattern(*pattern, &seen).is_empty()
-        }
+        Target::Pattern(pattern) => !find_pattern(*pattern, &seen).is_empty(),
+        // An expression too busy to run on the overlay counts as matching it.
+        Target::Regex(re) => re.find(&seen).map_or(true, |found| !found.is_empty()),
     };
     if holds {
         return Err("the overlay text holds what is being redacted, so every copy would show it".into());
@@ -252,7 +259,10 @@ fn redact_file(
             unsearched.push(page);
             continue;
         }
-        matches += mark(&mut marks, page, info, &text, options, 0.0);
+        matches += match mark(&mut marks, page, info, &text, options, 0.0) {
+            Ok(n) => n,
+            Err(e) => return Some(Outcome::Skipped(e)),
+        };
     }
     let mut recognized = Vec::new();
     if options.recognize_scans && !pictured.is_empty() {
@@ -282,7 +292,10 @@ fn redact_file(
                         page.saturating_add(1)
                     )));
                 };
-                matches += mark(&mut marks, page, info, &text, options, SCAN_PADDING);
+                matches += match mark(&mut marks, page, info, &text, options, SCAN_PADDING) {
+                    Ok(n) => n,
+                    Err(e) => return Some(Outcome::Skipped(e)),
+                };
             }
         }
         // A page recognition read counts as searched that way, unless it found nothing on a page
@@ -329,10 +342,18 @@ fn redact_file(
 const SCAN_PADDING: f32 = 0.2;
 
 /// Add a redaction mark over each match of `target` in `text`, its boxes widened by `padding`
-/// times their height. Returns how many matches were at places not already marked.
-fn mark(marks: &mut Vec<Edit>, page: usize, info: &pdfcraft_render::PageInfo, text: &PageText, options: &Options, padding: f32) -> usize {
+/// times their height. Returns how many matches were at places not already marked; an error when
+/// the page's matches can't all be taken, so the file is not marked only in part.
+fn mark(
+    marks: &mut Vec<Edit>,
+    page: usize,
+    info: &pdfcraft_render::PageInfo,
+    text: &PageText,
+    options: &Options,
+    padding: f32,
+) -> Result<usize, String> {
     let mut new = 0;
-    for range in found(text, &options.target) {
+    for range in found(text, &options.target).map_err(|e| format!("page {}: {e}", page.saturating_add(1)))? {
         let quads: Vec<[f64; 8]> = text
             .line_rects(range)
             .into_iter()
@@ -355,7 +376,7 @@ fn mark(marks: &mut Vec<Edit>, page: usize, info: &pdfcraft_render::PageInfo, te
         let style = Style::default_for(&shape);
         marks.push(Edit::AddAnnotation(NewAnnotation { page, shape, style, contents: String::new(), author: String::new() }));
     }
-    new
+    Ok(new)
 }
 
 /// Whether the mark `edit` on `page` already covers the middle of `quad`.
@@ -395,13 +416,26 @@ fn words_only(doc: &crate::Document, found: &[crate::ocr::OcrPage]) -> Result<(A
 }
 
 /// The ranges of `text` that `target` names.
-fn found(text: &PageText, target: &Target) -> Vec<std::ops::Range<usize>> {
-    match target {
+fn found(text: &PageText, target: &Target) -> Result<Vec<std::ops::Range<usize>>, String> {
+    Ok(match target {
         Target::Pattern(pattern) => text.find_with(|chars| find_pattern(*pattern, chars)),
         Target::Words { words, case_sensitive, whole_words } => {
             words.iter().filter(|w| !w.trim().is_empty()).flat_map(|w| text.find_opts(w, *case_sensitive, *whole_words)).collect()
         }
-    }
+        Target::Regex(re) => {
+            let failure = std::cell::RefCell::new(None);
+            let ranges = text.find_with(|chars| {
+                re.find(chars).unwrap_or_else(|e| {
+                    *failure.borrow_mut() = Some(e.to_string());
+                    Vec::new()
+                })
+            });
+            match failure.into_inner() {
+                Some(e) => return Err(e),
+                None => ranges,
+            }
+        }
+    })
 }
 
 /// Write `bytes` to a file that must not exist yet, inside `output` (canonical): a link among
@@ -699,6 +733,39 @@ mod tests {
             assert!(redact_folder(&dir.join("in"), &options, &|| false, &mut |_, _| {}).is_err(), "{word:?} {overlay:?}");
         }
         assert!(!options.output.exists(), "refused before anything is written");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A caller's expression is searched for in each file, and an overlay it matches is refused.
+    #[test]
+    fn a_regular_expression_is_redacted_across_a_folder() {
+        let dir = std::env::temp_dir().join(format!("pdfcraft-redact-folder-regex-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("in")).unwrap();
+        std::fs::write(dir.join("in").join("a.pdf"), says("Case CV-2026-00417 is open")).unwrap();
+        let mut options = Options {
+            target: Target::Regex(RedactRegex::new(r"CV-\d{4}-\d{5}", None).unwrap()),
+            recursive: false,
+            output: dir.join("out"),
+            remove_hidden: false,
+            recognize_scans: false,
+            overlay: String::new(),
+        };
+        let summary = redact_folder(&dir.join("in"), &options, &|| false, &mut |_, _| {}).unwrap();
+        assert_eq!(summary.redacted, 1);
+        let copy = std::fs::read(dir.join("out").join("a_Redacted.pdf")).unwrap();
+        let mut s = Session::new();
+        let id = s.open("x.pdf", None, Arc::new(copy), None).unwrap();
+        let said = crate::export::Exporter::new(s.get(id).unwrap()).text_of(&[0]).unwrap();
+        assert!(!said.contains("00417") && said.contains("is open"), "{said}");
+
+        options.output = dir.join("never");
+        for (expression, overlay) in [(r"CV-\d{4}-\d{5}", "see CV-2000-00001"), ("John Smith", "John\u{a0}Smith")] {
+            options.target = Target::Regex(RedactRegex::new(expression, None).unwrap());
+            options.overlay = overlay.into();
+            assert!(redact_folder(&dir.join("in"), &options, &|| false, &mut |_, _| {}).is_err(), "{overlay:?}");
+        }
+        assert!(!options.output.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
