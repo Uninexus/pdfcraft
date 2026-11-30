@@ -1630,14 +1630,19 @@ impl Session {
         if found.is_empty() {
             return Ok(Vec::new());
         }
-        let names = found.iter().map(|(_, c, _)| c.name.clone()).collect();
+        // One name per field: the buttons of a radio group are one.
+        let mut names: Vec<String> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         let mut edits = Vec::with_capacity(found.len());
+        // A field's look is set on all its widgets, so after the last button of a group is added.
+        let mut looks = Vec::new();
         for (page, c, turn) in found {
             let tall = if turn % 180 == 0 { c.rect[3] - c.rect[1] } else { c.rect[2] - c.rect[0] };
             let (kind, comb) = match c.kind {
                 pdfcraft_forms::detect::Kind::Text => (pdfcraft_forms::NewField::Text { multiline: tall > 30.0 }, None),
                 pdfcraft_forms::detect::Kind::CheckBox => (pdfcraft_forms::NewField::CheckBox, None),
                 pdfcraft_forms::detect::Kind::Comb { cells } => (pdfcraft_forms::NewField::Text { multiline: false }, Some(cells)),
+                pdfcraft_forms::detect::Kind::Radio { export } => (pdfcraft_forms::NewField::Radio { group: Some(c.name.clone()), export }, None),
             };
             // The page already draws the line or box the field sits on, so the field gets no
             // border or fill of its own: an opaque fill would hide the printed form (#294, #2831).
@@ -1655,8 +1660,12 @@ impl Session {
                 props.flags = vec![(pdfcraft_forms::flags::COMB, true)];
             }
             edits.push(Edit::AddField { page, rect: c.rect, kind, name: Some(c.name.clone()) });
-            edits.push(Edit::SetFieldProps { name: c.name, props: Box::new(props) });
+            if seen.insert(c.name.clone()) {
+                names.push(c.name.clone());
+                looks.push(Edit::SetFieldProps { name: c.name, props: Box::new(props) });
+            }
         }
+        edits.append(&mut looks);
         self.apply(id, Edit::Batch { label: "Detect form fields".into(), edits })?;
         Ok(names)
     }
