@@ -49,6 +49,7 @@ mod destinations_panel;
 mod dialog_chrome;
 mod document_actions;
 mod document_links;
+mod edit;
 mod editing;
 mod editor_taps;
 mod export;

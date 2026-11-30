@@ -2019,6 +2019,7 @@ fn pages_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mut egui::Ui) 
         view: CanvasView::new(Rect::NOTHING, craft::behavior::kurbo::Point::ORIGIN, 1.0),
         button_held: false,
         text_style: &app.text_style,
+        text_font_page: app.text_font_page,
         allowed,
         can_modify,
         can_crop: can_modify,
