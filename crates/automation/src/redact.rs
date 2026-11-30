@@ -295,7 +295,7 @@ impl Automation {
             }
             if marked_whole > 0 {
                 warnings.push(format!(
-                    "{marked_whole} match(es) on or over a picture were marked whole, keeping nothing readable: where their characters are is not known reliably"
+                    "{marked_whole} match(es) were marked whole, keeping nothing readable: where their characters are is not known reliably (on or over a picture, for example)"
                 ));
             }
             if !warnings.is_empty() {

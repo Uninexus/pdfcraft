@@ -278,8 +278,11 @@ fn search_rows(ui: &mut Ui, d: &mut SearchDraft, import: &mut bool) {
             Text::new(line).show(ui);
             if d.marked_whole > 0 {
                 let n = d.marked_whole.to_string();
-                Text::new(crate::i18n::fmt(tl!("{n} match(es) on or over a picture marked whole: nothing of them stays readable."), &[("n", &n)]))
-                    .show(ui);
+                Text::new(crate::i18n::fmt(
+                    tl!("{n} match(es) marked whole, nothing left readable: their characters' places are not known."),
+                    &[("n", &n)],
+                ))
+                .show(ui);
             }
             if d.left_readable > 0 {
                 let n = d.left_readable.to_string();

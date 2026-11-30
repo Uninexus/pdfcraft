@@ -203,7 +203,7 @@ pub struct SearchDraft {
     pub keep_last: usize,
     /// Matches the last search left unmarked because all of each would have stayed readable.
     pub left_readable: usize,
-    /// Matches the last search covered whole although ends were to be kept: on or over a picture.
+    /// Matches the last search covered whole although ends were to be kept: their characters' places are not known.
     pub marked_whole: usize,
     /// Why the last search was refused (the expression is invalid, too long, matches nothing
     /// but the empty string, or matches too often); nothing was marked then.

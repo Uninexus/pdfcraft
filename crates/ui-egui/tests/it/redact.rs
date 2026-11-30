@@ -951,6 +951,6 @@ fn a_search_keeping_ends_covers_a_match_over_a_scan_whole_and_says_so() {
     let right: Vec<f32> = doc.info.annotations.iter().filter(|a| a.subtype == "Redact").map(|a| a.rect[2]).collect();
     assert!(right.len() == 1 && right[0] >= 160.0, "the box covers the scanned digits: {right:?}");
     assert_eq!(s.redact_search.marked_whole, 1);
-    let said = "1 match(es) on or over a picture marked whole: nothing of them stays readable.";
+    let said = "1 match(es) marked whole, nothing left readable: their characters' places are not known.";
     assert!(h.query_by_label(said).is_some(), "the dialog says so");
 }

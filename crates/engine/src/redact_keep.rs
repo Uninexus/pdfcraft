@@ -76,14 +76,14 @@ pub struct Cover {
     /// The boxes of the whole match when `quads` cover only part of it, else empty.
     pub matched: Vec<[f64; 8]>,
     /// The whole match is covered although its ends were to be kept, because where its
-    /// characters are is not known.
+    /// characters are is not known: it is [`on_a_picture`], or the part to cover has no box.
     pub whole: bool,
 }
 
 /// What to cover of the match `range` of `text` when its first `first` and last `last` letters or
 /// digits are to stay readable (both 0: all of it). `quads_of` gives a range's boxes in user
-/// space and `pictures` is the page's [`picture_areas`]. A match [`on_a_picture`] is covered
-/// whole. `None` when all of the match would stay readable.
+/// space and `pictures` is the page's [`picture_areas`]. A match [`on_a_picture`], or whose part
+/// to cover has no box, is covered whole. `None` when all of the match would stay readable.
 pub fn cover_match(
     text: &PageText,
     range: Range<usize>,
