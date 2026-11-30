@@ -356,8 +356,8 @@ update the numbers.
   guided window (only the headless tool exists), Read Out Loud; full keyboard operation of PdfCraft itself and a screen-reader audit.
 - **Evidence:** all 32 checker rules, figure alt text, tag property and sibling order edits, and
   a bounded auto-tag preview exist. Apply writes valid structure and parent-tree links for
-  text-only files, tagging headings by size and weight; it refuses mixed content and existing tags;
-  `accessibility_make_accessible` applies the safe fixes (title, language, tab order) in one undoable
+  text-only files, tagging headings by size and weight and marking running headers and footers
+  as pagination artifacts; it refuses mixed content and existing tags;
   step and reports what remains; `accessibility_reading_order` (headless, read-only) lists the tagged content in logical order, inline elements included, with type, page, MCID, text and inherited alternate text and language, bounded in items, nodes, depth, string and total output size; `a11y.keyboard-only` (P0) planned, `a11y.app-screen-reader` partial.
 - **Impact:** most untagged files still need another editor to build their structure; PdfCraft itself is
   not yet usable without a mouse.
