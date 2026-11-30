@@ -3507,6 +3507,7 @@ fn detection_finds_blanks_rules_boxes_and_names_them() {
     let shapes = Shapes {
         boxes: vec![[56.0, 600.0, 68.0, 612.0], [50.0, 500.0, 300.0, 540.0], [40.0, 20.0, 560.0, 780.0]],
         rules: vec![[370.0, 699.0, 500.0, 699.0], [50.0, 748.0, 100.0, 748.0]],
+        ..Default::default()
     };
     let found = detect(&words, &shapes, &[], &["Comments".into()]);
     let names: Vec<(&str, &Kind)> = found.iter().map(|c| (c.name.as_str(), &c.kind)).collect();
@@ -3533,7 +3534,7 @@ fn detection_makes_a_row_of_touching_cells_one_comb_field() {
     let mut boxes: Vec<[f64; 4]> = row(5, 120.0, 200.0, 18.0, 22.0).collect();
     boxes.extend(row(10, 120.0, 100.0, 16.0, 20.0).rev());
     boxes.push([50.0, 40.0, 62.0, 52.0]);
-    let found = detect(&words, &Shapes { boxes, rules: Vec::new() }, &[], &[]);
+    let found = detect(&words, &Shapes { boxes, rules: Vec::new(), ..Default::default() }, &[], &[]);
     let got: Vec<(&str, &Kind, [f64; 4])> = found.iter().map(|c| (c.name.as_str(), &c.kind, c.rect)).collect();
     assert_eq!(
         got,
@@ -3549,6 +3550,7 @@ fn detection_makes_a_row_of_touching_cells_one_comb_field() {
     let apart = Shapes {
         boxes: vec![[50.0, 40.0, 62.0, 52.0], [66.0, 40.0, 78.0, 52.0], [80.0, 40.0, 92.0, 52.0], [92.0, 40.0, 102.0, 52.0]],
         rules: Vec::new(),
+        ..Default::default()
     };
     let kinds: Vec<Kind> = detect(&[], &apart, &[], &[]).into_iter().map(|c| c.kind).collect();
     assert_eq!(kinds, [Kind::CheckBox, Kind::CheckBox, Kind::CheckBox, Kind::CheckBox]);
@@ -3559,7 +3561,7 @@ fn detection_makes_a_row_of_touching_cells_one_comb_field() {
         })
     };
     for (cw, ch) in [(24.0, 18.0), (28.0, 20.0)] {
-        let table = detect(&[], &Shapes { boxes: grid(cw, ch).collect(), rules: Vec::new() }, &[], &[]);
+        let table = detect(&[], &Shapes { boxes: grid(cw, ch).collect(), rules: Vec::new(), ..Default::default() }, &[], &[]);
         assert!(table.is_empty(), "{cw} x {ch}: {table:?}");
     }
 }
@@ -3595,7 +3597,7 @@ fn page_shapes_preserves_content_piece_boundaries() {
         assert_eq!(shapes, empty, "an unterminated comment hides the next piece's first line");
         assert_eq!(detect(&[], &shapes, &[], &[]), Vec::<Candidate>::new());
     }
-    let visible = Shapes { boxes: vec![[40.0, 120.0, 340.0, 150.0]], rules: vec![] };
+    let visible = Shapes { boxes: vec![[40.0, 120.0, 340.0, 150.0]], rules: vec![], ..Default::default() };
     for ending in [b"% trailing\n".as_slice(), b"% trailing\r", b"% trailing\r\n"] {
         let shapes = read(&[ending, b"40 120 300 30 re S\n"]);
         assert_eq!(shapes, visible);
@@ -3604,7 +3606,7 @@ fn page_shapes_preserves_content_piece_boundaries() {
     assert_eq!(read(&[b"40 120", b"", b"300 30", b"re", b"S"]), visible);
     assert_eq!(
         read(&[b"q 2 0 0 2 0 0 cm 10 10", b"60 20 re", b"S Q 10 20 m 100 20 l S"]),
-        Shapes { boxes: vec![[20.0, 20.0, 140.0, 60.0]], rules: vec![[10.0, 20.0, 100.0, 20.0]] }
+        Shapes { boxes: vec![[20.0, 20.0, 140.0, 60.0]], rules: vec![[10.0, 20.0, 100.0, 20.0]], ..Default::default() }
     );
     assert_eq!(read(&[]), empty);
     assert_eq!(read(&[b""]), empty);
@@ -4468,7 +4470,7 @@ fn detection_names_check_boxes_from_the_nearer_neighbouring_label() {
     use crate::detect::*;
     let w = |t: &str, x0: f64, y0: f64, x1: f64| Word { text: t.into(), rect: [x0, y0, x1, y0 + 10.0] };
     let names_of = |words: &[Word], boxes: &[[f64; 4]]| -> Vec<String> {
-        detect(words, &Shapes { boxes: boxes.to_vec(), rules: Vec::new() }, &[], &[])
+        detect(words, &Shapes { boxes: boxes.to_vec(), rules: Vec::new(), ..Default::default() }, &[], &[])
             .into_iter()
             .map(|c| {
                 assert_eq!(c.kind, Kind::CheckBox);
@@ -4540,8 +4542,12 @@ fn detection_names_check_boxes_from_the_nearer_neighbouring_label() {
     // An existing check-box widget still claims its own label so a neighbouring unlabelled box
     // does not steal it.
     let existing = [[100.0, 400.0, 110.0, 410.0]];
-    let remaining =
-        detect(&[w("Monsieur", 115.0, 400.0, 155.0)], &Shapes { boxes: vec![[178.0, 400.0, 188.0, 410.0]], rules: Vec::new() }, &existing, &[]);
+    let remaining = detect(
+        &[w("Monsieur", 115.0, 400.0, 155.0)],
+        &Shapes { boxes: vec![[178.0, 400.0, 188.0, 410.0]], rules: Vec::new(), ..Default::default() },
+        &existing,
+        &[],
+    );
     assert_eq!(remaining.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Check Box1"]);
 
     // A stray punctuation token right after the first box does not pull the next box's label in.
@@ -4560,7 +4566,7 @@ fn detection_bounds_many_small_squares_before_pairwise_work() {
             [x, y, x + 10.0, y + 10.0]
         })
         .collect();
-    let shapes = Shapes { boxes, rules: Vec::new() };
+    let shapes = Shapes { boxes, rules: Vec::new(), ..Default::default() };
     let found = detect(&[], &shapes, &[], &["Check Box1".into(), "Check Box3".into()]);
     assert_eq!(found.len(), MAX_DETECTION_BOXES);
     assert!(found.iter().all(|c| c.kind == Kind::CheckBox));
@@ -4568,7 +4574,7 @@ fn detection_bounds_many_small_squares_before_pairwise_work() {
     assert_eq!(found.get(1).unwrap().name, "Check Box4");
     assert_eq!(found.last().unwrap().name, format!("Check Box{}", MAX_DETECTION_BOXES + 2));
     assert_eq!(found.iter().map(|c| &c.name).collect::<std::collections::HashSet<_>>().len(), found.len());
-    let prefix = Shapes { boxes: shapes.boxes.iter().take(MAX_DETECTION_BOXES).copied().collect(), rules: Vec::new() };
+    let prefix = Shapes { boxes: shapes.boxes.iter().take(MAX_DETECTION_BOXES).copied().collect(), rules: Vec::new(), ..Default::default() };
     assert_eq!(found, detect(&[], &prefix, &[], &["Check Box1".into(), "Check Box3".into()]));
 }
 
@@ -4582,7 +4588,7 @@ fn detection_box_budget_counts_rejected_inputs_and_keeps_existing_exclusions() {
     let mut boxes = vec![first; MAX_DETECTION_BOXES - 1];
     boxes.push(last);
     boxes.push([60.0, 30.0, 70.0, 40.0]);
-    let shapes = Shapes { boxes, rules: Vec::new() };
+    let shapes = Shapes { boxes, rules: Vec::new(), ..Default::default() };
     assert_eq!(detect(&[], &shapes, &[], &[]).iter().map(|c| c.rect).collect::<Vec<_>>(), [first, last]);
     let mut existing = vec![[90.0, 0.0, 100.0, 10.0]; MAX_DETECTION_BOXES];
     existing.push(last);
@@ -9503,4 +9509,78 @@ fn structure_tab_order_follows_the_tags() {
     assert_eq!(order(&reopen(&doc)), "CABD");
     set_tab_order(&mut doc, &[0], TabOrder::Annotations).unwrap();
     assert_eq!(order(&doc), "ABCD", "a page that does not ask is not moved");
+}
+
+/// A circle of radius `r` centred on (`x`, `y`), as four curves painted with `paint`.
+fn circle_ops(x: f64, y: f64, r: f64, paint: &str) -> String {
+    let k = r * 0.552_284_75;
+    format!(
+        "{} {y} m {} {} {} {} {x} {} c {} {} {} {} {} {y} c {} {} {} {} {x} {} c {} {} {} {} {} {y} c h {paint}\n",
+        x + r,
+        x + r,
+        y + k,
+        x + k,
+        y + r,
+        y + r,
+        x - k,
+        y + r,
+        x - r,
+        y + k,
+        x - r,
+        x - r,
+        y - k,
+        x - k,
+        y - r,
+        y - r,
+        x + k,
+        y - r,
+        x + r,
+        y - k,
+        x + r,
+    )
+}
+
+/// Only outlined circles the size of a button are read: not bullets (filled), large circles,
+/// or a square with rounded corners.
+#[test]
+fn detection_reads_outlined_button_circles_only() {
+    let mut content = circle_ops(100.0, 500.0, 5.0, "S") + &circle_ops(200.0, 500.0, 5.0, "f") + &circle_ops(300.0, 500.0, 40.0, "S");
+    content.push_str("400 490 m 410 490 l 412 490 412 492 412 494 c 412 506 l 412 510 410 510 408 510 c 400 510 l 396 510 396 508 396 506 c h S\n");
+    let found = detection_test_shapes(content.as_bytes()).circles;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!((found[0][0] - 95.0).abs() < 0.5 && (found[0][3] - 505.0).abs() < 0.5, "{found:?}");
+}
+
+/// Circles in a row or under one another become the buttons of one radio group, named by the
+/// question and choosing by their labels; a circle on its own is left alone.
+#[test]
+fn detection_groups_circles_into_radio_buttons() {
+    use crate::detect::*;
+    let w = |t: &str, x0: f64, y0: f64, x1: f64| Word { text: t.into(), rect: [x0, y0, x1, y0 + 10.0] };
+    let circle = |x: f64, y: f64| [x, y, x + 10.0, y + 10.0];
+    let words = [
+        w("Married?", 50.0, 700.0, 100.0),
+        w("Yes", 133.0, 700.0, 150.0),
+        w("No", 193.0, 700.0, 206.0),
+        w("Preferred", 50.0, 650.0, 95.0),
+        w("contact", 98.0, 650.0, 135.0),
+        w("Email", 66.0, 630.0, 95.0),
+        w("Phone", 66.0, 614.0, 98.0),
+        w("Bullet", 66.0, 500.0, 95.0),
+    ];
+    let shapes = Shapes {
+        circles: vec![circle(120.0, 700.0), circle(180.0, 700.0), circle(50.0, 630.0), circle(50.0, 614.0), circle(50.0, 500.0)],
+        ..Default::default()
+    };
+    let found = detect(&words, &shapes, &[], &[]);
+    let got: Vec<(&str, &str)> = found
+        .iter()
+        .map(|c| match &c.kind {
+            Kind::Radio { export } => (c.name.as_str(), export.as_str()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(got, [("Married", "Yes"), ("Married", "No"), ("Preferred contact", "Email"), ("Preferred contact", "Phone")]);
+    // The name is not one a field has already.
+    assert_eq!(detect(&words, &shapes, &[], &["Married".into()])[0].name, "Married2");
 }

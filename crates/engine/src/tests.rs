@@ -16831,3 +16831,69 @@ fn visual_differences_are_placed_on_each_page_of_another_size() {
     }
     assert_eq!(region.cause, compare::VisualCause::Annotation);
 }
+
+/// Detected radio buttons are added as one field per group, which takes one choice.
+#[test]
+fn detecting_radio_buttons_makes_one_field_for_a_group() {
+    let circle = |x: f64| {
+        let (r, k, y) = (6.0, 6.0 * 0.552_284_75, 700.0);
+        format!(
+            "{} {y} m {} {} {} {} {x} {} c {} {} {} {} {} {y} c {} {} {} {} {x} {} c {} {} {} {} {} {y} c h S ",
+            x + r,
+            x + r,
+            y + k,
+            x + k,
+            y + r,
+            y + r,
+            x - k,
+            y + r,
+            x - r,
+            y + k,
+            x - r,
+            x - r,
+            y - k,
+            x - k,
+            y - r,
+            y - r,
+            x + k,
+            y - r,
+            x + r,
+            y - k,
+            x + r,
+        )
+    };
+    let content = format!(
+        "{}{}BT /F1 11 Tf 60 696 Td (Smoker?) Tj ET BT /F1 11 Tf 160 696 Td (Yes) Tj ET BT /F1 11 Tf 220 696 Td (No) Tj ET",
+        circle(148.0),
+        circle(208.0)
+    );
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    let mut pdf = String::from("%PDF-1.7\n");
+    let mut offsets = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf += &format!("{} 0 obj\n{o}\nendobj\n", i + 1);
+    }
+    let xref = pdf.len();
+    pdf += &format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for o in offsets {
+        pdf += &format!("{o:010} 00000 n \n");
+    }
+    pdf += &format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1);
+
+    let mut s = Session::new().with_clock(|| 1_700_000_000);
+    let id = s.open("paper.pdf", None, Arc::new(pdf.into_bytes()), None).unwrap();
+    assert_eq!(s.auto_detect_fields(id, &[]).unwrap(), ["Smoker"]);
+    let d = s.get(id).unwrap();
+    assert_eq!((d.form.len(), d.form[0].widgets.len()), (1, 2), "{:?}", d.form);
+    assert_eq!(d.can_undo(), Some("Detect form fields"));
+    assert!(s.detect_fields(id, &[]).is_empty(), "nothing left to detect");
+    s.apply(id, Edit::SetFieldValue { name: "Smoker".into(), value: pdfcraft_forms::FieldValue::Radio(Some("No".into())) }).unwrap();
+    assert_eq!(s.get(id).unwrap().form[0].value, ["No"]);
+}
