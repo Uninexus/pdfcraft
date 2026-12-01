@@ -160,6 +160,39 @@ pub enum EditNotice {
     /// stand-ins, de-duplicated; `missing` the letters the paragraphs' fonts lacked, when known.
     /// Undo restores the original font; a font with the letters avoids it.
     SubstituteFont { fonts: Vec<String>, missing: Vec<char> },
+    /// An import of form data or comments took only part of its file.
+    ImportLeftOut(ImportLeftOut),
+}
+
+/// What an import did not take from its file (see [`EditNotice::ImportLeftOut`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImportLeftOut {
+    /// The imported file's name.
+    pub file: String,
+    /// Fields whose value the form refused.
+    pub refused: LeftOutNames,
+    /// Names with a value that no field of the document has.
+    pub unmatched: LeftOutNames,
+    /// Rows of a table after the first.
+    pub extra_rows: usize,
+    /// Comments for pages the document doesn't have.
+    pub off_page: usize,
+    /// Comments taken without the appearance the file gave.
+    pub appearances: usize,
+}
+
+/// How many names there are, and the first of them, fit to show.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LeftOutNames {
+    pub count: usize,
+    pub shown: Vec<String>,
+}
+
+impl std::fmt::Display for LeftOutNames {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let more = if self.count > self.shown.len() { ", …" } else { "" };
+        write!(f, "{}{more}", self.shown.join(", "))
+    }
 }
 
 /// The standards whose identification `id` has as `claim`: "PDF/A", "PDF/UA" or both, joined.
@@ -171,6 +204,11 @@ pub(crate) fn standards_with(id: &pdfcraft_redact::Identification, claim: pdfcra
 impl std::fmt::Display for EditNotice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            EditNotice::ImportLeftOut(l) => write!(
+                f,
+                "{} was imported only in part: {} refused value(s), {} unmatched name(s), {} extra row(s), {} comment(s) off the pages, {} comment appearance(s) unread",
+                l.file, l.refused.count, l.unmatched.count, l.extra_rows, l.off_page, l.appearances
+            ),
             EditNotice::Undrawn(n) => n.fmt(f),
             EditNotice::BackdropsLeftOff { pages } => {
                 let (which, own) = if pages.len() == 1 { ("page", "its") } else { ("pages", "their") };

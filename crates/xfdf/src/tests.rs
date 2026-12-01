@@ -2961,3 +2961,50 @@ fn a_check_box_group_value_selects_its_own_box_on_import() {
         assert_eq!(values(&dst), values(&src), "{format}: {report:?}: {}", String::from_utf8_lossy(&data));
     }
 }
+
+/// What an import does not take from its file is reported, not dropped in silence.
+#[test]
+fn import_reports_unmatched_names_further_rows_and_comments_off_the_pages() {
+    for (data, unmatched, rows) in [
+        ("Name,Nmae,Spare\nAnn,Bea,\n,,\n", 1, 0),
+        ("Name,Agree\nAnn,Yes\nBea,Off\n\nCy,Off\n", 0, 2),
+        ("Name\tAgree\nAnn\tYes\n\t\nBea\tOff\n", 0, 1),
+        ("Name\nSmith, Ann\nJones, Bea\n", 0, 1),
+        ("<fields><Name>Ann</Name><Nmae>Bea</Nmae></fields>", 1, 0),
+    ] {
+        let report = import(&mut blank(), data.as_bytes()).unwrap();
+        assert_eq!((report.unmatched.len(), report.extra_rows), (unmatched, rows), "{data:?}");
+    }
+    let xfdf = r#"<?xml version="1.0"?><xfdf xmlns="http://ns.adobe.com/xfdf/"><annots><text page="0" rect="1,1,20,20"/><text page="9" rect="1,1,20,20"/></annots></xfdf>"#;
+    let report = import(&mut blank(), xfdf.as_bytes()).unwrap();
+    assert_eq!((report.comments, report.off_page), (1, 1));
+    // The same comments from FDF, taken by a document with fewer pages.
+    let mut source = blank();
+    for page in [0, 1] {
+        let xfdf =
+            format!(r#"<?xml version="1.0"?><xfdf xmlns="http://ns.adobe.com/xfdf/"><annots><text page="{page}" rect="1,1,20,20"/></annots></xfdf>"#);
+        import(&mut source, xfdf.as_bytes()).unwrap();
+    }
+    let fdf = export_fdf(&source, true, false, "a.pdf").unwrap();
+    let mut one_page = blank();
+    let pages = one_page.get(one_page.root().unwrap()).as_dict().unwrap().reference(b"Pages").unwrap();
+    one_page
+        .update_dict(pages, |d| {
+            let first = d.get(b"Kids").unwrap().as_array().unwrap()[0].clone();
+            d.set(b"Kids".to_vec(), Object::Array(vec![first]));
+            d.set(b"Count".to_vec(), Object::Int(1));
+        })
+        .unwrap();
+    let report = import(&mut one_page, &fdf).unwrap();
+    assert_eq!((report.comments, report.off_page), (1, 1));
+    // A document's own export has nothing it leaves out.
+    let mut own = blank();
+    set_value(&mut own, "Name", &FieldValue::Text("Ann".into())).unwrap();
+    for data in [export_xfdf(&own, true, true, "a.pdf").into_bytes(), export_fdf(&own, true, true, "a.pdf").unwrap()]
+        .into_iter()
+        .chain([Format::Xml, Format::Csv, Format::Txt].map(|f| export_data(&own, f).into_bytes()))
+    {
+        let report = import(&mut blank(), &data).unwrap();
+        assert_eq!((report.unmatched.len(), report.extra_rows, report.off_page), (0, 0, 0), "{}", String::from_utf8_lossy(&data));
+    }
+}

@@ -571,6 +571,7 @@ pub(crate) fn import_fdf(doc: &mut Document, bytes: &[u8]) -> Result<Report, Dat
         let known =
             src.get(b"Subtype").map(|s| fdf.resolve(s)).is_some_and(|s| s.as_name().is_some_and(|s| SUBTYPES.iter().any(|(x, _)| x.as_bytes() == s)));
         if !on_page || !known {
+            report.off_page += usize::from(known);
             continue;
         }
         // The parent is another comment: link it below rather than copying it in.

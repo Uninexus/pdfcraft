@@ -101,6 +101,12 @@ pub struct Report {
     /// What the import left out of a comment it did import, each as "name: why" (an appearance
     /// it could not read: the comment is drawn from its other entries instead).
     pub skipped: Vec<String>,
+    /// Names the file gives a value for that no field of the document has.
+    pub unmatched: Vec<String>,
+    /// Comments left out because the page they name is not in the document.
+    pub off_page: usize,
+    /// Rows of a CSV or tab-delimited table after the one imported (a form holds one row).
+    pub extra_rows: usize,
 }
 
 /// The names of the fields that [`export_data`], [`export_xfdf`] and [`export_fdf`] leave out of
@@ -345,7 +351,9 @@ fn import_table(doc: &mut Document, text: &str) -> Result<Report, DataError> {
             })
             .collect()
     } else if has_tab_delimiter(t) {
-        tab_delimited(t)?
+        let (values, extra) = tab_delimited(t)?;
+        report.extra_rows = extra;
+        values
     } else {
         // CSV with quotes: a quoted value may hold commas, doubled quotes and line breaks.
         let mut records: Vec<(Vec<String>, bool)> = Vec::new();
@@ -383,8 +391,12 @@ fn import_table(doc: &mut Document, text: &str) -> Result<Report, DataError> {
         // Text exported from a one-field form has no tab to show for it (#1321). CSV quotes a
         // value with a comma, so one name over several unquoted cells is that text, not CSV.
         if head.len() == 1 && row.len() > 1 {
-            tab_delimited(t)?
+            let (values, extra) = tab_delimited(t)?;
+            report.extra_rows = extra;
+            values
         } else {
+            // Rows of empty cells, as spreadsheets leave behind, hold nothing to lose.
+            report.extra_rows = records.filter(|r| r.iter().any(|c| !c.is_empty())).count();
             head.into_iter().zip(row).map(|(k, v)| (csv_text(k), vec![csv_text(v)])).collect()
         }
     };
@@ -392,11 +404,15 @@ fn import_table(doc: &mut Document, text: &str) -> Result<Report, DataError> {
     Ok(report)
 }
 
-/// Tab-delimited text: a row of names, a row of values.
-fn tab_delimited(t: &str) -> Result<Vec<(String, Vec<String>)>, DataError> {
+/// The names and values of one row of a table.
+type Row = Vec<(String, Vec<String>)>;
+
+/// Tab-delimited text: a row of names and a row of values, with how many more rows hold anything.
+fn tab_delimited(t: &str) -> Result<(Row, usize), DataError> {
     let mut lines = t.lines();
     let (Some(head), Some(row)) = (lines.next(), lines.next()) else { return Err(DataError::UnknownFormat) };
-    Ok(head.split('\t').map(|k| csv_text(k.to_string())).zip(row.split('\t')).map(|(k, v)| (k, vec![csv_text(v.to_string())])).collect())
+    let values = head.split('\t').map(|k| csv_text(k.to_string())).zip(row.split('\t')).map(|(k, v)| (k, vec![csv_text(v.to_string())])).collect();
+    Ok((values, lines.filter(|l| l.split('\t').any(|c| !c.is_empty())).count()))
 }
 
 /// Import comments and/or field values from XFDF, FDF, XML, CSV or tab-delimited text

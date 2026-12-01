@@ -253,6 +253,43 @@ fn note_rejected(doc: &mut pdfcraft_cos::Document, report: &pdfcraft_xfdf::Repor
     ));
 }
 
+/// The count and first five of `names`, escaped for showing.
+fn left_out_names(names: &[String]) -> crate::LeftOutNames {
+    crate::LeftOutNames { count: names.len(), shown: names.iter().take(5).map(|n| format!("\"{}\"", skipped_text(n))).collect() }
+}
+
+/// What an import did not take from the file, other than refused values and unread appearances,
+/// which have their own lines: one repair-log line.
+fn note_unread(doc: &mut pdfcraft_cos::Document, report: &pdfcraft_xfdf::Report) {
+    let mut parts = Vec::new();
+    if !report.unmatched.is_empty() {
+        parts.push(format!("values for fields this form doesn't have ({}): {}", report.unmatched.len(), listed_names(&report.unmatched)));
+    }
+    if report.extra_rows > 0 {
+        parts.push(format!("rows after the first, as a form holds one row ({})", report.extra_rows));
+    }
+    if report.off_page > 0 {
+        parts.push(format!("comments for pages this document doesn't have ({})", report.off_page));
+    }
+    if !parts.is_empty() {
+        doc.note_repair(format!("the import left out {}", parts.join("; ")));
+    }
+}
+
+/// The notice of a partial import, or `None` when the whole file was taken.
+fn left_out(file: &str, report: &pdfcraft_xfdf::Report) -> Option<crate::ImportLeftOut> {
+    let file = skipped_text(file);
+    let notice = crate::ImportLeftOut {
+        file: file.clone(),
+        refused: left_out_names(&report.rejected),
+        unmatched: left_out_names(&report.unmatched),
+        extra_rows: report.extra_rows,
+        off_page: report.off_page,
+        appearances: report.skipped.len(),
+    };
+    (notice != crate::ImportLeftOut { file, ..Default::default() }).then_some(notice)
+}
+
 /// At most this many characters of one skipped comment's description in the repair log.
 const SKIPPED_CHARS: usize = 200;
 
@@ -331,6 +368,8 @@ pub(crate) struct EditCtx {
     /// The stand-in fonts text edits drew with because the paragraph's own lacked letters of the
     /// new text, and which letters (see [`EditNotice::SubstituteFont`](crate::EditNotice)).
     pub(crate) substituted: Vec<(String, Vec<char>)>,
+    /// What the edit's data imports did not take, for [`EditNotice::ImportLeftOut`](crate::EditNotice).
+    pub(crate) import_left_out: Vec<crate::ImportLeftOut>,
 }
 
 impl EditCtx {
@@ -399,6 +438,7 @@ impl EditCtx {
             redaction_whole_pictures: Default::default(),
             prepared: None,
             substituted: Vec::new(),
+            import_left_out: Vec::new(),
         }
     }
 
@@ -1265,6 +1305,8 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
                             }
                             note_skipped(&mut data, &report);
                             note_rejected(&mut data, &report);
+                            note_unread(&mut data, &report);
+                            cx.import_left_out.extend(left_out(name, &report));
                             *doc = data;
                         }
                         Err(e) if bytes[..bytes.len().min(1024)].windows(5).any(|w| w == b"%PDF-") => match comment_source(bytes) {

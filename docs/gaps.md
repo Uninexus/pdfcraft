@@ -1,5 +1,6 @@
 # Where PdfCraft falls short of Acrobat Pro
 
+> **Last reviewed:** 2026-12-01 | **Last updated:** 2026-12-01 | **Change:** patch (a partial form data import says what it left out; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (Link Properties has Browse… for the PDF a link opens; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (Include comments and Include bookmarks find a phrase over 1,024 characters; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (the find bar, Replace with and bookmark renaming no longer cut long pastes at 1,024 characters; estimates unchanged)
