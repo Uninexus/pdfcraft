@@ -2518,11 +2518,16 @@ fn apply_frame_requests(app: &mut PdfCraftApp, ctx: &egui::Context, index: usize
                 app.copy_page_image(page, image);
             }
         }
-        Some(PageMenuAction::Paste(page, at)) => {
+        Some(PageMenuAction::Paste(Some((page, at)))) => {
             request_paste_at_page(app, ctx, index, page, at);
         }
-        Some(PageMenuAction::PasteComments(page, at)) => {
-            app.paste_comments(ctx, index, None, Some((page, at)));
+        // Between the pages there is no point to paste at: ask for the clipboard as Edit ▸ Paste does.
+        Some(PageMenuAction::Paste(None)) => {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+        }
+        // With no point the copies wait on the pointer for a click, as Edit ▸ Paste comments does.
+        Some(PageMenuAction::PasteComments(place)) => {
+            app.paste_comments(ctx, index, None, place);
         }
         // A quarter turn either way; the next pass makes the rotation one of the four and keeps the current page in
         // view.

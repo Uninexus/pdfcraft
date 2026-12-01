@@ -4805,6 +4805,83 @@ fn copied_comments_paste_into_another_document() {
     assert!(h.state().views[1].session.comments.paste.is_some());
 }
 
+/// The page menu opened between the pages has no point on a page: its Paste comments waits for a
+/// click and its Paste lands as Edit ▸ Paste does, neither at a page's corner (its origin).
+#[test]
+fn the_page_menu_between_pages_does_not_paste_at_a_page_corner() {
+    for layout in ["two-up", "continuous"] {
+        let mut app = crate::control::new_app();
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        let blank = pdfcraft_engine::Session::new().create_blank(300.0, 400.0, 2).unwrap();
+        app.open_bytes(&egui::Context::default(), "blank.pdf", None, blank.to_vec()).unwrap();
+        let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+            crate::support::install_runtime(&cc.egui_ctx);
+            app
+        });
+        h.run_steps(6);
+        h.state_mut().set_option(&egui::Context::default(), "layout", layout).unwrap();
+        h.run_steps(8);
+        h.state_mut().set_option(&egui::Context::default(), "zoom", "50").unwrap();
+        h.run_steps(8);
+        let id = h.state().views[0].id;
+        add_two_boxes_and_a_reply(&mut h);
+        h.state_mut().views[0].session.comments.select_only((0, 0));
+        assert!(h.execute("comment.copy"));
+        h.state_mut().views[0].session.comments.clear_selection();
+        h.run_steps(2);
+
+        let click = |h: &mut Harness<'static, PdfCraftApp>, pos: egui::Pos2, button: egui::PointerButton| {
+            h.hover_at(pos);
+            h.run_steps(1);
+            for pressed in [true, false] {
+                h.event(egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::NONE });
+                h.run_steps(1);
+            }
+            h.run_steps(4);
+        };
+        let first = h.state().views[0].page_screen_rect(0).expect("the first page is shown");
+        let second = h.state().views[0].page_screen_rect(1).expect("the second page is shown");
+        let gap = if layout == "two-up" {
+            egui::pos2((first.right() + second.left()) / 2.0, first.center().y)
+        } else {
+            egui::pos2(first.center().x, (first.bottom() + second.top()) / 2.0)
+        };
+        assert!(!first.contains(gap) && !second.contains(gap), "{layout}: {gap:?} is between {first:?} and {second:?}");
+        let count = |h: &Harness<'static, PdfCraftApp>| h.state().session.get(id).unwrap().info.annotations.len();
+        let before = count(&h);
+
+        click(&mut h, gap, egui::PointerButton::Secondary);
+        h.get_by_label("Paste comments").click();
+        h.run_steps(4);
+        assert_eq!(count(&h), before, "{layout}: nothing pasted without a place");
+        assert!(h.state().views[0].session.comments.paste.is_some(), "{layout}: the copies wait for one");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+        assert!(h.state().views[0].session.comments.paste.is_none(), "{layout}: Escape lets them go");
+
+        click(&mut h, gap, egui::PointerButton::Secondary);
+        h.get_by_label("Paste comments").click();
+        h.run_steps(4);
+        click(&mut h, second.center(), egui::PointerButton::Primary);
+        let doc = h.state().session.get(id).unwrap();
+        let pasted: Vec<_> = doc.info.annotations.iter().filter(|a| a.page == 1 && a.in_reply_to.is_none()).collect();
+        assert_eq!(pasted.len(), 1, "{layout}: on the page clicked");
+        let r = pasted[0].rect;
+        assert!(((r[0] + r[2]) / 2.0 - 150.0).abs() < 6.0 && ((r[1] + r[3]) / 2.0 - 200.0).abs() < 6.0, "{layout}: at the click, not {r:?}");
+
+        click(&mut h, gap, egui::PointerButton::Secondary);
+        h.get_by_role_and_label(egui::accesskit::Role::MenuItem, "Paste").click();
+        h.step();
+        h.event(egui::Event::PasteImage(std::sync::Arc::new(egui::ColorImage::filled([60, 40], egui::Color32::BLUE))));
+        h.run_steps(4);
+        let current = h.state().views[0].current();
+        let images = h.state().session.get(id).unwrap().page_images(current);
+        assert_eq!(images.len(), 1, "{layout}: pasted on the current page");
+        let r = images[0].rect;
+        assert!(r[0] > 0.0 && r[1] > 0.0 && r[2] < 300.0 && r[3] < 400.0, "{layout}: wholly on the page, not at its corner: {r:?}");
+    }
+}
+
 /// Connected lines (and polygons) finish from the right-click menu too, as other editors do;
 /// the menu also takes the last point back and cancels the drawing.
 #[test]
