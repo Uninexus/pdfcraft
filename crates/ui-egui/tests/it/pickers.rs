@@ -1114,12 +1114,69 @@ fn files_written_from_an_attachment_tab_stay_inside_the_chosen_folder() {
         let written = files_written(&h);
         assert_eq!(written.len(), 2, "{name}: two split parts, got {written:?}");
         assert!(written.iter().all(|p| p.parent() == Some(out.as_path())), "{name}: {written:?}");
-        // Extract writes page 1 under the name Split gave it.
+        // Extract writes page 1 under the name Split gave it, so it asks before replacing that.
         open_extract(&mut h, Extract { separate: true, ..Default::default() });
         confirm_extract(&mut h);
         h.answer(Picked::Paths(vec![out.clone()]));
+        press(&mut h, "Replace");
         assert!(support::shown_notice(&h).is_some(), "{name}: Extract reports what it wrote");
         assert_eq!(files_written(&h), written, "{name}");
         std::fs::remove_dir_all(dir.0.join("a")).unwrap();
+    }
+}
+
+/// Extracting pages as separate files into a folder that already holds one of the names asks
+/// first, naming it: Cancel writes nothing and deletes no pages, Replace does both.
+#[test]
+fn extract_as_separate_files_asks_before_replacing_a_file() {
+    let dir = std::path::PathBuf::from("/scripted/extract-replace");
+    let existing = dir.join("doc0 (page 2).pdf");
+    let mut h = rig(&[3], ScriptedFiles::held().with_file(&existing, b"mine".to_vec()));
+    for (answer, written, left) in [("Cancel", 0, 3), ("Replace", 2, 1)] {
+        h.state_mut().views[0].select_pages(&[0, 1]);
+        open_extract(&mut h, Extract { separate: true, delete: true, ..Default::default() });
+        confirm_extract(&mut h);
+        h.answer(Picked::Paths(vec![dir.clone()]));
+        assert!(h.files.written().is_empty(), "{answer}: nothing is written before the answer");
+        assert_eq!(h.files.file(&existing).as_deref(), Some(&b"mine"[..]));
+        assert!(h.query_by_label_contains("doc0 (page 2).pdf").is_some(), "{answer}: the file is named");
+        press(&mut h, answer);
+        assert_eq!(h.files.written().len(), written, "{answer}");
+        assert_eq!(pages(h.state(), 0), left, "{answer}");
+    }
+    assert_ne!(h.files.file(&existing).as_deref(), Some(&b"mine"[..]), "Replace replaced it");
+}
+
+/// Export all images and Export to Image into a folder that already holds their files ask first:
+/// Cancel writes nothing, Replace writes them again.
+#[test]
+fn image_exports_ask_before_replacing_files() {
+    let dir = std::path::PathBuf::from("/scripted/images-replace");
+    let mut png = Vec::new();
+    image::write_buffer_with_format(&mut std::io::Cursor::new(&mut png), &[200, 30, 30], 1, 1, image::ColorType::Rgb8, image::ImageFormat::Png)
+        .unwrap();
+    let pdf = pdfcraft_engine::Session::new().create_from_images(&[("p.png".into(), png)]).unwrap().to_vec();
+    for command in ["export.all_images", "export.image"] {
+        let mut h = harness(&[]);
+        let ctx = h.ctx.clone();
+        h.state_mut().open_bytes(&ctx, "scan.pdf", None, pdf.clone()).unwrap();
+        h.steps(2);
+        let export = |h: &mut Rig| {
+            assert!(h.execute(command));
+            h.steps(2);
+            press(h, "Export");
+            h.answer(Picked::Paths(vec![dir.clone()]));
+            h.steps(3);
+        };
+        export(&mut h);
+        let first = h.files.written().len();
+        assert!(first > 0, "{command}: an empty folder is written without a question");
+        for (answer, total) in [("Cancel", first), ("Replace", 2 * first)] {
+            export(&mut h);
+            assert_eq!(h.files.written().len(), first, "{command}, {answer}: nothing is written before the answer");
+            press(&mut h, answer);
+            h.steps(3);
+            assert_eq!(h.files.written().len(), total, "{command}, {answer}");
+        }
     }
 }

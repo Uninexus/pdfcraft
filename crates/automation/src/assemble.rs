@@ -1,6 +1,6 @@
 use super::error::{Result, ToolError, failed};
 use super::json::{Args, one_based, summary};
-use super::paths::{Written, child, read_input, read_input_bytes, unused, write_atomic};
+use super::paths::{Written, child, read_input, read_input_bytes, refuse_existing, unused, write_atomic};
 use super::{Arc, Automation, CombineSource, Edit, Path, PathBuf, Value, json};
 
 /// The most pages `page_boxes` lists in one call.
@@ -425,6 +425,8 @@ impl Automation {
         let Some(&first) = pages.first() else { return Ok(Vec::new()) };
         let mut first_bytes = Some(self.session.extract(id, &[first]).map_err(failed)?);
         let dir = self.resolve(out_dir, true)?;
+        let target = |p: usize| child(&dir, &format!("{stem}-page{}.pdf", p.saturating_add(1)));
+        refuse_existing(&pages.iter().map(|&p| target(p)).collect::<Vec<_>>())?;
         Written::within(&dir, |written| {
             let mut files = Vec::new();
             for &p in pages {
@@ -432,7 +434,7 @@ impl Automation {
                     Some(bytes) => bytes,
                     None => self.session.extract(id, &[p]).map_err(failed)?,
                 };
-                let path = child(&dir, &format!("{stem}-page{}.pdf", p.saturating_add(1)));
+                let path = target(p);
                 written.write(&path, &bytes)?;
                 files.push(path.to_string_lossy().into_owned());
             }
@@ -592,10 +594,12 @@ impl Automation {
             _ => titles.clone(),
         };
         let dir = self.resolve(a.str("out_dir")?, true)?;
-        Written::within(&dir, |written| {
-            let mut files = Vec::new();
-            let mut used = std::collections::HashSet::new();
-            for (i, (first, last, bytes)) in parts.iter().enumerate() {
+        // Every part is named before any is written, so a name already in the folder stops the call.
+        let mut used = std::collections::HashSet::new();
+        let paths: Vec<_> = parts
+            .iter()
+            .enumerate()
+            .map(|(i, (first, last, _))| {
                 let safe = |t: &str| t.chars().map(|c| if c.is_alphanumeric() || " -_.,()".contains(c) { c } else { '_' }).collect::<String>();
                 let title = titles.iter().find(|t| t.0 + 1 == *first).map(|t| t.1.as_str());
                 let mut base = match title {
@@ -624,8 +628,14 @@ impl Automation {
                     n += 1;
                     unique = format!("{base}-{n}.pdf");
                 }
-                let path = child(&dir, &unique);
-                written.write(&path, bytes)?;
+                child(&dir, &unique)
+            })
+            .collect();
+        refuse_existing(&paths)?;
+        Written::within(&dir, |written| {
+            let mut files = Vec::new();
+            for (path, (first, last, bytes)) in paths.iter().zip(&parts) {
+                written.write(path, bytes)?;
                 files.push(json!({ "path": path.to_string_lossy(), "first_page": first, "last_page": last }));
             }
             Ok(json!({ "files": files }))

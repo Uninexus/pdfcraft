@@ -175,16 +175,17 @@ fn a_bad_template_is_refused_and_writes_nothing() {
 }
 
 #[test]
-fn a_file_with_a_parts_name_is_replaced() {
+fn a_file_with_a_parts_name_is_not_replaced() {
     let dir = tempfile::tempdir().unwrap();
     let (mut a, id) = open(dir.path(), 2);
     std::fs::create_dir(dir.path().join("parts")).unwrap();
     std::fs::write(dir.path().join("parts/keep.pdf"), b"old").unwrap();
     std::fs::write(dir.path().join("parts/other.pdf"), b"untouched").unwrap();
-    call(&mut a, "doc_split", json!({ "doc": id, "every": 1, "out_dir": "parts", "name_template": "keep" }));
-    // The first part took the name of the file that was there; the second got -2 beside it.
-    assert!(std::fs::read(dir.path().join("parts/keep.pdf")).unwrap().starts_with(b"%PDF"));
-    assert!(dir.path().join("parts/keep-2.pdf").exists());
+    let args = json!({ "doc": id, "every": 1, "out_dir": "parts", "name_template": "keep" });
+    let error = a.call("doc_split", &args).expect_err("the first part's name is taken").to_string();
+    assert!(error.ends_with("nothing was written: keep.pdf"), "{error}");
+    assert_eq!(std::fs::read(dir.path().join("parts/keep.pdf")).unwrap(), b"old");
+    assert!(!dir.path().join("parts/keep-2.pdf").exists(), "no other part is written either");
     assert_eq!(std::fs::read(dir.path().join("parts/other.pdf")).unwrap(), b"untouched");
 }
 

@@ -29,7 +29,17 @@ pub(crate) struct OpenPrompts {
     pub(crate) lock_signatures: Option<DialogId>,
     /// The confirmation question before deleting pages.
     pub(crate) delete_pages: Option<DialogId>,
+    /// The questions about replacing files in a chosen folder, each with the write that Replace runs.
+    replace_files: Vec<(DialogId, ReplaceWrite)>,
+    /// Tells those questions apart.
+    replace_asked: u64,
 }
+
+/// The write waiting for the answer to "Replace existing files?".
+type ReplaceWrite = Box<dyn FnOnce(&mut PdfCraftApp, &egui::Context)>;
+
+/// The most file names "Replace existing files?" lists before counting the rest.
+const NAMES_LISTED: usize = 10;
 
 /// `name` cut to at most `max` characters by replacing its middle with "…", keeping the start and
 /// the end, where the extension and version suffixes sit. Counts `char`s, so it never splits one.
@@ -187,10 +197,59 @@ impl PdfCraftApp {
         self.prompts.delete_pages = Some(self.dialogs.open(prompt));
     }
 
+    /// Ask before replacing the files `names` already in `dir`, as Save As asks: Replace runs
+    /// `write`; anything else writes nothing. For files written into a folder under names the
+    /// user did not type, which no save dialog has confirmed.
+    pub(crate) fn ask_replace_files(
+        &mut self,
+        names: &[String],
+        dir: &std::path::Path,
+        write: impl FnOnce(&mut PdfCraftApp, &egui::Context) + 'static,
+    ) {
+        let dir = craft_i18n::ltr(&dir.display().to_string());
+        let message = if names.len() == 1 {
+            crate::i18n::fmt(tl!("A file of this name is already in {dir}. Replace it?"), &[("dir", &dir)])
+        } else {
+            crate::i18n::fmt(tl!("{n} files of these names are already in {dir}. Replace them?"), &[("n", &names.len().to_string()), ("dir", &dir)])
+        };
+        let mut listed: Vec<String> = names.iter().take(NAMES_LISTED).map(|name| shorten_middle(name, 80)).collect();
+        if names.len() > listed.len() {
+            listed.push(crate::i18n::fmt(tl!("and {n} more"), &[("n", &(names.len() - listed.len()).to_string())]));
+        }
+        self.prompts.replace_asked = self.prompts.replace_asked.wrapping_add(1);
+        let prompt = StandardPrompt::custom(message)
+            .title(tl!("Replace existing files?"))
+            .lines(listed.into_iter().map(Into::into))
+            .button(PromptChoice::Proceed, tl!("Replace"))
+            .button(PromptChoice::Cancel, tl!("Cancel"))
+            .default_choice(PromptChoice::Cancel)
+            .instance(("replace-files", self.prompts.replace_asked));
+        let dialog = crate::dialogs::host::open(self, prompt);
+        self.prompts.replace_files.push((dialog, Box::new(write)));
+    }
+
+    /// Runs or drops each answered "Replace existing files?" question.
+    fn replace_files_pass(&mut self, ctx: &egui::Context) {
+        let mut at = 0;
+        while let Some(dialog) = self.prompts.replace_files.get(at).map(|(dialog, _)| *dialog) {
+            let Some(go) = proceeded(self.dialogs.take_by_id::<StandardPrompt>(dialog)) else {
+                at += 1;
+                continue;
+            };
+            let (_, write) = self.prompts.replace_files.remove(at);
+            if go {
+                write(self, ctx);
+            } else {
+                self.notify_tr("Nothing was written.");
+            }
+        }
+    }
+
     /// One pass over the document prompts: takes each open prompt's answer, cancels a prompt whose question is
     /// gone, then opens the prompts that are pending. An answer is taken once, so a second pass in a frame
     /// applies nothing twice.
     pub(crate) fn prompts_pass(&mut self, ctx: &egui::Context) {
+        self.replace_files_pass(ctx);
         if let Some((dialog, doc)) = self.prompts.full_screen {
             if let Some(allow) = proceeded(self.dialogs.take_by_id::<StandardPrompt>(dialog)) {
                 self.prompts.full_screen = None;
