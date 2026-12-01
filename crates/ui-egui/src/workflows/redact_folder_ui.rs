@@ -96,7 +96,9 @@ fn params(fields: &DialogFields) -> Vec<Param> {
         Param::new("case", tl!("Case-sensitive"), ParamKind::bool(false)).visible_when("mode", "words"),
         Param::new("whole", tl!("Whole words only"), ParamKind::bool(false)).visible_when("mode", "words"),
         Param::new("pattern", tl!("Pattern"), ParamKind::choice(patterns, Some(RedactPattern::Ssn.id().to_string()))).visible_when("mode", "pattern"),
-        Param::new("regex", tl!("Regular expression"), ParamKind::text("")).visible_when("mode", "regex"),
+        // Without a limit of its own the box keeps the first 1,024 characters of a paste; whole, a
+        // too-long expression is refused.
+        Param::new("regex", tl!("Regular expression"), ParamKind::text("")).max_chars(usize::MAX).visible_when("mode", "regex"),
         keep("keep_first", tl!("Keep first characters readable")),
         keep("keep_last", tl!("Keep last characters readable")),
         Param::read_only_text(
