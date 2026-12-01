@@ -424,6 +424,10 @@ pub(crate) struct EditCtx {
     pub(crate) substituted: Vec<(String, Vec<char>)>,
     /// What the edit's data imports did not take, for [`EditNotice::ImportLeftOut`](crate::EditNotice).
     pub(crate) import_left_out: Vec<crate::ImportLeftOut>,
+    /// What a field rename rewrote in the document's scripts (`None`: no rename this edit):
+    /// how many it rewrote to use the new name, and how many read a name it builds at run
+    /// time and so it couldn't check.
+    pub(crate) last_rename: Option<pdfcraft_forms::RenameReport>,
 }
 
 impl EditCtx {
@@ -494,6 +498,7 @@ impl EditCtx {
             prepared: None,
             substituted: Vec::new(),
             import_left_out: Vec::new(),
+            last_rename: None,
         }
     }
 
@@ -771,6 +776,18 @@ fn add_picture_stamp(doc: &mut pdfcraft_cos::Document, cx: &mut EditCtx, stamp: 
     let index = pdfcraft_annot::add_annotation(doc, &new, &cx.meta())?;
     pdfcraft_annot::orient_image_stamp(doc, page, index, rotation)?;
     Ok(())
+}
+
+/// Add a field rename's report to the edit's accumulated report. A batch renames several
+/// fields in one edit, so the result covers every field, as `formulas_updated` does.
+fn accumulate_rename_report(cx: &mut EditCtx, report: pdfcraft_forms::RenameReport) {
+    match cx.last_rename.as_mut() {
+        Some(r) => {
+            r.scripts_updated += report.scripts_updated;
+            r.built_names += report.built_names;
+        }
+        None => cx.last_rename = Some(report),
+    }
 }
 
 /// Perform an edit on a working copy (the caller discards it on error).
@@ -1109,7 +1126,8 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             invalidate_form_script_snapshot(cx);
         }
         Edit::SetFieldProps { name, props } => {
-            pdfcraft_forms::set_props(doc, name, props)?;
+            let (_, report) = pdfcraft_forms::set_props_report(doc, name, props)?;
+            accumulate_rename_report(cx, report);
             invalidate_form_script_snapshot(cx);
         }
         Edit::DuplicateField { name, pages } => {
