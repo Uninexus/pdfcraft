@@ -1356,9 +1356,16 @@ impl Document {
         crate::linearization::report(&self.saved_bytes())
     }
 
-    /// Notes about damage repaired while opening (Document Properties ▸ Advanced, notices).
+    /// Notes about damage repaired while opening, and about what edits and imports changed or
+    /// left out (Document Properties ▸ Advanced).
     pub fn repair_log(&self) -> Vec<String> {
         self.editor.as_ref().map(|e| e.cos.repair_log().to_vec()).unwrap_or_default()
+    }
+
+    /// Whether the repair log holds anything besides imports' notes: what the viewer's "damaged
+    /// and has been repaired" notice stands for.
+    pub fn was_repaired(&self) -> bool {
+        self.editor.as_ref().is_some_and(|e| e.cos.repair_log().iter().any(|l| !crate::edit::is_import_note(l)))
     }
 
     /// Objects of the file that could not be read and read as null, one line each (see
