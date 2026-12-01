@@ -113,6 +113,50 @@ fn the_dialog_refuses_a_word_list_over_the_limits() {
     }
 }
 
+/// A long paste reaches the folder dialog whole, so it is refused or searched for as written,
+/// never a first part of it over a whole folder.
+#[test]
+fn the_dialog_never_takes_part_of_a_long_paste() {
+    let jobs = Arc::new(ManualJobs::new());
+    let files = Arc::new(ScriptedFiles::answering([]));
+    let app = crate::support::test_app(crate::support::host_with(jobs, files));
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = app;
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app
+    });
+    h.run_steps(4);
+    assert!(h.execute("redact.folder"));
+    h.run_steps(3);
+    let paste = |h: &mut Harness<'static, pdfcraft_ui_egui::PdfCraftApp>, role: Role, name: &str, key: &str, text: &str| {
+        h.get_by_role_and_label(role, name).click();
+        h.run_steps(3);
+        h.event(egui::Event::Paste(text.to_owned()));
+        h.run_steps(3);
+        let dialog = h.state_mut().dialogs.get_mut_by_id::<HostedParamDialog>(dialog_id("redact.folder")).expect("open");
+        assert_eq!(dialog.fields().text(key).map(str::len), Some(text.len()), "the {key} box holds the whole paste");
+    };
+    let list: String = (0..1500)
+        .map(|i| {
+            format!(
+                "word{i}
+"
+            )
+        })
+        .collect();
+    paste(&mut h, Role::MultilineTextInput, "Words or phrases, one per line", "words", &list);
+    h.get_by_label_contains("The list has 1500 different words");
+    let dialog = h.state_mut().dialogs.get_mut_by_id::<HostedParamDialog>(dialog_id("redact.folder")).expect("open");
+    dialog.set_field("mode", FieldValue::Text("regex".into()));
+    h.run_steps(3);
+    // Cut at 1,024 characters this would be accepted, and miss "Ada" in every file.
+    let expression = format!("beta{}|Ada", "|x".repeat(600));
+    paste(&mut h, Role::TextInput, "Regular expression", "regex", &expression);
+    assert!(h.get_by_role_and_label(Role::Button, "Choose folders").accesskit_node().is_disabled());
+    h.get_by_label_contains("at most 1024 are allowed");
+}
+
 /// A folder run can leave the last digits of each match readable; a file where that leaves every
 /// match readable gets no copy, and the notice and the report say so.
 #[test]

@@ -233,8 +233,11 @@ fn search_rows(ui: &mut Ui, d: &mut SearchDraft, import: &mut bool, export: &mut
     FieldGroup::new(tl!("Find text and redact")).show(ui, |ui, _| {
         RadioGroup::new(tl!("Search for"), Bind::bound(&mut d.mode)).show(ui, |ui, _| {
             Radio::new(SearchMode::Phrase).label(tl!("Single word or phrase")).show(ui);
+            // No limit on what is searched for: a single-line box would otherwise keep only the first
+            // 1,024 characters of a paste, and the rest would stay readable.
             TextField::new(tl!("Text to find"), Bind::bound(&mut d.text))
                 .placeholder(tl!("Text to find"))
+                .limit(None)
                 .enabled(mode == SearchMode::Phrase)
                 .show(ui);
             Radio::new(SearchMode::Words).label(tl!("Multiple words or phrases")).show(ui);
@@ -261,8 +264,10 @@ fn search_rows(ui: &mut Ui, d: &mut SearchDraft, import: &mut bool, export: &mut
                 }
             });
             Radio::new(SearchMode::Regex).label(tl!("Pattern (regular expression)")).show(ui);
+            // No limit, so the engine sees a too-long expression whole and refuses it.
             TextField::new(tl!("Regular expression"), Bind::bound(&mut d.regex))
                 .placeholder(tl!("Regular expression"))
+                .limit(None)
                 .enabled(mode == SearchMode::Regex)
                 .show(ui);
             Field::new(tl!("Check digits")).enabled(mode == SearchMode::Regex).show(ui, |ui, _| {

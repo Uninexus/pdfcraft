@@ -854,6 +854,62 @@ fn redaction_search_can_match_case_and_whole_words() {
     assert_eq!((marks(&h), h.state().redact_search.found), (2, Some(2)));
 }
 
+/// A long paste reaches the search whole: a box that kept only its first part would mark that part
+/// and report success, leaving the rest readable.
+#[test]
+fn a_long_paste_is_never_searched_for_in_part() {
+    let memo = pdfcraft_engine::Session::new().create_from_text("memo", "Ada and beta").unwrap().to_vec();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        {
+            let mut app = crate::control::new_app();
+            app.set_option(&egui::Context::default(), "language", "en").unwrap();
+            app.open_bytes(&egui::Context::default(), "memo.pdf", None, memo.clone()).unwrap();
+            app
+        }
+    });
+    h.run_steps(4);
+    h.execute("redact.search");
+    h.run_steps(3);
+    let paste = |h: &mut Harness<'static, PdfCraftApp>, role: Role, name: &str, text: &str| {
+        h.get_by_role_and_label(role, name).click();
+        h.run_steps(3);
+        h.event(egui::Event::Paste(text.to_owned()));
+        h.run_steps(3);
+    };
+    // The first 1,024 characters would find "Ada"; the whole phrase is not on the page.
+    let phrase = format!("Ada{}absent", " ".repeat(1100));
+    paste(&mut h, Role::TextInput, "Text to find", &phrase);
+    assert_eq!(h.state().redact_search.text.len(), phrase.len(), "the phrase box holds the whole paste");
+    h.get_by_label("Mark all").click();
+    h.run_steps(3);
+    assert_eq!((marks(&h), h.state().redact_search.found), (0, Some(0)));
+    // Cut at 1,024 characters this would be accepted, and mark "beta" but not "Ada".
+    let expression = format!("beta{}|Ada", "|x".repeat(600));
+    h.state_mut().redact_search.mode = pdfcraft_ui_egui::RedactSearchMode::Regex;
+    h.run_steps(3);
+    paste(&mut h, Role::TextInput, "Regular expression", &expression);
+    assert_eq!(h.state().redact_search.regex.len(), expression.len(), "the expression box holds the whole paste");
+    h.get_by_label("Mark all").click();
+    h.run_steps(3);
+    assert_eq!(marks(&h), 0);
+    h.get_by_label_contains("at most 1024 are allowed");
+    // The word list box holds a long list whole, so the engine's limit sees every entry.
+    let list: String = (0..1500)
+        .map(|i| {
+            format!(
+                "word{i}
+"
+            )
+        })
+        .collect();
+    h.state_mut().redact_search.mode = pdfcraft_ui_egui::RedactSearchMode::Words;
+    h.run_steps(3);
+    paste(&mut h, Role::MultilineTextInput, "Words or phrases to redact", &list);
+    assert_eq!(h.state().redact_search.words, list);
+    h.get_by_label_contains("The list has 1500 different words");
+}
+
 #[test]
 fn removing_hidden_information_and_sanitizing() {
     let mut h = harness();
