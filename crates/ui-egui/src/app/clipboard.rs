@@ -397,6 +397,7 @@ impl PdfCraftApp {
                 view.session.comments.clear_selection();
                 let outlines = pdfcraft_engine::comment_outlines(&xfdf);
                 // PLAN: assumed `comments::PastePlacement { xfdf, bounds, count, outlines }` (pdf-comments-w8)
+                view.session.comments.picture = None;
                 view.session.comments.paste = Some(comments::PastePlacement { xfdf, bounds, count, outlines });
                 self.notify_tr("Click where the copied comments go; Escape lets them go");
                 true

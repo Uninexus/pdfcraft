@@ -203,9 +203,10 @@ pub(crate) struct ToolFinish {
     delete_content: bool,
 }
 
-/// Whether copied comments hang on the pointer: they take the next click whatever tool is on.
-fn placing(session: &PageSession) -> bool {
-    session.comments.paste.is_some()
+/// Whether copied comments hang on the pointer, or a picture waits for its place: they take the next click whatever
+/// tool is on.
+pub(crate) fn placing(session: &PageSession) -> bool {
+    session.comments.paste.is_some() || session.comments.picture.is_some()
 }
 
 /// The tool the pages see: the Select tool while copied comments hang on the pointer, until the bundle is placed or
@@ -299,7 +300,7 @@ pub(crate) fn page_tool<'a>(
     let content_delete = tool == QuickTool::Select && session.content.selected.is_some() && session.content.draft.is_none();
     let arm = match tool {
         // Prepare a form under the Select tool: the selection rectangle and the moves of fields are Prepare's.
-        QuickTool::Select if cx.preparing => {
+        QuickTool::Select if cx.preparing && session.comments.picture.is_none() => {
             Arm::Area(Box::new(PrepareTool::new(None, cx.can_modify, cx.form, &mut session.prepare, &session.placed, cx.info, xforms)))
         }
         QuickTool::Select | QuickTool::ColumnSelect | QuickTool::Comment(_) | QuickTool::Redact => {
@@ -336,6 +337,7 @@ pub(crate) fn page_tool<'a>(
                         .image_aspect(aspect)
                         .settings(tool, cx.comment_prefs, cx.allowed, cx.doc.comments_hidden())
                         .outcome(&mut session.pending_edit, &mut view.notice)
+                        .picture(&mut view.picture)
                         .marker(session.note_marker.as_mut().map(|marker| &mut marker.keys));
                     let annotate = match snap {
                         Some(snap) => annotate.caret_snap(snap),

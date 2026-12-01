@@ -126,6 +126,8 @@ pub struct CommentView {
     /// Copied comments hanging on the pointer as one bundle: a click puts their centre there, on the
     /// page clicked; Escape or a right-click lets them go.
     pub paste: Option<PastePlacement>,
+    /// A picture waiting for the user to say where it goes as a comment.
+    pub(crate) picture: Option<crate::tools::image_comment::PendingPicture>,
     /// Copy the selected comments (set by the menus; the app has the clipboard).
     pub copy_request: bool,
     /// Text for the clipboard, set by the Comments panel's Copy Text; the side panel's pass puts it there.

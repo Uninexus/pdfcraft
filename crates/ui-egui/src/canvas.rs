@@ -1066,7 +1066,7 @@ fn page_parts_of(ui: &mut egui::Ui, body: &PageBody<'_>, session: &mut PageSessi
     let mut parts = Vec::new();
     // Copied comments hanging on the pointer take the next click anywhere on a page, even over an
     // existing comment, link or field, so no page part may steal it from the paste tool.
-    if cx.veiled || session.comments.paste.is_some() {
+    if cx.veiled || page_tools::placing(session) {
         return parts;
     }
     if cx.editing_content {
@@ -1893,6 +1893,8 @@ fn pages_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mut egui::Ui) 
     if close_requested_tab(ui.ctx(), app, index) {
         return None;
     }
+    // Before the pages take this pass's input.
+    app.settle_pending_pictures();
     let doc_id = app.views.get(index)?.id;
     let doc = app.session.get(doc_id)?;
     // PLAN: the print preview is the dialog's own `Thumbnails<PrintPage>` store (pdf-canvas-w10 note 2); no view keeps
@@ -2198,7 +2200,8 @@ fn pages_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mut egui::Ui) 
         view.view.step(forward);
     }
     text_caret::move_caret(view, info, rect, ui.ctx());
-    let marking = note_marker::Placed::by(chosen).filter(|_| {
+    let waiting = view.session.comments.picture.is_some().then_some(note_marker::Placed::Picture);
+    let marking = waiting.or_else(|| note_marker::Placed::by(chosen)).filter(|_| {
         allowed
             && unobstructed
             && view.session.comments.composer.is_none()
@@ -2535,6 +2538,7 @@ fn apply_frame_requests(app: &mut PdfCraftApp, ctx: &egui::Context, index: usize
             app.open_print();
         }
         Some(PageMenuAction::SelectTool) => {
+            app.drop_pending_pictures();
             app.quick_tool = QuickTool::Select;
         }
         Some(PageMenuAction::HandTool) => {
@@ -2622,6 +2626,9 @@ fn apply_frame_requests(app: &mut PdfCraftApp, ctx: &egui::Context, index: usize
     let copy_comments = std::mem::take(&mut app.views[index].session.comments.copy_request);
     if copy_comments {
         app.execute(ctx, "comment.copy");
+    }
+    if let Some(picture) = app.views[index].session.comments.picture.take_if(|p| p.at.is_some()) {
+        app.place_pending_picture(ctx, index, picture);
     }
     if let Some(at) = app.views[index].session.comments.paste_request.take() {
         app.paste_comments(ctx, index, None, Some(at));

@@ -2334,3 +2334,30 @@ fn the_recovery_interval_is_set_and_remembered() {
     fresh.apply_settings(&saved);
     assert_eq!(fresh.autosave_minutes, 10);
 }
+
+/// `ui.command` for an image comment says what it waits for, and `ui.state` reports the picture
+/// until it has its place.
+#[test]
+fn an_image_comment_command_says_it_is_waiting() {
+    use craft::platform::clipboard::ClipboardImage;
+
+    let clipboard =
+        crate::support::RecordingClipboard::holding_image(ClipboardImage { width: 30, height: 10, rgba: [200u8, 30, 30, 255].repeat(30 * 10) });
+    let (mut h, c) = harness_on(crate::support::app_with_clipboard(clipboard), 1, 1400.0, 1.0);
+    let reply = ok(&mut h, &c, "ui.command", json!({"id": "comment.image_clipboard"}));
+    assert_eq!(reply["pending"], true, "{reply}");
+    assert_eq!(reply["waiting_for"], "place", "{reply}");
+    h.run_steps(6);
+    assert_eq!(reported(&mut h, &c, &["active", "picture_waiting_for_place"]), true);
+    ok(&mut h, &c, "ui.key", json!({"key": "Enter"}));
+    h.run_steps(8);
+    assert_eq!(reported(&mut h, &c, &["active", "picture_waiting_for_place"]), false);
+    assert_eq!(reported(&mut h, &c, &["documents"])[0]["dirty"], true, "Enter placed it");
+
+    // A file is asked for first.
+    let files = Arc::new(ScriptedFiles::answering([]));
+    let (mut h, c) = harness_with_files(1, files);
+    let reply = ok(&mut h, &c, "ui.command", json!({"id": "comment.image"}));
+    assert_eq!(reply["pending"], true, "{reply}");
+    assert_eq!(reply["waiting_for"], "file", "{reply}");
+}

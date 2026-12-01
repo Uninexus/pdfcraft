@@ -2,7 +2,7 @@
 
 use crate::support::AppHarness as _;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use pdfcraft_ui_egui::QuickTool;
 
 #[test]
@@ -294,6 +294,9 @@ fn an_image_from_a_file_or_the_clipboard_becomes_a_selected_comment() {
     for (n, command) in ["comment.image_clipboard", "comment.image"].into_iter().enumerate() {
         assert!(h.execute(command), "{command}");
         h.run_steps(5);
+        // The picture waits for its place; Enter takes the page's middle.
+        h.key_press(egui::Key::Enter);
+        h.run_steps(5);
         let placed = stamps(&h);
         assert_eq!(placed.len(), n + 1, "{command}");
         let (dx, dy, shape) = placed[n];
@@ -332,6 +335,8 @@ fn an_image_comment_is_scrolled_into_view() {
     h.state_mut().set_option(&egui::Context::default(), "zoom", "300").unwrap();
     h.run_steps(6);
     assert!(h.execute("comment.image_clipboard"));
+    h.run_steps(12);
+    h.key_press(egui::Key::Enter);
     h.run_steps(12);
     let view = h.state().views[0].viewport_rect();
     let page = h.state().views[0].page_screen_rect(0).expect("the page is shown");
@@ -485,5 +490,328 @@ fn the_menu_key_between_pages_puts_an_image_comment_on_the_current_page() {
             egui::pos2(page.left() + page.width() * (a.rect[0] + a.rect[2]) / 600.0, page.bottom() - page.height() * (a.rect[1] + a.rect[3]) / 800.0);
         assert!(shown.contains(at), "{layout}: on the part on screen {shown:?}, not {at:?}");
         assert!((at - shown.center()).length() < shown.size().min_elem() / 4.0, "{layout}: towards its middle, {shown:?}, not {at:?}");
+    }
+}
+
+/// The command, as the Add comments rows run it, lets the user choose the place: a click on any
+/// page shown, or the marker moved by the arrows. Escape, a right-click and a click between pages
+/// add nothing. The page menu between pages has no place for "Add comment" either.
+#[test]
+fn an_image_comment_from_the_command_goes_where_the_user_chooses() {
+    use craft::platform::clipboard::ClipboardImage;
+
+    for layout in ["two-up", "continuous"] {
+        let clipboard =
+            crate::support::RecordingClipboard::holding_image(ClipboardImage { width: 30, height: 10, rgba: [200u8, 30, 30, 255].repeat(30 * 10) });
+        let mut app = crate::support::app_with_clipboard(clipboard);
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        let blank = pdfcraft_engine::Session::new().create_blank(300.0, 400.0, 2).unwrap();
+        app.open_bytes(&egui::Context::default(), "blank.pdf", None, blank.to_vec()).unwrap();
+        let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+            crate::support::install_runtime(&cc.egui_ctx);
+            app
+        });
+        h.run_steps(6);
+        h.state_mut().set_option(&egui::Context::default(), "layout", layout).unwrap();
+        h.run_steps(8);
+        h.state_mut().set_option(&egui::Context::default(), "zoom", "50").unwrap();
+        h.run_steps(8);
+
+        // Each comment's page and its middle in user space.
+        let comments = |h: &Harness<'static, pdfcraft_ui_egui::PdfCraftApp>| {
+            let s = h.state();
+            let doc = s.session.get(s.views[0].id).unwrap();
+            doc.info.annotations.iter().map(|a| (a.page, (a.rect[0] + a.rect[2]) / 2.0, (a.rect[1] + a.rect[3]) / 2.0)).collect::<Vec<_>>()
+        };
+        let click = |h: &mut Harness<'static, pdfcraft_ui_egui::PdfCraftApp>, pos: egui::Pos2, button: egui::PointerButton| {
+            h.hover_at(pos);
+            h.run_steps(1);
+            for pressed in [true, false] {
+                h.event(egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::NONE });
+                h.run_steps(1);
+            }
+            h.run_steps(4);
+        };
+        let choose = |h: &mut Harness<'static, pdfcraft_ui_egui::PdfCraftApp>| {
+            assert!(h.execute("comment.image_clipboard"));
+            h.run_steps(8);
+            assert!(comments(h).is_empty(), "the picture waits for its place");
+        };
+        let first = h.state().views[0].page_screen_rect(0).expect("the first page is shown");
+        let second = h.state().views[0].page_screen_rect(1).expect("the second page is shown");
+        let gap = if layout == "two-up" {
+            egui::pos2((first.right() + second.left()) / 2.0, first.center().y)
+        } else {
+            egui::pos2(first.center().x, (first.bottom() + second.top()) / 2.0)
+        };
+        assert!(!first.contains(gap) && !second.contains(gap), "{layout}: {gap:?} is between {first:?} and {second:?}");
+        let on_second = egui::pos2(second.left() + second.width() * 0.25, second.top() + second.height() * 0.2);
+        assert!(h.state().views[0].viewport_rect().contains(on_second), "{layout}: {on_second:?} is on screen");
+
+        choose(&mut h);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+        click(&mut h, on_second, egui::PointerButton::Primary);
+        assert!(comments(&h).is_empty(), "{layout}: Escape let the picture go");
+
+        choose(&mut h);
+        click(&mut h, on_second, egui::PointerButton::Secondary);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+        click(&mut h, on_second, egui::PointerButton::Primary);
+        assert!(comments(&h).is_empty(), "{layout}: a right-click let the picture go");
+
+        choose(&mut h);
+        click(&mut h, gap, egui::PointerButton::Primary);
+        assert!(comments(&h).is_empty(), "{layout}: there is no page between the pages");
+        click(&mut h, on_second, egui::PointerButton::Primary);
+        let placed = comments(&h);
+        assert_eq!(placed.len(), 1, "{layout}: the click placed it");
+        let (page, x, y) = placed[0];
+        assert_eq!(page, 1, "{layout}: on the page clicked, which was not the current one");
+        assert!((x - 75.0).abs() < 6.0 && (y - 320.0).abs() < 6.0, "{layout}: centred on the click, not at ({x}, {y})");
+        h.key_press(egui::Key::Delete);
+        h.run_steps(5);
+        assert!(comments(&h).is_empty(), "{layout}: it was selected");
+
+        // By keys alone: the marker starts at the current page's middle and the arrows move it.
+        choose(&mut h);
+        let page = h.state().views[0].current();
+        let start = h.state().views[0].note_marker_screen_pos().expect("a marker shows where Enter would put it");
+        for _ in 0..3 {
+            h.key_press(egui::Key::ArrowRight);
+            h.run_steps(2);
+        }
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowDown);
+        h.run_steps(2);
+        let moved = h.state().views[0].note_marker_screen_pos().expect("the marker");
+        assert!(moved.x > start.x && moved.y > start.y, "{layout}: the arrows move it: {start:?} to {moved:?}");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(6);
+        let placed = comments(&h);
+        assert_eq!(placed.len(), 1, "{layout}: Enter placed it");
+        let (on, x, y) = placed[0];
+        assert_eq!(on, page, "{layout}: on the marker's page");
+        assert!(x > 155.0 && y < 195.0, "{layout}: right of and below the page's middle, not at ({x}, {y})");
+        assert!(h.state().views[0].note_marker_screen_pos().is_none(), "{layout}: the marker is gone");
+
+        // The comments just added are in the way of nothing between the pages.
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+        let first = h.state().views[0].page_screen_rect(0).expect("the first page");
+        let second = h.state().views[0].page_screen_rect(1).expect("the second page");
+        let gap = if layout == "two-up" {
+            egui::pos2((first.right() + second.left()) / 2.0, first.center().y)
+        } else {
+            egui::pos2(first.center().x, (first.bottom() + second.top()) / 2.0)
+        };
+        click(&mut h, gap, egui::PointerButton::Secondary);
+        assert!(h.get_by_label("Add comment").accesskit_node().is_disabled(), "{layout}: no place for a comment between pages");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+        click(&mut h, first.left_top() + egui::vec2(20.0, 20.0), egui::PointerButton::Secondary);
+        assert!(!h.get_by_label("Add comment").accesskit_node().is_disabled(), "{layout}: on a page there is");
+    }
+}
+
+/// The Add comments row itself: the page view takes the keys from the row, so Enter places the
+/// picture at once and Escape lets it go.
+#[test]
+fn the_add_comments_picture_row_hands_the_keys_to_the_page() {
+    use craft::platform::clipboard::ClipboardImage;
+    use pdfcraft_ui_egui::LeftPanel;
+
+    let clipboard =
+        crate::support::RecordingClipboard::holding_image(ClipboardImage { width: 30, height: 10, rgba: [200u8, 30, 30, 255].repeat(30 * 10) });
+    let mut app = crate::support::app_with_clipboard(clipboard);
+    app.set_option(&egui::Context::default(), "language", "en").unwrap();
+    let blank = pdfcraft_engine::Session::new().create_blank(300.0, 400.0, 1).unwrap();
+    app.open_bytes(&egui::Context::default(), "blank.pdf", None, blank.to_vec()).unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        app
+    });
+    h.run_steps(6);
+    h.state_mut().left = LeftPanel::Tool("comment");
+    h.run_steps(6);
+    let count = |h: &Harness<'static, pdfcraft_ui_egui::PdfCraftApp>| {
+        let s = h.state();
+        s.session.get(s.views[0].id).unwrap().info.annotations.len()
+    };
+    for (key, added) in [(egui::Key::Escape, 0), (egui::Key::Enter, 1)] {
+        h.get_by_label("Clipboard picture").click();
+        h.run_steps(8);
+        assert_eq!(count(&h), 0, "the picture waits");
+        h.key_press(key);
+        h.run_steps(6);
+        assert_eq!(count(&h), added, "{key:?}");
+    }
+    // The row run by its key: that press places nothing by itself.
+    h.get_by_label("Clipboard picture").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(8);
+    assert_eq!(count(&h), 1, "the picture waits");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(6);
+    assert_eq!(count(&h), 2);
+}
+
+/// A blank two-page document with a picture on the clipboard, in a window.
+fn picture_harness(width: f32, height: f32, pages: usize) -> Harness<'static, pdfcraft_ui_egui::PdfCraftApp> {
+    use craft::platform::clipboard::ClipboardImage;
+
+    let clipboard =
+        crate::support::RecordingClipboard::holding_image(ClipboardImage { width: 30, height: 10, rgba: [200u8, 30, 30, 255].repeat(30 * 10) });
+    let mut app = crate::support::app_with_clipboard(clipboard);
+    app.set_option(&egui::Context::default(), "language", "en").unwrap();
+    let blank = pdfcraft_engine::Session::new().create_blank(f64::from(width), f64::from(height), pages).unwrap();
+    app.open_bytes(&egui::Context::default(), "blank.pdf", None, blank.to_vec()).unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        app
+    });
+    h.run_steps(6);
+    h
+}
+
+/// The picture comments in the first document.
+fn pictures(h: &Harness<'static, pdfcraft_ui_egui::PdfCraftApp>) -> usize {
+    let s = h.state();
+    s.session.get(s.views[0].id).unwrap().info.annotations.iter().filter(|a| a.subtype == "Stamp").count()
+}
+
+/// A click on the first page, near its top left.
+fn click_page(h: &mut Harness<'static, pdfcraft_ui_egui::PdfCraftApp>) {
+    let page = h.state().views[0].page_screen_rect(0).expect("the first page is shown");
+    let pos = page.left_top() + egui::vec2(page.width() * 0.2, page.height() * 0.2);
+    h.hover_at(pos);
+    h.run_steps(1);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        h.run_steps(1);
+    }
+    h.run_steps(6);
+}
+
+fn wait_for_place(h: &mut Harness<'static, pdfcraft_ui_egui::PdfCraftApp>) {
+    assert!(h.execute("comment.image_clipboard"));
+    h.run_steps(8);
+    assert_eq!(pictures(h), 0, "the picture waits for its place");
+    assert!(h.state().views[0].note_marker_screen_pos().is_some(), "with its marker");
+}
+
+/// Full screen entered while a picture waits: a click there turns the page and adds nothing, the
+/// arrows move no marker, and the picture is still gone on leaving.
+#[test]
+fn full_screen_lets_a_waiting_picture_go() {
+    let mut h = picture_harness(300.0, 400.0, 2);
+    wait_for_place(&mut h);
+    assert!(h.execute("view.full_screen"));
+    h.run_steps(8);
+    assert!(h.state().views[0].note_marker_screen_pos().is_none(), "no marker in full screen");
+    click_page(&mut h);
+    assert_eq!(pictures(&h), 0, "a click in full screen adds nothing");
+    assert!(h.execute("view.full_screen"));
+    h.run_steps(8);
+    h.state_mut().views[0].go_to_page(0);
+    h.run_steps(6);
+    click_page(&mut h);
+    assert_eq!(pictures(&h), 0, "nor afterwards");
+}
+
+/// Organize pages entered while a picture waits: back at the pages, a click adds nothing.
+#[test]
+fn organize_pages_lets_a_waiting_picture_go() {
+    let mut h = picture_harness(300.0, 400.0, 2);
+    wait_for_place(&mut h);
+    h.state_mut().views[0].open_organize();
+    h.run_steps(6);
+    h.state_mut().views[0].organize = false;
+    h.run_steps(8);
+    click_page(&mut h);
+    assert_eq!(pictures(&h), 0);
+}
+
+/// Choosing any tool, the Select tool included, lets the waiting picture go.
+#[test]
+fn choosing_a_tool_lets_a_waiting_picture_go() {
+    for command in ["view.select_tool", "view.hand_tool", "comment.ink", "comment.note", "view.marquee_zoom", "edit.text"] {
+        let mut h = picture_harness(300.0, 400.0, 1);
+        wait_for_place(&mut h);
+        assert!(h.execute(command), "{command}");
+        h.run_steps(8);
+        let chosen = h.state().quick_tool;
+        click_page(&mut h);
+        assert_eq!(pictures(&h), 0, "{command}: the click was the tool's");
+        if !matches!(chosen, QuickTool::MarqueeZoom | QuickTool::AddText) {
+            assert_eq!(h.state().quick_tool, chosen, "{command}: the tool stays chosen");
+        }
+    }
+}
+
+/// Escape lets the picture go when the keyboard has left the page view, and still belongs to an
+/// open dialog first.
+#[test]
+fn escape_away_from_the_page_lets_a_waiting_picture_go() {
+    use pdfcraft_ui_egui::LeftPanel;
+
+    let mut h = picture_harness(300.0, 400.0, 1);
+    h.state_mut().left = LeftPanel::Tool("comment");
+    h.run_steps(6);
+    wait_for_place(&mut h);
+    h.get_by_label("Clipboard picture").focus();
+    h.run_steps(3);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    click_page(&mut h);
+    assert_eq!(pictures(&h), 0, "Escape from the panel let it go");
+
+    wait_for_place(&mut h);
+    assert!(h.execute("file.properties"));
+    h.run_steps(8);
+    let dialog = |h: &Harness<'static, pdfcraft_ui_egui::PdfCraftApp>| h.query_all_by_role(egui::accesskit::Role::Dialog).next().is_some();
+    assert!(dialog(&h), "the dialog is open");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(8);
+    assert!(!dialog(&h), "Escape closed the dialog");
+    click_page(&mut h);
+    assert_eq!(pictures(&h), 1, "and the picture still waited");
+}
+
+/// A marker moved past the edge of the view takes the view with it, the right way: the picture's,
+/// the sticky note's, and on a turned page.
+#[test]
+fn a_marker_moved_off_the_screen_is_followed() {
+    for turned in [false, true] {
+        for command in ["comment.image_clipboard", "comment.note"] {
+            let mut h = picture_harness(144.0, 2000.0, 1);
+            if turned {
+                assert!(h.execute("page.rotate"));
+                h.run_steps(8);
+            }
+            h.state_mut().set_option(&egui::Context::default(), "zoom", "300").unwrap();
+            h.run_steps(8);
+            assert!(h.execute(command), "{command}");
+            h.run_steps(8);
+            if command == "comment.note" {
+                // The marker shows while the page view has the keys.
+                h.get_by_role_and_label(egui::accesskit::Role::Canvas, "Pages").focus();
+                h.run_steps(8);
+            }
+            // Turned a quarter, the long side runs across.
+            let key = if turned { egui::Key::ArrowRight } else { egui::Key::ArrowDown };
+            let start = h.state().views[0].page_screen_rect(0).expect("the page");
+            for step in 0..30 {
+                h.key_press_modifiers(egui::Modifiers::SHIFT, key);
+                h.run_steps(4);
+                let view = h.state().views[0].viewport_rect();
+                let at = h.state().views[0].note_marker_screen_pos().expect("the marker");
+                assert!(view.expand(1.0).contains(at), "{command}, turned {turned}, step {step}: the marker {at:?} left the view {view:?}");
+            }
+            let end = h.state().views[0].page_screen_rect(0).expect("the page");
+            let (before, after) = if turned { (start.left(), end.left()) } else { (start.top(), end.top()) };
+            assert!(after < before - 100.0, "{command}, turned {turned}: the view followed ({before} to {after})");
+        }
     }
 }
