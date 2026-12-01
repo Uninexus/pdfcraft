@@ -16540,6 +16540,7 @@ fn form_data_the_form_refuses_is_reported_and_leaves_the_document_alone() {
     assert_eq!((value(&s, "Choice"), value(&s, "Notes")), (vec!["A".to_string()], vec!["hello".to_string()]));
     let log = s.get(id).unwrap().repair_log().to_vec();
     assert!(log.iter().any(|l| l.contains("refused") && l.contains("\"Choice\"") && !l.contains("Notes")), "{log:?}");
+    assert!(!s.get(id).unwrap().was_repaired(), "{log:?}");
 }
 
 /// A comment imported or pasted without the appearance its file carried (unreadable there) is
@@ -16561,6 +16562,7 @@ fn a_comment_imported_without_its_appearance_is_said_in_the_repair_log() {
     let (mut s, id) = session_with(1);
     s.apply(id, Edit::PasteComments { xfdf: xfdf.into(), page: 0, offset: None }).unwrap();
     assert_eq!(said(&s, id), 1, "{:?}", s.get(id).unwrap().repair_log());
+    assert!(!s.get(id).unwrap().was_repaired(), "a pasted comment's note is not damage");
 }
 
 /// Six comments without their appearances: one line naming five and counting the sixth, a name

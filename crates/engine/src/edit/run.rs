@@ -209,6 +209,17 @@ pub(crate) fn check_permission(edit: &Edit, p: &pdfcraft_cos::Permissions) -> Re
     }
 }
 
+/// How the repair-log lines of an import start ([`note_skipped`], [`note_rejected`],
+/// [`note_unread`]). They say what an import did not take: nothing in the file was damaged.
+const IMPORTED: &str = "imported ";
+const IMPORT_LEFT_OUT: &str = "the import left out ";
+
+/// Whether a repair-log line is an import's note rather than damage that was repaired. No line
+/// the PDF reader or the other repairs write starts this way.
+pub(crate) fn is_import_note(line: &str) -> bool {
+    line.starts_with(IMPORTED) || line.starts_with(IMPORT_LEFT_OUT)
+}
+
 /// What a comment import left out of comments it did import (an appearance it could not read),
 /// in the repair log as one line: said, not slipped in. The first five are named, each in at
 /// most [`SKIPPED_CHARS`] characters with control characters escaped (a name from the file
@@ -221,7 +232,7 @@ fn note_skipped(doc: &mut pdfcraft_cos::Document, report: &pdfcraft_xfdf::Report
     let more = report.skipped.len().saturating_sub(shown.len());
     let more = if more > 0 { format!("; and {more} more") } else { String::new() };
     doc.note_repair(format!(
-        "imported {} comment{} without the appearance the file gave {} (PdfCraft draws it where it can; it may look different or not show): {}{more}",
+        "{IMPORTED}{} comment{} without the appearance the file gave {} (PdfCraft draws it where it can; it may look different or not show): {}{more}",
         report.skipped.len(),
         if report.skipped.len() == 1 { "" } else { "s" },
         if report.skipped.len() == 1 { "it" } else { "them" },
@@ -247,7 +258,7 @@ fn note_rejected(doc: &mut pdfcraft_cos::Document, report: &pdfcraft_xfdf::Repor
     }
     let count = report.rejected.len();
     doc.note_repair(format!(
-        "imported form data without the value{} the form refused for {}",
+        "{IMPORTED}form data without the value{} the form refused for {}",
         if count == 1 { "" } else { "s" },
         listed_names(&report.rejected)
     ));
@@ -272,7 +283,7 @@ fn note_unread(doc: &mut pdfcraft_cos::Document, report: &pdfcraft_xfdf::Report)
         parts.push(format!("comments for pages this document doesn't have ({})", report.off_page));
     }
     if !parts.is_empty() {
-        doc.note_repair(format!("the import left out {}", parts.join("; ")));
+        doc.note_repair(format!("{IMPORT_LEFT_OUT}{}", parts.join("; ")));
     }
 }
 
