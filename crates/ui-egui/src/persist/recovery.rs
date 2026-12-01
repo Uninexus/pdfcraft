@@ -15,6 +15,10 @@
 //! A recovery folder that can't be used, or a copy that can't be written, is told to the user
 //! ([`RecoveryHealth`]): otherwise they would take unsaved work to be protected.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::ffi::OsString;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::SystemTime;
@@ -64,10 +68,20 @@ pub(crate) fn prepare_platform_recovery_dir() -> Option<PathBuf> {
     if let Some(root) = crate::settings::nightly_profile_root() {
         return Some(root.join("autosave"));
     }
-    let portable = crate::settings::portable_dir();
+    prepare_recovery_dir(crate::settings::portable_dir(), default_dir(), |k| std::env::var_os(k))
+}
+
+/// [`prepare_platform_recovery_dir`] over the portable data folder, the old folder and the
+/// environment.
+#[cfg(not(target_arch = "wasm32"))]
+fn prepare_recovery_dir(portable: Option<PathBuf>, legacy: Option<PathBuf>, env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let mode = if portable.is_some() { SettingsMode::SelfContained } else { SettingsMode::Platform };
-    let dir = recovery_dir("PdfCraft", "pdfcraft", portable.as_deref(), mode, |k| std::env::var_os(k))?;
-    if let Some(legacy) = default_dir() {
+    // The framework puts macOS recovery in the settings folder it is given: the portable data
+    // folder, else the per-user folder the old `Recovery` is in. Without one, a normal install on
+    // macOS would have no recovery at all.
+    let config = portable.as_deref().or_else(|| legacy.as_deref().and_then(Path::parent));
+    let dir = recovery_dir("PdfCraft", "pdfcraft", config, mode, env)?;
+    if let Some(legacy) = legacy {
         let _ = adopt_legacy_recovery(&legacy, &dir);
     }
     Some(dir)
@@ -469,6 +483,23 @@ mod idle_tests {
         let watch = craft::platform::watch::FileWatch::new(wake.clone());
         let services = crate::AppServices::new(wake, clipboard, recovery.map(Path::to_path_buf), None, intake, watch);
         (PdfCraftApp::with_host(Arc::new(host), services), files, jobs)
+    }
+
+    /// An install that isn't portable has a recovery folder where the platform takes it from the
+    /// settings folder (macOS): the folder the old one named, so a copy left there stays and is
+    /// offered. An environment without variables takes that same path on every platform.
+    #[test]
+    fn a_normal_install_keeps_its_recovery_folder_beside_the_settings() {
+        use craft::platform::autosave::{RecoveryMeta, RecoveryStore};
+
+        let dir = TestDir::new();
+        let old = dir.path().join("PdfCraft").join("Recovery");
+        let meta = RecoveryMeta { name: "work.pdf".into(), original: None, extension: "pdf".into(), revision: 1, protected: false };
+        RecoveryStore::open(&old).unwrap().write(1, &meta, b"%PDF-1.7\n").unwrap();
+
+        let used = super::prepare_recovery_dir(None, Some(old.clone()), |_| None).expect("a normal install has a recovery folder");
+        assert_eq!(used, old);
+        assert_eq!(RecoveryStore::open(used).unwrap().leftovers().len(), 1, "the earlier copy is still offered");
     }
 
     /// The copies in `dir`.
