@@ -92,6 +92,8 @@ thread_local! {
 /// Apple Markup's private copy of a page's markup: on the page and on each of its annotations.
 const APPLE_PAGE_MARKUP: [&[u8]; 2] = [b"AAPL:PPK", b"AAPL:PPKHash"];
 const APPLE_ANNOT_MARKUP: &[u8] = b"AAPL:AKExtras";
+/// The repair-log line [`drop_apple_markup`] writes: a note about an edit, not damage.
+pub const APPLE_MARKUP_NOTE: &str = "dropped Apple Markup's private copy of a page's annotations after the page changed; iOS draws them from their appearance instead of as editable ink";
 
 /// Drop Apple Markup's private copy of the page's markup once the annotation list changes. iOS
 /// draws Markup annotations from that copy, which no longer matches `/Annots`: iOS 26 showed a
@@ -124,10 +126,7 @@ fn drop_apple_markup(doc: &mut Document, page: ObjRef, list: &mut [Object]) -> R
         }
     }
     if dropped {
-        doc.note_repair(
-            "dropped Apple Markup's private copy of a page's annotations after the page changed; iOS draws them from their appearance instead of as editable ink"
-                .into(),
-        );
+        doc.note_repair(APPLE_MARKUP_NOTE.into());
     }
     Ok(())
 }

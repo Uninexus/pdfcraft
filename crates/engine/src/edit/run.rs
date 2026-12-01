@@ -214,10 +214,22 @@ pub(crate) fn check_permission(edit: &Edit, p: &pdfcraft_cos::Permissions) -> Re
 const IMPORTED: &str = "imported ";
 const IMPORT_LEFT_OUT: &str = "the import left out ";
 
-/// Whether a repair-log line is an import's note rather than damage that was repaired. No line
-/// the PDF reader or the other repairs write starts this way.
-pub(crate) fn is_import_note(line: &str) -> bool {
-    line.starts_with(IMPORTED) || line.starts_with(IMPORT_LEFT_OUT)
+/// How the repair-log line about fields an insert renamed starts.
+pub(crate) const RENAMED_FIELDS: &str = "inserted pages renamed ";
+
+/// Whether a repair-log line is a note about what an edit or import did rather than damage that
+/// was repaired. No line the PDF reader or a repair writes starts this way.
+pub(crate) fn is_edit_note(line: &str) -> bool {
+    use pdfcraft_edit::text::forms::{LEFT_INTACT_NOTE, PREPARED_NOTE};
+    [IMPORTED, IMPORT_LEFT_OUT, RENAMED_FIELDS, pdfcraft_annot::APPLE_MARKUP_NOTE, LEFT_INTACT_NOTE, PREPARED_NOTE]
+        .iter()
+        .any(|start| line.starts_with(start))
+}
+
+/// The renamed fields as the user is told of them, the first five as "old → new".
+pub(crate) fn renamed_names(renamed: &[(String, String)]) -> crate::LeftOutNames {
+    let shown = renamed.iter().take(5).map(|(old, new)| format!("{} → {}", skipped_text(old), skipped_text(new))).collect();
+    crate::LeftOutNames { count: renamed.len(), shown }
 }
 
 /// What a comment import left out of comments it did import (an appearance it could not read),

@@ -18,6 +18,11 @@ pub struct Preparation {
     pub repaired_fonts: usize,
 }
 
+/// How [`prepare`]'s repair-log line about grouped text it left alone starts: a note, not damage.
+pub const LEFT_INTACT_NOTE: &str = "Grouped text left intact: ";
+/// How [`prepare`]'s repair-log line about grouped text it prepared starts: a note, not damage.
+pub const PREPARED_NOTE: &str = "Prepared ";
+
 /// How many levels of nested groups preparation opens on one page. Text nested deeper stays
 /// grouped and is reported in [`Preparation::refused`].
 const MAX_LEVELS: usize = 8;
@@ -188,11 +193,11 @@ pub fn prepare(doc: &mut Document, page: usize) -> Result<Preparation, EditError
     result.repaired_fonts = repair_thai_fonts(&mut next, page)?;
     if result.expanded > 0 || result.repaired_fonts > 0 {
         for reason in &result.refused {
-            next.note_repair(format!("Grouped text left intact: {reason}"));
+            next.note_repair(format!("{LEFT_INTACT_NOTE}{reason}"));
         }
         if result.expanded > 0 {
             next.note_repair(format!(
-                "Prepared {} grouped text placement(s) on page {} for direct source-text editing",
+                "{PREPARED_NOTE}{} grouped text placement(s) on page {} for direct source-text editing",
                 result.expanded,
                 page.saturating_add(1)
             ));
