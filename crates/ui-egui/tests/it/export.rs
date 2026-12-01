@@ -18,7 +18,8 @@ trailer << /Root 1 0 R >>
 
 #[test]
 fn export_dialogs_write_images_and_text() {
-    let files = Arc::new(ScriptedFiles::answering((0..3).map(|_| Picked::Paths(vec!["/out".into()]))));
+    // Two images go into a folder, the one text file is named, then the folder again.
+    let files = Arc::new(ScriptedFiles::answering(["/out", "/out/doc.txt", "/out"].map(|p| Picked::Paths(vec![p.into()]))));
     let jobs = Arc::new(ManualJobs::new());
     let host = crate::support::host_with(jobs.clone(), files.clone());
     let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {

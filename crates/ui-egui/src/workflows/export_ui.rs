@@ -170,7 +170,8 @@ pub(crate) fn open(app: &mut PdfCraftApp, ctx: &egui::Context, kind: ExportKind)
     };
     let fields = fields_of(&app.export_draft);
     let dialog = HostedParamDialog::new(ctx, kind.key(), fields, move |fields| {
-        let usable = PageRangeOptions::value(fields, "pages").is_some_and(|r| !r.pages(count, current, &[]).is_empty());
+        let chosen = PageRangeOptions::value(fields, "pages").map_or(0, |r| r.pages(count, current, &[]).len());
+        let usable = chosen > 0;
         let (title, note) = match kind {
             ExportKind::Image => {
                 let f = match fields.text("format") {
@@ -178,7 +179,13 @@ pub(crate) fn open(app: &mut PdfCraftApp, ctx: &egui::Context, kind: ExportKind)
                     Some("tiff") => ImageFormat::Tiff,
                     _ => ImageFormat::Png,
                 };
-                (tl!("Export to Image"), crate::i18n::fmt(tl!("One {f} file per page, named after the document."), &[("f", f.label())]))
+                // One page is one file, which the Save dialog names (the web only downloads).
+                let note = if chosen == 1 && !cfg!(target_arch = "wasm32") {
+                    tl!("One {f} file. You choose its name next.")
+                } else {
+                    tl!("One {f} file per page, named after the document.")
+                };
+                (tl!("Export to Image"), crate::i18n::fmt(note, &[("f", f.label())]))
             }
             ExportKind::Text => (tl!("Export to Text"), tl!("Plain text in reading order; pages are separated by form feeds.").to_string()),
             ExportKind::AllImages => (
@@ -238,6 +245,7 @@ struct ExportTask<'a> {
     min_side: u32,
     pages: Vec<usize>,
     stem: String,
+    file: Option<String>,
     status: &'a JobCount,
     lang: crate::i18n::Lang,
 }
@@ -252,7 +260,7 @@ fn all_free(names: impl Iterator<Item = String>, taken: &dyn Fn(&str) -> bool) -
 /// Exports through `sink`, and returns the notice. Nothing is written when `taken` says any of the
 /// files is already there: their names are the error.
 fn run(task: ExportTask<'_>, taken: &dyn Fn(&str) -> bool, mut sink: impl FnMut(&str, Vec<u8>) -> Result<(), String>) -> Result<String, Vec<String>> {
-    let ExportTask { src, kind, dpi, format, min_side, pages, stem, status, lang } = task;
+    let ExportTask { src, kind, dpi, format, min_side, pages, stem, file, status, lang } = task;
     // Runs on a worker thread: messages are drawn in the UI's language.
     crate::i18n::set_current(lang);
     let total = pages.len();
@@ -285,8 +293,9 @@ fn run(task: ExportTask<'_>, taken: &dyn Fn(&str) -> bool, mut sink: impl FnMut(
         }
         return Ok(msg);
     }
-    let page_name = |p: usize| format!("{stem}_page_{}.{}", p + 1, format.extension());
-    let text_name = format!("{stem}.txt");
+    // `file` is the name chosen in the Save dialog, when the export is one file.
+    let page_name = |p: usize| file.clone().unwrap_or_else(|| page_file_name(&stem, p, format));
+    let text_name = file.clone().unwrap_or_else(|| format!("{stem}.txt"));
     match kind {
         ExportKind::AllImages => {}
         ExportKind::Image => all_free(pages.iter().map(|p| page_name(*p)), taken)?,
@@ -342,6 +351,44 @@ fn run(task: ExportTask<'_>, taken: &dyn Fn(&str) -> bool, mut sink: impl FnMut(
     })
 }
 
+/// The name an image export gives page `p` (0-based).
+fn page_file_name(stem: &str, p: usize, format: ImageFormat) -> String {
+    format!("{stem}_page_{}.{}", p + 1, format.extension())
+}
+
+/// The one file an export writes: the name to suggest, what the file type is called and its
+/// extensions. `None` when it writes a folder of files.
+#[cfg(not(target_arch = "wasm32"))]
+fn single_file(task: &ExportTask_) -> Option<(String, &'static str, &'static [&'static str])> {
+    match (task.kind, task.pages.as_slice()) {
+        (ExportKind::Text, _) => Some((format!("{}.txt", task.stem), tl!("Text"), &["txt"])),
+        (ExportKind::Image, &[page]) => {
+            let extensions: &[&str] = match task.format {
+                ImageFormat::Png => &["png"],
+                ImageFormat::Jpeg { .. } => &["jpg", "jpeg"],
+                ImageFormat::Tiff => &["tif", "tiff"],
+            };
+            Some((page_file_name(&task.stem, page, task.format), task.format.label(), extensions))
+        }
+        _ => None,
+    }
+}
+
+/// The folder and file name to write for the path picked in the Save dialog. A name without one of
+/// `extensions` gets the first added, so an export never takes the place of a file of another type
+/// (the PDF itself, say). The flag says the name is the one picked, which the dialog has already
+/// asked about replacing.
+#[cfg(not(target_arch = "wasm32"))]
+fn picked_file(path: &std::path::Path, extensions: &[&str]) -> Option<(PathBuf, String, bool)> {
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let dir = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    let typed = path.extension().is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)));
+    match extensions.first() {
+        Some(first) if !typed => Some((dir, format!("{name}.{first}"), false)),
+        _ => Some((dir, name, true)),
+    }
+}
+
 impl PdfCraftApp {
     /// Start exporting the active document with the dialog's settings.
     pub(crate) fn start_export(&mut self, ctx: &egui::Context, kind: ExportKind) {
@@ -361,52 +408,64 @@ impl PdfCraftApp {
         let dpi = self.export_draft.dpi;
         let format = self.export_draft.format;
         let min_side = self.export_draft.min_side;
-        let task = ExportTask_ { src, kind, dpi, format, min_side, pages, stem, note: String::new() };
+        let task = ExportTask_ { src, kind, dpi, format, min_side, pages, stem, file: None, note: String::new() };
         // The web has no folder to pick: the files download.
         #[cfg(target_arch = "wasm32")]
         {
             let _ = ctx;
-            self.submit_export(id, task, PathBuf::new());
+            self.submit_export_replacing(id, task, PathBuf::new(), HashSet::new());
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            // Scanned pages have no text until it is recognized, which waits for the folder.
+            // Scanned pages have no text until it is recognized, which waits for the destination.
             let scanned = kind == ExportKind::Text
                 && self.ocr_draft.export_scans
                 && self.session.scan_ocr_job_for(id, &task.pages, self.ocr_draft.settings()).is_some();
-            let request = PickRequest::folder("export.folder").title(tl!("Choose a folder for the exported files"));
-            self.pick_first(request, None, move |app, ctx, dir| {
-                if scanned {
-                    app.export_scanned_text(ctx, id, TextExport { task, dir });
-                } else {
-                    app.submit_export(id, task, dir);
-                }
+            // One file is named in the Save dialog; several go into a folder under their own names.
+            let Some((suggested, label, extensions)) = single_file(&task) else {
+                let request = PickRequest::folder("export.folder").title(tl!("Choose a folder for the exported files"));
+                self.pick_first(request, None, move |app, ctx, dir| app.export_to(ctx, id, task, dir, HashSet::new(), scanned));
+                return;
+            };
+            let mut request = PickRequest::save("export.file").file_name(suggested).filter(label, extensions);
+            if let Some(folder) = self.session.get(id).and_then(|d| d.path.as_deref()).and_then(|p| std::path::Path::new(p).parent()) {
+                request = request.default_directory(folder);
+            }
+            self.pick_first(request, None, move |app, ctx, path| {
+                let Some((dir, name, picked)) = picked_file(&path, extensions) else { return };
+                let confirmed = picked.then(|| name.clone()).into_iter().collect();
+                app.export_to(ctx, id, ExportTask_ { file: Some(name), ..task }, dir, confirmed, scanned);
             });
         }
     }
 
-    /// Submits the export of `task` into `dir` (empty on the web). Files already in `dir` are
-    /// asked about before anything is written.
-    pub(crate) fn submit_export(&mut self, id: crate::DocId, task: ExportTask_, dir: PathBuf) {
-        self.submit_export_replacing(id, task, dir, HashSet::new());
+    /// Runs the export whose destination is chosen, recognizing the scanned pages first if asked.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn export_to(&mut self, ctx: &egui::Context, id: crate::DocId, task: ExportTask_, dir: PathBuf, confirmed: HashSet<String>, scanned: bool) {
+        if scanned {
+            self.export_scanned_text(ctx, id, TextExport { task, dir, confirmed });
+        } else {
+            self.submit_export_replacing(id, task, dir, confirmed);
+        }
     }
 
-    /// [`Self::submit_export`], replacing the files named in `confirmed`.
-    fn submit_export_replacing(&mut self, id: crate::DocId, task: ExportTask_, dir: PathBuf, confirmed: HashSet<String>) {
+    /// Submits the export of `task` into `dir` (empty on the web). Files already in `dir`, other
+    /// than those in `confirmed`, are asked about before anything is written.
+    pub(crate) fn submit_export_replacing(&mut self, id: crate::DocId, task: ExportTask_, dir: PathBuf, confirmed: HashSet<String>) {
         let again = task.clone();
-        let ExportTask_ { src, kind, dpi, format, min_side, pages, stem, note } = task;
+        let ExportTask_ { src, kind, dpi, format, min_side, pages, stem, file, note } = task;
         let count = Arc::new(JobCount::default());
         let job_count = count.clone();
         let host = self.host.clone(); // PLAN: assumed `PdfCraftApp::host: Arc<Host>` (pdf-hub-w1)
 
         let lang = crate::i18n::current();
-        let shown = dir.display().to_string();
+        let shown = file.as_ref().map_or_else(|| dir.clone(), |name| dir.join(name)).display().to_string();
         self.export_jobs.submit(id, Priority::VISIBLE, move |_| {
             let sink = |name: &str, bytes: Vec<u8>| {
                 host.files().write(&dir.join(name), &bytes, WriteIntent::SaveAs).map(|_| ()).map_err(|e| format!("{name}: {e}"))
             };
             let taken = |name: &str| !confirmed.contains(name) && host.files().exists(&dir.join(name));
-            match run(ExportTask { src, kind, dpi, format, min_side, pages, stem, status: &job_count, lang }, &taken, sink) {
+            match run(ExportTask { src, kind, dpi, format, min_side, pages, stem, file, status: &job_count, lang }, &taken, sink) {
                 Ok(mut msg) => {
                     msg.push_str(&note);
                     ExportEnd::Said(if shown.is_empty() { msg } else { crate::i18n::fmt(tl!("{msg} to {dir}"), &[("msg", &msg), ("dir", &shown)]) })
@@ -454,12 +513,16 @@ pub(crate) struct ExportTask_ {
     pub(crate) min_side: u32,
     pub(crate) pages: Vec<usize>,
     pub(crate) stem: String,
+    /// The name chosen for an export of one file.
+    pub(crate) file: Option<String>,
     /// Added to the notice when the export is done.
     pub(crate) note: String,
 }
 
-/// A text export waiting for the text of its scanned pages, and the folder it goes to.
+/// A text export waiting for the text of its scanned pages, with the folder it goes to and the
+/// names there it may replace.
 pub struct TextExport {
     pub(crate) task: ExportTask_,
     pub(crate) dir: PathBuf,
+    pub(crate) confirmed: HashSet<String>,
 }
