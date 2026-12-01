@@ -980,20 +980,48 @@ pub fn find(pattern: Pattern, text: &[char]) -> Vec<Range<usize>> {
     out
 }
 
-/// The most entries a word list keeps (Find Text ▸ Multiple words or phrases).
+/// The most entries a word list may have (Find Text ▸ Multiple words or phrases).
 pub const MAX_WORDS: usize = 1000;
-/// The most characters an entry keeps.
+/// The most characters an entry may have.
 pub const MAX_WORD_CHARS: usize = 256;
 
-/// A word list from text with one word or phrase per line: trimmed, without empty lines or
-/// repeats, in order, at most [`MAX_WORDS`] entries of at most [`MAX_WORD_CHARS`] characters.
-pub fn word_list(text: &str) -> Vec<String> {
+/// Why a word list is refused. It is never shortened to fit: the part left out would stay
+/// readable in a document that was reported as marked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum WordListError {
+    #[error("the word list has {count} different entries; at most {MAX_WORDS} are allowed")]
+    TooMany { count: usize },
+    /// `line` (1-based) and `chars` describe the first of the `entries` that are too long.
+    #[error("{entries} word list entries are longer than {MAX_WORD_CHARS} characters; the first is on line {line}, with {chars} characters")]
+    TooLong { line: usize, chars: usize, entries: usize },
+}
+
+/// The entries of text with one word or phrase per line, each with its line number (1-based):
+/// trimmed, without empty lines or exact repeats, in order, all of them and whole. A line ends at
+/// a line feed, a carriage return or both.
+pub fn word_entries(text: &str) -> Vec<(usize, &str)> {
     let mut seen = std::collections::HashSet::new();
-    text.lines()
-        .map(|l| l.trim().chars().take(MAX_WORD_CHARS).collect::<String>())
-        .filter(|w| !w.is_empty() && seen.insert(w.clone()))
-        .take(MAX_WORDS)
+    text.split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .flat_map(|l| l.split('\r'))
+        .enumerate()
+        .map(|(i, l)| (i.saturating_add(1), l.trim()))
+        .filter(|(_, w)| !w.is_empty() && seen.insert(*w))
         .collect()
+}
+
+/// The [`word_entries`] of `text` as a list to search for, refused when it has more than
+/// [`MAX_WORDS`] entries or one longer than [`MAX_WORD_CHARS`] characters.
+pub fn word_list(text: &str) -> Result<Vec<String>, WordListError> {
+    let entries = word_entries(text);
+    let mut long = entries.iter().map(|&(line, w)| (line, w.chars().count())).filter(|&(_, chars)| chars > MAX_WORD_CHARS);
+    if let Some((line, chars)) = long.next() {
+        return Err(WordListError::TooLong { line, chars, entries: long.count().saturating_add(1) });
+    }
+    if entries.len() > MAX_WORDS {
+        return Err(WordListError::TooMany { count: entries.len() });
+    }
+    Ok(entries.into_iter().map(|(_, w)| w.to_owned()).collect())
 }
 
 #[cfg(test)]
@@ -1002,13 +1030,21 @@ mod tests {
 
     #[test]
     fn word_lists_are_trimmed_unique_and_bounded() {
-        assert_eq!(word_list("  John Smith \n\n\tACME\r\nJohn Smith\n  \nő ű"), ["John Smith", "ACME", "ő ű"]);
-        let long = "é".repeat(MAX_WORD_CHARS + 10);
-        assert_eq!(word_list(&long)[0].chars().count(), MAX_WORD_CHARS);
+        assert_eq!(word_list("  John Smith \n\n\tACME\r\nJohn Smith\n  \nő ű").unwrap(), ["John Smith", "ACME", "ő ű"]);
+        // Names ended by carriage returns alone are separate entries, not one long phrase.
+        assert_eq!(word_list("Ada\rBob\rada").unwrap(), ["Ada", "Bob", "ada"]);
+        assert!(word_list("").unwrap().is_empty());
+
+        // At the limits a list is whole; past them it is refused, never shortened.
+        let longest = "é".repeat(MAX_WORD_CHARS);
+        assert_eq!(word_list(&format!("  {longest}  ")).unwrap(), std::slice::from_ref(&longest));
+        let long = format!("Ada\n\n{longest}x\n{longest}yz");
+        assert_eq!(word_list(&long), Err(WordListError::TooLong { line: 3, chars: MAX_WORD_CHARS + 1, entries: 2 }));
+        let full: String = (0..MAX_WORDS).map(|i| format!("w{i}\n")).collect();
+        assert_eq!(word_list(&format!("{full}w0\n")).unwrap().len(), MAX_WORDS, "a repeat is not another entry");
         let many: String = (0..MAX_WORDS + 50).map(|i| format!("w{i}\n")).collect();
-        let list = word_list(&many);
-        assert_eq!((list.len(), list.last().map(String::as_str)), (MAX_WORDS, Some("w999")));
-        assert!(word_list("").is_empty());
+        assert_eq!(word_list(&many), Err(WordListError::TooMany { count: MAX_WORDS + 50 }));
+        assert_eq!(word_entries(&many).len(), MAX_WORDS + 50);
     }
 
     fn found(p: Pattern, s: &str) -> Vec<String> {

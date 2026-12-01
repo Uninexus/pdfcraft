@@ -127,7 +127,7 @@ fn request(fields: &DialogFields) -> Option<RedactFolderRequest> {
     } else if fields.text("mode") == Some("pattern") {
         Target::Pattern(fields.text("pattern").and_then(RedactPattern::from_id).unwrap_or(RedactPattern::Ssn))
     } else {
-        let words = redact_word_list(fields.text("words").unwrap_or_default());
+        let words = redact_word_list(fields.text("words").unwrap_or_default()).ok()?;
         if words.is_empty() {
             return None;
         }
@@ -370,6 +370,13 @@ impl PdfCraftApp {
                 .filter(|source| !source.is_empty())
                 .and_then(|source| RedactRegex::new(source, None).err())
                 .map(|e| e.to_string())
+                // So does a word list over the limits.
+                .or_else(|| {
+                    (fields.text("mode") != Some("pattern") && fields.text("mode") != Some("regex"))
+                        .then(|| redact_word_list(fields.text("words").unwrap_or_default()).err())
+                        .flatten()
+                        .map(crate::redact_ui::word_list_problem)
+                })
                 // Codes asked for and none ticked: say why Choose folders is off.
                 .or_else(|| overlay_text(fields).is_none().then(|| tl!("Tick at least one redaction code.").to_string()));
             ParamDialog::new(KEY, tl!("Redact files in a folder"), params(fields))

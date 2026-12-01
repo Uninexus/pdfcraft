@@ -4,13 +4,15 @@
 use craft::pages::ui::range::{PageRangeChoices, PageRangeOptions};
 use craft::pages::{PageRange, PageScope};
 use craft::theme::Srgba;
+use craft::theme::variant::Tone;
 use craft::ui::buttons::Button;
 use craft::ui::choice::{Checkbox, Radio, RadioGroup};
-use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Entry, Politeness, Props as _, Show as _, ShowContainer as _};
 use craft::ui::dialog::{PromptChoice, StandardPrompt};
 use craft::ui::display::{Shade, Text};
 use craft::ui::form::{Field, FieldGroup};
 use craft::ui::layout_components::Row;
+use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::patterns::form_dialogs::{DialogFields, FormDialog, HostedParamDialog, ParamDialog};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::UnitKind;
@@ -214,6 +216,14 @@ fn check_label(v: RedactValidator) -> &'static str {
     }
 }
 
+/// Why Mark all would refuse the word list, when the list is what is searched for.
+fn refused_words(mode: SearchMode, words: &str) -> Option<String> {
+    if mode != SearchMode::Words {
+        return None;
+    }
+    pdfcraft_engine::redact_word_list(words).err().map(super::word_list_problem)
+}
+
 fn search_rows(ui: &mut Ui, d: &mut SearchDraft, import: &mut bool, export: &mut bool) {
     let mode = d.mode;
     let patterns: Vec<Entry<RedactPattern>> = REDACT_PATTERNS.iter().map(|p| Entry::new(*p, tl!(p.label()))).collect();
@@ -233,12 +243,17 @@ fn search_rows(ui: &mut Ui, d: &mut SearchDraft, import: &mut bool, export: &mut
                 .lines(4)
                 .enabled(mode == SearchMode::Words)
                 .show(ui);
-            let n = pdfcraft_engine::redact_word_list(&d.words).len();
+            // Every entry, also past the limits: the count never stands for a shortened list.
+            let n = pdfcraft_engine::redact_word_entries(&d.words).len();
             Row::new().show(ui, |ui, _| {
                 *import = Button::new(tl!("Import list…")).enabled(mode == SearchMode::Words).show(ui).clicked();
                 *export = Button::new(tl!("Export list…")).enabled(mode == SearchMode::Words && n > 0).show(ui).clicked();
             });
             Text::new(crate::i18n::fmt(tl!("{n} word(s) or phrase(s)"), &[("n", &n.to_string())])).shade(Shade::Muted).show(ui);
+            if let Some(reason) = refused_words(mode, &d.words) {
+                let said = crate::i18n::fmt(tl!("Nothing can be marked. {reason}"), &[("reason", &reason)]);
+                Notice::new(Tone::Bad, said).layout(NoticeLayout::Inline).announce(Politeness::Polite).id_salt("redact-words-refused").show(ui);
+            }
             Radio::new(SearchMode::Patterns).label(tl!("Patterns")).show(ui);
             Field::new(tl!("Pattern")).enabled(mode == SearchMode::Patterns).show(ui, |ui, _| {
                 if let Some(p) = Select::new(tl!("Pattern"), Bind::given(d.pattern), &patterns).show(ui).value().copied() {
@@ -318,7 +333,9 @@ pub(crate) fn show_search(app: &mut PdfCraftApp, ui: &mut Ui) {
     app.redact_search = draft;
     if shown.accepted.is_some() || shown.picked == Some(0) {
         let n = app.redact_search(ui.ctx());
-        app.redact_search.found = Some(n);
+        // A refused list was not searched for: no "No matches" once it is shortened.
+        let d = &mut app.redact_search;
+        d.found = refused_words(d.mode, &d.words).is_none().then_some(n);
     } else if shown.closed.is_some() {
         app.redact_search_open = false;
     }

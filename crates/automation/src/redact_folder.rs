@@ -2,7 +2,7 @@
 //! folder runs it (the engine's `redact_folder`).
 
 use pdfcraft_engine::redact_folder::{self, Options, Outcome, Target};
-use pdfcraft_engine::{REDACT_MAX_WORDS, REDACTION_CODE_SETS, RedactPattern, RedactRegex, RedactValidator, RedactionCodeSet, redact_word_list};
+use pdfcraft_engine::{REDACTION_CODE_SETS, RedactPattern, RedactRegex, RedactValidator, RedactionCodeSet};
 
 use super::error::{Result, ToolError, failed};
 use super::json::Args;
@@ -61,11 +61,7 @@ impl Automation {
                 Target::Regex(RedactRegex::new(source, validator).map_err(|e| ToolError::InvalidArgs(e.to_string()))?)
             }
             (Some(_), None) => {
-                let raw = a.strs("words")?;
-                if raw.len() > REDACT_MAX_WORDS {
-                    return Err(ToolError::InvalidArgs(format!("words has {} entries; at most {REDACT_MAX_WORDS} are allowed", raw.len())));
-                }
-                let words = redact_word_list(&raw.join("\n"));
+                let words = crate::redact::word_args(&a.strs("words")?)?;
                 if words.is_empty() {
                     return Err(Args::wrong("words", "at least one non-empty word or phrase"));
                 }

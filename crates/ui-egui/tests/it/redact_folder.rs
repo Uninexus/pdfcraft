@@ -87,6 +87,32 @@ fn the_dialog_takes_a_regular_expression() {
     assert!(!h.get_by_role_and_label(Role::Button, "Choose folders").accesskit_node().is_disabled());
 }
 
+/// A word list over the limits keeps Choose folders off and says why, so no folder is redacted
+/// with a shortened list.
+#[test]
+fn the_dialog_refuses_a_word_list_over_the_limits() {
+    let jobs = Arc::new(ManualJobs::new());
+    let files = Arc::new(ScriptedFiles::answering([]));
+    let app = crate::support::test_app(crate::support::host_with(jobs, files));
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = app;
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app
+    });
+    h.run_steps(4);
+    assert!(h.execute("redact.folder"));
+    h.run_steps(3);
+    let many: String = (0..1001).map(|i| format!("w{i}\n")).collect();
+    for (list, reason) in [(many, "The list has 1001 different words"), (format!("Ada\n{}", "x".repeat(257)), "on line 2, with 257 characters")] {
+        let dialog = h.state_mut().dialogs.get_mut_by_id::<HostedParamDialog>(dialog_id("redact.folder")).expect("open");
+        dialog.set_field("words", FieldValue::Text(list));
+        h.run_steps(3);
+        assert!(h.get_by_role_and_label(Role::Button, "Choose folders").accesskit_node().is_disabled(), "{reason}");
+        h.get_by_label_contains(reason);
+    }
+}
+
 /// A folder run can leave the last digits of each match readable; a file where that leaves every
 /// match readable gets no copy, and the notice and the report say so.
 #[test]

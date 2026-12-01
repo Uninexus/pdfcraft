@@ -5,7 +5,8 @@
 
 use craft::host::{PickRequest, WriteIntent};
 use pdfcraft_engine::{
-    Edit, NewAnnotation, REDACTION_CODE_SETS, RedactPattern, RedactRegex, RedactValidator, RedactionCodeSet, Rgb, Shape, Style, rect_quad,
+    Edit, NewAnnotation, REDACT_MAX_WORD_CHARS, REDACT_MAX_WORDS, REDACTION_CODE_SETS, RedactPattern, RedactRegex, RedactValidator,
+    RedactWordListError, RedactionCodeSet, Rgb, Shape, Style, rect_quad,
 };
 
 use crate::{FilePurpose, PdfCraftApp};
@@ -250,6 +251,20 @@ fn regex_hits(re: &RedactRegex, text: &pdfcraft_render::PageText) -> Result<Vec<
     }
 }
 
+/// Why a word list can't be used, in the interface's language.
+pub(crate) fn word_list_problem(e: RedactWordListError) -> String {
+    match e {
+        RedactWordListError::TooMany { count } => crate::i18n::fmt(
+            tl!("The list has {n} different words or phrases; at most {max} can be redacted at once."),
+            &[("n", &count.to_string()), ("max", &REDACT_MAX_WORDS.to_string())],
+        ),
+        RedactWordListError::TooLong { line, chars, entries } => crate::i18n::fmt(
+            tl!("Entries longer than {max} characters: {n}. The first is on line {line}, with {chars} characters."),
+            &[("max", &REDACT_MAX_WORD_CHARS.to_string()), ("n", &entries.to_string()), ("line", &line.to_string()), ("chars", &chars.to_string())],
+        ),
+    }
+}
+
 /// The largest word list file Import list accepts.
 pub(crate) const MAX_WORD_LIST_BYTES: usize = 1 << 20;
 
@@ -264,7 +279,8 @@ impl PdfCraftApp {
         self.redact_search.marked_whole = 0;
         let needles = match d.mode {
             SearchMode::Phrase if !d.text.trim().is_empty() => vec![d.text.clone()],
-            SearchMode::Words => pdfcraft_engine::redact_word_list(&d.words),
+            // A list over the limits marks nothing; the dialog says why under the box.
+            SearchMode::Words => pdfcraft_engine::redact_word_list(&d.words).unwrap_or_default(),
             SearchMode::Phrase | SearchMode::Patterns | SearchMode::Regex => Vec::new(),
         };
         if !matches!(d.mode, SearchMode::Patterns | SearchMode::Regex) && needles.is_empty() {

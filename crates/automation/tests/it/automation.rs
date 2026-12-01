@@ -7139,6 +7139,35 @@ fn redacting_word_lists_through_tools() {
     assert!(matches!(a.call("redact_mark", &json!({ "doc": doc, "words": ["absent", "nowhere"] })), Err(ToolError::Failed(_))));
 }
 
+/// A word list or entry over the limits is refused with nothing marked or written: searching for
+/// a shortened one would leave names readable while the call reported success.
+#[test]
+fn word_lists_over_the_limits_are_refused_not_shortened() {
+    let dir = workdir("redact-words-limits");
+    std::fs::write(dir.join("memo.txt"), "Call Ada today").unwrap();
+    std::fs::create_dir_all(dir.join("in")).unwrap();
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_create", json!({ "from": "text", "path": "memo.txt" }))["doc"].as_u64().unwrap();
+    ok(&mut a, "doc_save", json!({ "doc": doc, "path": "in/memo.pdf" }));
+    let long = "x".repeat(257);
+    // One argument entry that is a thousand lines.
+    let lines: String = (0..1000).map(|i| format!("w{i}\n")).collect();
+    let many: Vec<String> = (0..1001).map(|i| format!("w{i}")).collect();
+    for (words, said) in
+        [(json!(["Ada", long]), "words entry 2 has 257 characters"), (json!(["Ada", lines]), "1001 different entries"), (json!(many), "1001 entries")]
+    {
+        for (tool, args) in
+            [("redact_mark", json!({ "doc": doc, "words": words })), ("redact_folder", json!({ "folder": "in", "out": "out", "words": words }))]
+        {
+            let refused = a.call(tool, &args);
+            assert!(matches!(&refused, Err(ToolError::InvalidArgs(m)) if m.contains(said)), "{tool}: {refused:?}");
+        }
+    }
+    assert!(!dir.join("out").exists(), "no copy for a refused list");
+    // Nothing was marked, so there is nothing to apply.
+    assert!(matches!(a.call("redact_apply", &json!({ "doc": doc })), Err(ToolError::Failed(_))));
+}
+
 #[test]
 fn redaction_search_respects_case_and_word_boundaries() {
     let dir = workdir("redact-find-options");
