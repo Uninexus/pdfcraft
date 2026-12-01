@@ -3,11 +3,12 @@
 //! mark every match, set the default box colour and overlay text, and apply all marks (with a
 //! confirmation, as Acrobat asks) or clear them.
 
+use craft::host::{PickRequest, WriteIntent};
 use pdfcraft_engine::{
     Edit, NewAnnotation, REDACTION_CODE_SETS, RedactPattern, RedactRegex, RedactValidator, RedactionCodeSet, Rgb, Shape, Style, rect_quad,
 };
 
-use crate::PdfCraftApp;
+use crate::{FilePurpose, PdfCraftApp};
 
 pub(crate) mod dialogs;
 pub(crate) mod tool;
@@ -326,6 +327,32 @@ impl PdfCraftApp {
             self.apply_edit(ctx, Edit::Batch { label: "Mark for redaction".into(), edits });
         }
         n
+    }
+
+    /// Find text and redact ▸ Export list: save the word list box, as typed, to the UTF-8 text
+    /// file the user names, for Import list to read again. The text is taken when asked.
+    pub(crate) fn export_word_list(&mut self) {
+        let mut text = self.redact_search.words.clone();
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        // Import list would refuse the file.
+        if text.len() > MAX_WORD_LIST_BYTES {
+            self.notify_tr("The word list is too large to export (at most 1 MB).");
+            return;
+        }
+        let request = PickRequest::save(FilePurpose::RedactWords.key())
+            .title(tl!("Export word list"))
+            .file_name("redaction-words.txt")
+            .filter(tl!("Text"), &["txt"]);
+        self.pick_file(request, None, move |app, _, picked| {
+            let Some(path) = picked.first_path() else { return };
+            let name = path.display().to_string();
+            match app.host.files().write(&path, text.as_bytes(), WriteIntent::SaveAs) {
+                Ok(_) => app.notify_fmt("Exported to {path}", &[("path", &name)]),
+                Err(e) => app.notify_fmt("Couldn't write {name}: {e}", &[("name", &name), ("e", &e.to_string())]),
+            }
+        });
     }
 
     /// Mark whole `pages` (0-based) with the current redaction properties.

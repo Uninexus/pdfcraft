@@ -1,5 +1,6 @@
 # Where PdfCraft falls short of Acrobat Pro
 
+> **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (Find text and redact has Export list…; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** minor (Prepare a form has Convert XFA to a static form; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** minor (thumbnail menus have Print pages…, in the Pages panel and Organize pages; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (page menu between pages: Paste and Paste comments no longer paste at a page corner; estimates unchanged)
@@ -632,6 +633,7 @@ update the numbers.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-30 | patch | Find text and redact has Export list…, saving the word list for Import list…. Estimates unchanged. |
 | 2026-11-30 | minor | Print pages from thumbnails: the Pages panel and Organize pages thumbnail menus have Print pages…, which opens Print on the picked pages, or the page clicked. Estimates unchanged. |
 | 2026-11-30 | patch | Paste between pages: What: the page menu opened between pages pasted at the current page's origin (its corner). Paste comments now waits for a click, as Edit > Paste comments does, and Paste lands as Edit > Paste does. |
 | 2026-11-30 | patch | Waiting image comment fixes: What: the waiting picture is dropped by Escape with the keyboard away from the page view, by choosing any tool, and by full screen or Organize pages, where a later click used to add it; the note, text box and picture markers moved off screen now scroll the view towards them (it scrolled to the mirrored place); ui.command and ui.state say a picture is waiting. Why: review findings on the change below. |

@@ -214,7 +214,7 @@ fn check_label(v: RedactValidator) -> &'static str {
     }
 }
 
-fn search_rows(ui: &mut Ui, d: &mut SearchDraft, import: &mut bool) {
+fn search_rows(ui: &mut Ui, d: &mut SearchDraft, import: &mut bool, export: &mut bool) {
     let mode = d.mode;
     let patterns: Vec<Entry<RedactPattern>> = REDACT_PATTERNS.iter().map(|p| Entry::new(*p, tl!(p.label()))).collect();
     let checks: Vec<Entry<Option<RedactValidator>>> = std::iter::once(Entry::new(None, tl!("None")))
@@ -233,8 +233,11 @@ fn search_rows(ui: &mut Ui, d: &mut SearchDraft, import: &mut bool) {
                 .lines(4)
                 .enabled(mode == SearchMode::Words)
                 .show(ui);
-            *import = Button::new(tl!("Import list…")).enabled(mode == SearchMode::Words).show(ui).clicked();
             let n = pdfcraft_engine::redact_word_list(&d.words).len();
+            Row::new().show(ui, |ui, _| {
+                *import = Button::new(tl!("Import list…")).enabled(mode == SearchMode::Words).show(ui).clicked();
+                *export = Button::new(tl!("Export list…")).enabled(mode == SearchMode::Words && n > 0).show(ui).clicked();
+            });
             Text::new(crate::i18n::fmt(tl!("{n} word(s) or phrase(s)"), &[("n", &n.to_string())])).shade(Shade::Muted).show(ui);
             Radio::new(SearchMode::Patterns).label(tl!("Patterns")).show(ui);
             Field::new(tl!("Pattern")).enabled(mode == SearchMode::Patterns).show(ui, |ui, _| {
@@ -303,12 +306,13 @@ pub(crate) fn show_search(app: &mut PdfCraftApp, ui: &mut Ui) {
     let mut draft = std::mem::take(&mut app.redact_search);
     let mut open = true;
     let mut import = false;
+    let mut export = false;
     let shown = FormDialog::new(tl!("Find text and redact"), Bind::bound(&mut draft))
         .opened(Bind::bound(&mut open))
         .ok_label(tl!("Mark all"))
         .accept_stays_open(true)
         .show(ui, |ui, _, d| {
-            search_rows(ui, d, &mut import);
+            search_rows(ui, d, &mut import, &mut export);
             true
         });
     app.redact_search = draft;
@@ -320,6 +324,9 @@ pub(crate) fn show_search(app: &mut PdfCraftApp, ui: &mut Ui) {
     }
     if import {
         app.pick_files(FilePurpose::RedactWords, false);
+    }
+    if export {
+        app.export_word_list();
     }
 }
 
