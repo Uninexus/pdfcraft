@@ -1,5 +1,6 @@
 # Where PdfCraft falls short of Acrobat Pro
 
+> **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** minor (Prepare a form has Convert XFA to a static form; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** minor (thumbnail menus have Print pages…, in the Pages panel and Organize pages; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (page menu between pages: Paste and Paste comments no longer paste at a page corner; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (a waiting image comment is dropped by Escape from anywhere, by choosing a tool and by full screen or Organize pages; placing markers moved off screen are followed the right way; the control channel says a picture is waiting; `comment.image-comment` stays partial; estimates unchanged)

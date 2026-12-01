@@ -38,6 +38,8 @@ pub enum Needs {
     HasFields,
     /// The document has redaction marks and allows changes.
     HasRedactions,
+    /// The document is an XFA form that can be made a static one, and allows changes.
+    StaticXfa,
     /// The document has page marks of this kind and allows changes.
     Marks(crate::MarkKind),
     /// The document's security may be changed (owner, or nothing restricted), or would be
@@ -415,6 +417,7 @@ const ALL_COMMANDS: &[CommandSpec] = &[
     c("form.detect", "Detect form fields", None, None, Modification, "scan"),
     c("form.merge_data", "Merge data files into spreadsheet…", None, None, Nothing, "file-spreadsheet"),
     c("form.flatten", "Flatten form fields", None, None, HasFields, "layers"),
+    c("form.static", "Convert XFA to a static form…", None, None, StaticXfa, "layers"),
     c("form.prepare", "Prepare a form", None, None, Modification, "text-cursor-input"),
     c("form.tab_order.row", "Tab order: by rows", None, None, HasFields, "rows-3"),
     c("form.tab_order.column", "Tab order: by columns", None, None, HasFields, "columns-3"),
@@ -663,6 +666,7 @@ pub fn is_enabled(spec: &CommandSpec, session: &Session, active: Option<DocId>) 
         HasComments => doc.is_some_and(|d| d.allows_modification() && !d.info.annotations.is_empty()),
         HasFields => doc.is_some_and(|d| d.allows_modification() && !d.form.is_empty()),
         HasRedactions => doc.is_some_and(|d| d.allows_modification() && d.redaction_marks() > 0),
+        StaticXfa => doc.is_some_and(|d| d.allows_modification() && d.xfa_can_be_static()),
         Security => doc.is_some_and(|d| d.allows_security_change() || d.can_unlock()),
         ProtectedSecurity => doc.is_some_and(|d| (d.allows_security_change() || d.can_unlock()) && d.security_summary().is_some()),
         Unlock => doc.is_some_and(|d| d.can_unlock()),

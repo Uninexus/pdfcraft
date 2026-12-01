@@ -2434,6 +2434,7 @@ fn all_tools() -> Vec<ToolDef> {
             "Make an XFA form an ordinary PDF form: the XFA packets (template, data, scripts) and PdfCraft's private keys go; the pages as laid out and the fields with their values stay, so every viewer shows the same form and none lays it out again. Its scripts no longer run. Undoable until saved.",
         )
         .destructive()
+        .cmd("form.static")
         .with(schema(json!({ "doc": doc() }), &["doc"])),
         t("sign_preview", "Check before signing", "Sign ▸ Check before signing: what in the document could make it look or behave differently later (JavaScript, XFA, field and link actions, media, comments, layers, attachments, fonts that aren't embedded). Each finding has id, message, count and names. An empty list is not a guarantee.")
             .ro()
