@@ -980,8 +980,8 @@ impl PdfCraftApp {
             "edit.remove_links" => self.remove_all_links(ctx),
             "comment.import" => self.import_comments_dialog(),
             "form.import_data" => self.import_data_dialog(),
-            "comment.image" => self.pick_image_comment(),
-            "comment.image_clipboard" => self.image_comment_from_clipboard(ctx),
+            "comment.image" => self.pick_image_comment(None),
+            "comment.image_clipboard" => self.image_comment_from_clipboard(ctx, None),
             "comment.stamp" => {
                 self.left = crate::LeftPanel::Tool("stamp");
                 self.reveal_tools();

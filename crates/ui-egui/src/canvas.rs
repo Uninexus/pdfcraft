@@ -1374,6 +1374,21 @@ fn background_context(ui: &egui::Ui, session: &mut PageSession, cx: &PageBodyCx<
     session.menu_for = comment.map(|index| (page, Owner::Comment { index }));
 }
 
+/// The Menu key's place for the page menu's actions: the page under `at`, where the menu hangs,
+/// and nowhere between the pages, rather than where a pointer last opened the menu.
+fn key_context_anchor(session: &mut PageSession, cx: &PageBodyCx<'_>, body: &PageBody<'_>, at: Pos2) {
+    let geo = cx.geometry(body);
+    let under =
+        body.pages.iter().find(|placed| placed.rect.contains(at)).and_then(|placed| Some((placed.page, session.page_xform(placed.page, geo)?)));
+    match under {
+        Some((page, xf)) => {
+            let page_cx = comments::PageCx { page, xf: &xf, info: cx.info, prefs: cx.prefs, allowed: cx.allowed, hidden: cx.comments_hidden };
+            comments::context_anchor(&page_cx, &mut session.comments, at);
+        }
+        None => session.comments.context_at = None,
+    }
+}
+
 /// The page body, run by the page view on every run of its canvas body. Its order is the paint order, and with it
 /// the stacking order hit testing ranks on: the placed pages recorded, the parts registered, the tool host, then the
 /// overlays.
@@ -1499,8 +1514,12 @@ fn page_before(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallb
         // The Menu key's request hangs the menu at the view's centre and leaves the comments alone.
         let secondary = egui::PointerButton::Secondary;
         let by_pointer = ui.input(|i| i.pointer.button_pressed(secondary) || i.pointer.button_released(secondary));
-        if let Some(request) = reply.context.as_ref().filter(|_| by_pointer) {
-            background_context(ui, session, cx, body, request.at);
+        if let Some(request) = reply.context.as_ref() {
+            if by_pointer {
+                background_context(ui, session, cx, body, request.at);
+            } else {
+                key_context_anchor(session, cx, body, request.at);
+            }
         }
         out.context = reply.context;
         out.back_to_select = finish.back_to_select;
@@ -2515,6 +2534,12 @@ fn apply_frame_requests(app: &mut PdfCraftApp, ctx: &egui::Context, index: usize
         Some(PageMenuAction::AddComment(page, at)) => {
             app.views[index].session.comments.composer =
                 Some(crate::comments::Composer { page, at, kind: crate::comments::ComposerKind::Note, text: String::new(), focus: true });
+        }
+        Some(PageMenuAction::AddImageComment(page, at)) => {
+            app.pick_image_comment(Some((page, at)));
+        }
+        Some(PageMenuAction::AddClipboardComment(page, at)) => {
+            app.image_comment_from_clipboard(ctx, Some((page, at)));
         }
         Some(PageMenuAction::FlattenComments) => {
             app.views[index].session.comments.select(None);

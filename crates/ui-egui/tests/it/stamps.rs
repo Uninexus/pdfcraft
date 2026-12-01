@@ -338,3 +338,75 @@ fn an_image_comment_is_scrolled_into_view() {
     let middle = egui::pos2(page.center().x, page.center().y);
     assert!(view.contains(middle), "the new comment, at the page's middle {middle:?}, is in the view {view:?}");
 }
+
+/// The page menu's two picture rows put the comment where the menu was opened: by right-click,
+/// at the pointer; by the Menu key, where the menu hangs, not where a pointer last opened it.
+#[test]
+fn the_page_menu_puts_an_image_comment_where_it_was_opened() {
+    use craft::host::{Picked, ScriptedFiles};
+    use craft::platform::clipboard::ClipboardImage;
+
+    let mut png = Vec::new();
+    image::RgbImage::from_pixel(30, 10, image::Rgb([20, 120, 220])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let picture = std::env::temp_dir().join(format!("pdfcraft-image-comment-here-{}.png", std::process::id()));
+    std::fs::write(&picture, png).unwrap();
+    let files = ScriptedFiles::answering([Picked::Paths(vec![picture.clone()])]);
+    let clipboard =
+        crate::support::RecordingClipboard::holding_image(ClipboardImage { width: 30, height: 10, rgba: [200u8, 30, 30, 255].repeat(30 * 10) });
+    let mut app = pdfcraft_ui_egui::PdfCraftApp::with_host(crate::support::host_with_files(files), crate::support::services(clipboard));
+    app.set_option(&egui::Context::default(), "language", "en").unwrap();
+    let blank = pdfcraft_engine::Session::new().create_blank(300.0, 400.0, 1).unwrap();
+    app.open_bytes(&egui::Context::default(), "blank.pdf", None, blank.to_vec()).unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        app
+    });
+    h.run_steps(6);
+    h.state_mut().set_option(&egui::Context::default(), "zoom", "100").unwrap();
+    h.run_steps(8);
+
+    let page = h.state().views[0].page_screen_rect(0).expect("the page is shown");
+    // The screen point of a place on the page, given as fractions from its left and top.
+    let on_screen = |x: f32, y: f32| egui::pos2(page.left() + page.width() * x, page.top() + page.height() * y);
+    // The middle of the newest comment, as the same fractions.
+    let newest = |h: &Harness<'static, pdfcraft_ui_egui::PdfCraftApp>| {
+        let s = h.state();
+        let a = s.session.get(s.views[0].id).unwrap().info.annotations.iter().max_by_key(|a| a.index).unwrap().clone();
+        assert_eq!(a.subtype, "Stamp");
+        ((a.rect[0] + a.rect[2]) / 600.0, 1.0 - (a.rect[1] + a.rect[3]) / 800.0)
+    };
+    let right_click = |h: &mut Harness<'static, pdfcraft_ui_egui::PdfCraftApp>, pos: egui::Pos2| {
+        h.hover_at(pos);
+        h.run_steps(1);
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE });
+            h.run_steps(1);
+        }
+        h.run_steps(3);
+    };
+    for (row, x, y) in [("Add clipboard picture here", 0.3, 0.25), ("Add image comment here…", 0.7, 0.6)] {
+        right_click(&mut h, on_screen(x, y));
+        h.get_by_label(row).click();
+        h.run_steps(6);
+        let (mx, my) = newest(&h);
+        assert!((mx - x).abs() < 0.02 && (my - y).abs() < 0.02, "{row}: at ({x}, {y}), not ({mx}, {my})");
+        assert_eq!(h.state().quick_tool, QuickTool::Select);
+        // The added comment is selected; let it go, so the next menu is the page's.
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+    }
+
+    // A right-click far from the middle, closed again, then the menu by its key.
+    right_click(&mut h, on_screen(0.1, 0.9));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
+    h.run_steps(4);
+    h.get_by_label("Add clipboard picture here").click();
+    h.run_steps(6);
+    let (mx, my) = newest(&h);
+    let view = h.state().views[0].viewport_rect();
+    let hung = ((view.center().x - page.left()) / page.width(), (view.center().y - page.top()) / page.height());
+    assert!((mx - hung.0).abs() < 0.05 && (my - hung.1).abs() < 0.05, "at the view's middle {hung:?}, not ({mx}, {my})");
+    let _ = std::fs::remove_file(&picture);
+}

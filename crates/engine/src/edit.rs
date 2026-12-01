@@ -188,6 +188,16 @@ pub enum Edit {
         author: String,
         line: Option<String>,
     },
+    /// A picture as a comment at the point `at` (user space) on `page`: a stamp at its natural
+    /// size (at most 200 pt) centred there, then moved as far as needed to stay on the visible
+    /// page. A point that isn't finite is refused.
+    AddImageComment {
+        page: usize,
+        at: [f64; 2],
+        name: String,
+        file: MarkFile,
+        author: String,
+    },
     /// Rich Media ▸ Add 3D: a U3D or PRC `model` as a 3D annotation in `rect` on `page`, named
     /// `name` (its alternate description). Its poster is the picture in `poster` (a PDF page or an
     /// image) fitted inside `rect`, keeping its shape and centred, or a labelled frame without one.

@@ -256,7 +256,7 @@ impl Edit {
             Edit::SetMeasurementScale { .. } => Label::of("Set measurement scale"),
             Edit::AddAnnotation(a) => Label::of(add_annotation(&a.shape)),
             Edit::AddTextBox { new, .. } => Label::of(add_annotation(&new.shape)),
-            Edit::AddCustomStamp { .. } => Label::of("Add stamp"),
+            Edit::AddCustomStamp { .. } | Edit::AddImageComment { .. } => Label::of("Add stamp"),
             Edit::AddModel3d { .. } => Label::of("Add 3D model"),
             Edit::DeleteAnnotation { .. } => Label::of("Delete comment"),
             Edit::PasteComments { .. } => Label::of("Paste comments"),

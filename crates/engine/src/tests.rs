@@ -17448,3 +17448,43 @@ fn a_signature_background_shows_faded_behind_the_words() {
     assert!(!pixels.iter().any(|p| p[0] > 150 && p[1] < 60 && p[2] < 60), "never at full strength");
     assert!(pixels.iter().any(|p| p[0] < 80 && p[1] < 80 && p[2] < 80), "the words are drawn over it");
 }
+
+/// A picture added as a comment at a point near a page's corner is moved onto the page whole, on a
+/// turned page too; one with room is centred on the point.
+#[test]
+fn an_image_comment_stays_on_the_page_it_was_put_on() {
+    let mut png = Vec::new();
+    image::RgbImage::from_pixel(80, 40, image::Rgb([20, 120, 220])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let bytes = Arc::new(png);
+    let mut session = Session::new().with_clock(|| 1_700_000_000);
+    let blank = session.create_blank(300.0, 400.0, 1).unwrap();
+    let id = session.open_new("corner.pdf", blank).unwrap();
+    let comment = |at: [f64; 2]| Edit::AddImageComment {
+        page: 0,
+        at,
+        name: "Shot".into(),
+        file: MarkFile { name: "shot.png".into(), bytes: bytes.clone(), page: 0 },
+        author: "Test".into(),
+    };
+    for degrees in [0, 90] {
+        if degrees != 0 {
+            session.apply(id, Edit::RotatePages { pages: vec![0], degrees }).unwrap();
+        }
+        for at in [[0.0, 0.0], [300.0, 400.0], [298.0, 3.0], [150.0, 200.0]] {
+            session.apply(id, comment(at)).unwrap();
+            let r = session.get(id).unwrap().info.annotations.iter().max_by_key(|a| a.index).unwrap().rect;
+            assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[2] <= 300.0 && r[3] <= 400.0, "{degrees}, {at:?}: on the page: {r:?}");
+            let (w, h) = (r[2] - r[0], r[3] - r[1]);
+            assert!((w.max(h) / w.min(h) - 2.0).abs() < 0.05, "{degrees}, {at:?}: its shape: {r:?}");
+            // Moved no further than needed: the point is still on the picture.
+            let (x, y) = (at[0] as f32, at[1] as f32);
+            assert!(x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3], "{degrees}, {at:?}: under the point: {r:?}");
+            if at == [150.0, 200.0] {
+                assert!(((r[0] + r[2]) / 2.0 - x).abs() < 0.01 && ((r[1] + r[3]) / 2.0 - y).abs() < 0.01, "{degrees}: centred: {r:?}");
+            }
+        }
+    }
+    let count = session.get(id).unwrap().info.annotations.len();
+    assert!(session.apply(id, comment([f64::NAN, 10.0])).is_err());
+    assert_eq!(session.get(id).unwrap().info.annotations.len(), count, "nothing was added");
+}
