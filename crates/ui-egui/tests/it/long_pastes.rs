@@ -399,3 +399,70 @@ fn a_tag_title_is_kept_whole() {
     let doc = h.state().session.get(h.state().views[0].id).unwrap();
     assert_eq!(doc.tags()[1].title.as_deref(), Some(title.as_str()));
 }
+
+// The next three boxes are craft-libs widgets, with no limit to set from here.
+
+#[test]
+fn the_find_bar_searches_for_the_whole_of_a_long_paste() {
+    let mut h = harness(1);
+    assert!(h.execute("edit.find"));
+    h.run_steps(4);
+    let query = long_text("query");
+    paste(&mut h, "Find text", &query);
+    let find = h.state().views[0].find.as_ref().unwrap();
+    assert_eq!((&find.query, &find.case_query), (&query, &query));
+}
+
+#[test]
+fn replace_with_writes_the_whole_of_a_long_paste() {
+    let mut h = harness(1);
+    assert!(h.execute("edit.replace"));
+    h.run_steps(4);
+    paste(&mut h, "Find text", "fox");
+    // The page's text loads in the background before its match is listed.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h.state().views[0].find.as_ref().is_none_or(|f| f.matches.is_empty()) {
+        assert!(std::time::Instant::now() < deadline, "no match for fox");
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let with = long_text("replacement");
+    paste(&mut h, "Replace with:", &with);
+    // The row may settle over a few frames once the status text changes its width.
+    h.run_steps(8);
+    h.get_by_label("Replace All").click();
+    h.run_steps(4);
+    let doc = h.state().session.get(h.state().views[0].id).unwrap();
+    // The paragraph wraps the new text over many lines.
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let written = words(&doc.text_blocks(0).into_iter().map(|b| b.text).collect::<Vec<_>>().join(" "));
+    assert!(written.contains(&words(&with)), "{} characters written of {}", written.len(), with.len());
+}
+
+#[test]
+fn renaming_a_bookmark_keeps_a_long_title_whole() {
+    let mut h = harness(1);
+    h.set_option("panel", "bookmarks").unwrap();
+    h.run_steps(4);
+    let title = |h: &Harness<'static, PdfCraftApp>| h.state().session.get(h.state().views[0].id).unwrap().info.outline[0].title.clone();
+    // A new bookmark opens its rename box.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::B);
+    h.run_steps(3);
+    let long = long_text("bookmark");
+    paste_here(&mut h, &long);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(title(&h), long);
+    // Renaming it again and typing at its end keeps what was there.
+    h.get_by_label(&long).click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Rename").click();
+    h.run_steps(3);
+    h.key_press(egui::Key::End);
+    h.run_steps(1);
+    h.event(egui::Event::Text("!".to_owned()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(title(&h), format!("{long}!"));
+}
