@@ -1770,6 +1770,7 @@ fn screenshot_png(shot: &Value) -> Vec<u8> {
 
 #[test]
 fn screenshots_of_window_and_region() {
+    let _gpu = crate::gpu();
     let (mut h, c) = harness();
     // The harness makes its GPU renderer on the first render. Make it here, outside the screenshot's
     // deadline, so a loaded machine does not time the first capture out.
