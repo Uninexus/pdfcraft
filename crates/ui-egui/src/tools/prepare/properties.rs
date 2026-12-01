@@ -74,10 +74,11 @@ fn flag_box(ui: &mut egui::Ui, d: &mut FieldDraft, bit: u32, inverted: bool, lab
     }
 }
 
-/// A labelled one-line text field.
+/// A labelled one-line text field. It holds the whole of a paste (a long default value, say), not
+/// only the 1,024 characters a single-line box keeps by itself.
 pub(super) fn text_row(ui: &mut egui::Ui, salt: &'static str, label: &str, value: &mut String) {
     Field::new(label.to_owned()).id_salt(salt).show(ui, |ui, _| {
-        TextField::new(label.to_owned(), Bind::bound(&mut *value)).show(ui);
+        TextField::new(label.to_owned(), Bind::bound(&mut *value)).limit(None).show(ui);
     });
 }
 

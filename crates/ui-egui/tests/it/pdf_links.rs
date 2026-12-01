@@ -312,3 +312,23 @@ fn tab_reaches_the_link_view_bar() {
     h.run_steps(4);
     h.get_by_role_and_label(Role::Dialog, "Create Link");
 }
+
+/// A long pasted address (a mail or file-sharing link) is saved whole, not cut to the 1,024
+/// characters a single-line box keeps by itself.
+#[test]
+fn a_long_pasted_link_address_is_saved_whole() {
+    let mut h = harness();
+    assert!(h.execute("edit.link"));
+    let (a, b) = (at(&h, 40.0, 300.0), at(&h, 160.0, 320.0));
+    drag(&mut h, a, b);
+    h.get_by_role_and_label(Role::TextInput, "Link URL").click();
+    h.run_steps(1);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(1);
+    let address = format!("https://example.org/?q={}&end=1", "a".repeat(1500));
+    h.event(egui::Event::Paste(address.clone()));
+    h.run_steps(3);
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    assert_eq!(links(&h)[0].action, LinkAction::Uri(address));
+}

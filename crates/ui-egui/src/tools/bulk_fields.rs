@@ -538,7 +538,7 @@ fn body(ui: &mut Ui, d: &mut Draft, recent: &RecentColours, request: &mut Option
                 let mut text = c.value.clone();
                 row(ui, "Tooltip:", c, false, |ui, _| {
                     ui.horizontal(|ui| {
-                        TextField::new(tl!("Tooltip").to_owned(), Bind::bound(&mut text)).show(ui);
+                        TextField::new(tl!("Tooltip").to_owned(), Bind::bound(&mut text)).limit(None).show(ui);
                         if was_mixed {
                             Text::new(tl!("Mixed").to_owned()).show(ui);
                         }

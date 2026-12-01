@@ -657,7 +657,9 @@ fn web_rows(ui: &mut egui::Ui, url: &mut String, on: bool) {
         field = field.help(Help::Text(tl!("Type the web address.").to_string().into()));
     }
     field.show(ui, |ui, _| {
-        TextField::new(tl!("Link URL").to_string(), Bind::bound(&mut *url)).placeholder("https://example.org").enabled(on).show(ui);
+        // No limit: a single-line box would otherwise keep only the first 1,024 characters of a
+        // pasted address, and the link would open the wrong one.
+        TextField::new(tl!("Link URL").to_string(), Bind::bound(&mut *url)).placeholder("https://example.org").limit(None).enabled(on).show(ui);
     });
 }
 

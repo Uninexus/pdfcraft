@@ -1,5 +1,6 @@
 # Where PdfCraft falls short of Acrobat Pro
 
+> **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (long pasted web addresses, field lists and field default values are no longer cut at 1,024 characters; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (redaction word lists over the limits are refused, not shortened; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (Find text and redact has Export list…; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** minor (Prepare a form has Convert XFA to a static form; estimates unchanged)
@@ -634,6 +635,7 @@ update the numbers.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-30 | patch | Long pastes: Link URL, the bookmark web address, a field action's Value box and Field Properties text boxes kept only the first 1,024 characters and saved them as if whole. They hold the whole paste; a bookmark address over 2,048 characters is refused with the reason. Estimates unchanged. |
 | 2026-11-30 | patch | Redaction word lists: a list over 1,000 entries, or an entry over 256 characters, was cut and the rest stayed readable while success was reported. The app, redact_mark and redact_folder now refuse it and say why; carriage returns alone end lines too. Estimates unchanged. |
 | 2026-11-30 | patch | Find text and redact has Export list…, saving the word list for Import list…. Estimates unchanged. |
 | 2026-11-30 | minor | Print pages from thumbnails: the Pages panel and Organize pages thumbnail menus have Print pages…, which opens Print on the picked pages, or the page clicked. Estimates unchanged. |
