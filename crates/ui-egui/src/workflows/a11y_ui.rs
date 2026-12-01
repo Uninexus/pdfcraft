@@ -2,11 +2,13 @@
 //! the Accessibility Checker panel (results by category, with Fix, Skip rule, Explain, Check
 //! again and Show report on each rule) and the Set Alternate Text dialog.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use craft::behavior::{DisplayOrder, IconId, ItemSource, Selection, SelectionChange};
+use craft::host::{PickRequest, Picked, WriteIntent};
 use craft::pages::ui::{PageRangeChoices, PageRangeOptions};
 use craft::pages::{PageRange, PageScope};
 use craft::theme::variant::Tone;
@@ -25,8 +27,8 @@ use craft::ui::sections::Section;
 use craft::ui::text::{AltText, AltTextField};
 use egui::Ui;
 use pdfcraft_cos::ObjRef;
-use pdfcraft_engine::DocId;
-use pdfcraft_engine::a11y::{Category, Figure, Options, Report, Rule, Status};
+use pdfcraft_engine::a11y::{Category, Figure, Options, Report, ReviewDecision, ReviewOutcome, Rule, Status};
+use pdfcraft_engine::{DocId, a11y_review};
 
 use crate::{PdfCraftApp, PropsTab, RightPanel};
 
@@ -74,6 +76,39 @@ pub struct A11yState {
     pub explain: Option<Rule>,
     /// The rule whose context menu is open.
     pub menu: Option<Rule>,
+    /// The review file in use for each document.
+    pub reviews: HashMap<DocId, ReviewFile>,
+    /// What the open review decision dialog is about: the document, its edit generation and the rule.
+    pending_review: Option<(DocId, u64, Rule)>,
+}
+
+/// The review file a document's decisions are kept in. Every decision shown is in the file: one
+/// that could not be written is not kept.
+#[derive(Clone, Debug)]
+pub struct ReviewFile {
+    pub path: PathBuf,
+    /// The document's edit generation when the file was read or written: after any change the
+    /// decisions are no longer shown.
+    pub generation: u64,
+    pub decisions: Vec<ReviewDecision>,
+}
+
+/// A rule's decision for the whole document.
+fn rule_decision(decisions: &[ReviewDecision], rule: Rule) -> Option<&ReviewDecision> {
+    decisions.iter().find(|d| d.rule == rule && d.page.is_none())
+}
+
+/// A decision's name in the interface.
+fn outcome_label(outcome: ReviewOutcome) -> &'static str {
+    match outcome {
+        ReviewOutcome::Accepted => tl!("Accepted"),
+        ReviewOutcome::NeedsWork => tl!("Needs work"),
+        ReviewOutcome::Skipped => tl!("Not reviewed"),
+    }
+}
+
+fn file_label(path: &Path) -> String {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,6 +120,8 @@ pub(crate) enum PanelAction {
     Options,
     GoTo(usize, Option<[f64; 4]>),
     GoToTag(ObjRef, Option<usize>, Option<[f64; 4]>),
+    Review(Rule),
+    OpenReview,
 }
 
 /// Rules with an automatic (or guided) fix.
@@ -220,6 +257,172 @@ pub(crate) fn open_make_accessible(app: &mut PdfCraftApp, ctx: &egui::Context) {
     crate::dialogs::host::open(app, HostedParamDialog::new(ctx, MAKE_KEY, fields, make_dialog));
 }
 
+/// The key of the review decision dialog.
+const REVIEW_KEY: &str = "a11y.review_decision";
+
+/// The review decision dialog for the rule named `rule`.
+fn review_dialog<'a>(fields: &'a mut DialogFields, rule: &str) -> ParamDialog<'a> {
+    let fits = fields.text("note").unwrap_or_default().len() <= a11y_review::MAX_NOTE_BYTES;
+    let footer = if fits {
+        crate::i18n::fmt(tl!("{rule}. The decision is written to a review file of its own; the PDF is not changed."), &[("rule", rule)])
+    } else {
+        tl!("The note is too long.").to_string()
+    };
+    let choices = [None, Some(ReviewOutcome::Accepted), Some(ReviewOutcome::NeedsWork), Some(ReviewOutcome::Skipped)]
+        .into_iter()
+        .map(|o| (o.map_or("none", ReviewOutcome::id).to_string(), o.map_or(tl!("No decision"), outcome_label).into()))
+        .collect();
+    let params = vec![
+        Param::new("decision", tl!("Decision"), ParamKind::choice(choices, Some("none".to_string()))),
+        Param::new("note", tl!("Note"), ParamKind::text("")).max_chars(usize::MAX),
+    ];
+    ParamDialog::new(REVIEW_KEY, tl!("Review decision"), params)
+        .values(Bind::bound(fields))
+        .ok_label(Label::from(tl!("Record")))
+        .ok_enabled(fits)
+        .footer_note(Label::from(footer))
+}
+
+impl PdfCraftApp {
+    /// The active document, when a review file can describe it: it has no unsaved changes.
+    fn reviewable(&mut self) -> Option<(DocId, u64)> {
+        let (_, id) = self.active_ids()?;
+        let doc = self.session.get(id)?;
+        if doc.dirty {
+            self.notify_tr("Save the document first: review decisions belong to one saved version of it.");
+            return None;
+        }
+        Some((id, doc.edit_generation()))
+    }
+
+    /// The review file whose decisions still describe `id`.
+    fn current_review(&self, id: DocId) -> Option<&ReviewFile> {
+        let doc = self.session.get(id)?;
+        self.a11y.reviews.get(&id).filter(|r| !doc.dirty && r.generation == doc.edit_generation())
+    }
+
+    fn open_review_decision(&mut self, ctx: &egui::Context, rule: Rule) {
+        let Some((id, generation)) = self.reviewable() else { return };
+        let prior = self.current_review(id).and_then(|r| rule_decision(&r.decisions, rule));
+        let mut fields = DialogFields::new();
+        fields.set("decision", prior.map_or("none", |d| d.outcome.id()).to_string());
+        fields.set("note", prior.and_then(|d| d.note.clone()).unwrap_or_default());
+        self.a11y.pending_review = Some((id, generation, rule));
+        let name = tl!(rule.name()).to_string();
+        crate::dialogs::host::open(self, HostedParamDialog::new(ctx, REVIEW_KEY, fields, move |fields| review_dialog(fields, &name)));
+    }
+
+    /// Record what the dialog answered: into the review file in use, else into one asked for now.
+    fn record_review_decision(&mut self, outcome: Option<ReviewOutcome>, note: String) {
+        let Some((id, generation, rule)) = self.a11y.pending_review.take() else { return };
+        if self.reviewable() != Some((id, generation)) {
+            self.notify_tr("The document changed, so the decision was not recorded.");
+            return;
+        }
+        let note = Some(note).filter(|n| !n.trim().is_empty());
+        let decision = outcome.map(|outcome| ReviewDecision { rule, outcome, page: None, note });
+        if let Some(path) = self.current_review(id).map(|r| r.path.clone()) {
+            self.write_review(id, &path, rule, decision);
+            return;
+        }
+        if decision.is_none() {
+            return;
+        }
+        let name = self.session.get(id).map(|d| d.name.trim_end_matches(".pdf").trim_end_matches(".PDF").to_string()).unwrap_or_default();
+        let request = PickRequest::save("a11y.review")
+            .title(tl!("Save the review decisions"))
+            .filter("JSON", &["json"])
+            .file_name(format!("{name} accessibility review.json"));
+        let target = self.pick_target(Some(id));
+        self.pick_file(request, target, move |app, _, picked: Picked| match picked.first_path() {
+            Some(path) => app.write_review(id, &path, rule, decision),
+            None => app.notify_tr("No review file was chosen, so the decision was not recorded."),
+        });
+    }
+
+    /// Put `decision` (none removes) for `rule` into the review file at `path`. A file already
+    /// there keeps its other decisions; one that reviews something else is left as it is.
+    fn write_review(&mut self, id: DocId, path: &Path, rule: Rule, decision: Option<ReviewDecision>) {
+        let Some(doc) = self.session.get(id) else { return };
+        if doc.dirty {
+            self.notify_tr("The document changed, so the decision was not recorded.");
+            return;
+        }
+        let (hash, pages, generation) = (a11y_review::revision_hash(&doc.bytes), doc.info.pages.len(), doc.edit_generation());
+        let name = file_label(path);
+        let mut decisions = if self.host.files().exists(path) {
+            match self.read_review(path, &hash) {
+                Ok(decisions) => decisions,
+                Err(why) => {
+                    self.notify_fmt(
+                        "The decision was not recorded, and {name} was left as it is. {why} Choose another file name.",
+                        &[("name", &name), ("why", &why)],
+                    );
+                    return;
+                }
+            }
+        } else {
+            self.current_review(id).filter(|r| r.path == path).map(|r| r.decisions.clone()).unwrap_or_default()
+        };
+        let at = decisions.iter().position(|d| d.rule == rule && d.page.is_none());
+        match (at, decision) {
+            (Some(i), Some(new)) => {
+                if let Some(old) = decisions.get_mut(i) {
+                    *old = new;
+                }
+            }
+            (Some(i), None) => {
+                decisions.remove(i);
+            }
+            (None, Some(new)) => decisions.push(new),
+            (None, None) => {}
+        }
+        let (y, m, d) = self.session.today();
+        let bytes = format!("{:#}", a11y_review::sidecar(&format!("{y}-{m:02}-{d:02}"), &hash, pages, &decisions)).into_bytes();
+        // What is written has to be readable again.
+        let written = if bytes.len() as u64 > a11y_review::MAX_SIDECAR_BYTES {
+            Err(tl!("The review file would be too large.").to_string())
+        } else {
+            self.host.files().write(path, &bytes, WriteIntent::SaveAs).map(|_| ()).map_err(|e| e.to_string())
+        };
+        match written {
+            Ok(()) => {
+                self.a11y.reviews.insert(id, ReviewFile { path: path.to_owned(), generation, decisions });
+                self.notify_fmt("Review decision saved to {name}", &[("name", &name)]);
+            }
+            Err(e) => self.notify_fmt("Couldn't write {name}: {e}", &[("name", &name), ("e", &e)]),
+        }
+    }
+
+    /// The decisions of the review file at `path`, which must review the version `hash`.
+    fn read_review(&self, path: &Path, hash: &str) -> Result<Vec<ReviewDecision>, String> {
+        let bytes = self.host.files().read(path).map_err(|e| e.to_string())?;
+        let review = a11y_review::parse_sidecar(&bytes).map_err(|_| tl!("It is not an accessibility review file.").to_string())?;
+        if review.sha256 != hash {
+            return Err(tl!("It reviews a different version of the document.").to_string());
+        }
+        Ok(review.decisions)
+    }
+
+    /// Choose a review file of this version of the document and show its decisions.
+    fn open_review_file(&mut self) {
+        let Some((id, _)) = self.reviewable() else { return };
+        let request = PickRequest::open("a11y.review").title(tl!("Open review decisions")).filter("JSON", &["json"]);
+        let target = self.pick_target(Some(id));
+        self.pick_file(request, target, move |app, _, picked: Picked| {
+            let Some(path) = picked.first_path() else { return };
+            let Some(doc) = app.session.get(id).filter(|d| !d.dirty) else { return };
+            let (hash, generation) = (a11y_review::revision_hash(&doc.bytes), doc.edit_generation());
+            match app.read_review(&path, &hash) {
+                Ok(decisions) => {
+                    app.a11y.reviews.insert(id, ReviewFile { path, generation, decisions });
+                }
+                Err(why) => app.notify_fmt("Couldn't open {name}. {why}", &[("name", &file_label(&path)), ("why", &why)]),
+            }
+        });
+    }
+}
+
 /// What the dialogs of this module answered: called once a pass, after the host ran.
 pub(crate) fn pass(ctx: &egui::Context, app: &mut PdfCraftApp) {
     if let Some(DialogResult::Ok(result)) = app.dialogs.take_by_id::<HostedParamDialog>(dialog_id("a11y.options")) {
@@ -244,6 +447,11 @@ pub(crate) fn pass(ctx: &egui::Context, app: &mut PdfCraftApp) {
     if let Some(DialogResult::Ok(result)) = app.dialogs.take_by_id::<HostedParamDialog>(dialog_id(MAKE_KEY)) {
         let language = result.fields.text("language").unwrap_or_default().trim().to_owned();
         app.run_make_accessible(ctx, &language);
+    }
+    if let Some(DialogResult::Ok(result)) = app.dialogs.take_by_id::<HostedParamDialog>(dialog_id(REVIEW_KEY)) {
+        let outcome = result.fields.text("decision").and_then(ReviewOutcome::from_id);
+        let note = result.fields.text("note").unwrap_or_default().to_string();
+        app.record_review_decision(outcome, note);
     }
     if let Some(DialogResult::Ok(answer)) = app.dialogs.take::<AltTextDialog>() {
         app.save_alt_text(ctx, answer);
@@ -375,8 +583,12 @@ fn summary(report: &Report) -> String {
 }
 
 /// The Accessibility Checker panel.
-pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId) -> Option<PanelAction> {
-    let A11yState { report, previous, collapsed, expanded, explain, menu, .. } = state;
+pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId, saved: Option<u64>) -> Option<PanelAction> {
+    let A11yState { report, previous, collapsed, expanded, explain, menu, reviews, .. } = state;
+    let review_file = reviews.get(&doc);
+    let review = review_file.filter(|r| saved == Some(r.generation));
+    // Review files are read and written by path, which a browser does not give.
+    let reviewing = !cfg!(target_arch = "wasm32");
     let mut action = None;
     let Some((_, report)) = report.as_ref().filter(|(d, _)| *d == doc) else {
         let mut notice = Notice::new(Tone::Neutral, tl!("This document hasn't been checked yet."));
@@ -401,6 +613,24 @@ pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId) -> Option<Pa
     }
     if failed > 0 && manual > 0 {
         Text::new(format!("{}: {manual}", tl!("Needs manual check"))).shade(Shade::Muted).show(ui);
+    }
+    if reviewing {
+        if Button::new(tl!("Open review decisions…")).show(ui).response().clicked() {
+            action = Some(PanelAction::OpenReview);
+        }
+        if let Some(file) = review {
+            let name = file_label(&file.path);
+            Text::new(crate::i18n::fmt(tl!("Review file: {name}"), &[("name", &name)])).shade(Shade::Muted).show(ui);
+            let pages = file.decisions.iter().filter(|d| d.page.is_some()).count();
+            if pages > 0 {
+                let kept = crate::i18n::fmt(tl!("Decisions on single pages (kept, listed in the report): {n}"), &[("n", &pages.to_string())]);
+                Text::new(kept).shade(Shade::Muted).show(ui);
+            }
+        } else if let Some(file) = review_file {
+            let name = file_label(&file.path);
+            let stale = crate::i18n::fmt(tl!("The document has changed, so the decisions in {name} are not shown."), &[("name", &name)]);
+            Text::new(stale).shade(Shade::Muted).show(ui);
+        }
     }
     if let Some((_, previous)) = previous.as_ref().filter(|(d, _)| *d == doc) {
         Section::new(tl!("Compare")).show(ui, |ui, _| {
@@ -436,10 +666,18 @@ pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId) -> Option<Pa
         .selection(Bind::bound(&mut picked))
         .show_items(ui, &lines, &mut |key, _| {
             let Some(line) = lines.0.iter().find(|l| l.key == *key) else { return ListRow::new("") };
+            let decided = match &line.kind {
+                LineKind::Rule { rule, .. } => review.and_then(|r| rule_decision(&r.decisions, *rule)),
+                _ => None,
+            };
             let row = ListRow::new(match &line.kind {
                 LineKind::Category { label, .. } => label.clone(),
                 LineKind::Rule { rule, status } => {
-                    crate::i18n::fmt(tl!("{rule} - {status}"), &[("rule", tl!(rule.name())), ("status", tl!(status.label()))])
+                    let said = crate::i18n::fmt(tl!("{rule} - {status}"), &[("rule", tl!(rule.name())), ("status", tl!(status.label()))]);
+                    match decided {
+                        Some(d) => crate::i18n::fmt(tl!("{row} - Review: {decision}"), &[("row", &said), ("decision", outcome_label(d.outcome))]),
+                        None => said,
+                    }
                 }
                 // The checker hands over the sentence and the document's own words apart, so the sentence is said in
                 // the panel's language with those words still in it.
@@ -459,7 +697,14 @@ pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId) -> Option<Pa
                     let (icon, tone) = status_icon(*status);
                     let row = row.icon(IconSpec::svg(icon)).tone(tone);
                     let row = if *status == Status::Skipped { row.ink(RowInk::Muted) } else { row };
-                    if explained == Some(*rule) { row.below(Text::new(tl!(rule.explanation())).shade(Shade::Muted), |_| {}) } else { row }
+                    let mut below = Vec::new();
+                    if explained == Some(*rule) {
+                        below.push(tl!(rule.explanation()).to_string());
+                    }
+                    if let Some(note) = decided.and_then(|d| d.note.as_deref()) {
+                        below.push(crate::i18n::fmt(tl!("Note: {note}"), &[("note", note)]));
+                    }
+                    if below.is_empty() { row } else { row.below(Text::new(below.join("\n")).shade(Shade::Muted), |_| {}) }
                 }
             }
         });
@@ -504,7 +749,7 @@ pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId) -> Option<Pa
     }
     if let Some(rule) = *menu {
         let status = report.result(rule).map(|r| r.status);
-        let entries = [
+        let mut entries = vec![
             Entry::new(String::from("fix"), tl!("Fix")).enabled(fixable(rule) && status == Some(Status::Failed)),
             Entry::new(String::from("skip"), tl!("Skip Rule")).enabled(status != Some(Status::Skipped)),
             Entry::new(String::from("explain"), tl!("Explain")),
@@ -513,6 +758,9 @@ pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId) -> Option<Pa
             Entry::new(String::from("report"), tl!("Show Report")),
             Entry::new(String::from("options"), tl!("Options…")),
         ];
+        if reviewing {
+            entries.insert(3, Entry::new(String::from("review"), tl!("Record review decision…")));
+        }
         let shown = Menu::context(tl!("Accessibility results"), &out.response).pick(ui, &entries);
         match shown.picked.as_deref() {
             Some("fix") => action = Some(PanelAction::Fix(rule)),
@@ -521,6 +769,7 @@ pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId) -> Option<Pa
             Some("again") => action = Some(PanelAction::CheckAgain),
             Some("report") => action = Some(PanelAction::ShowReport),
             Some("options") => action = Some(PanelAction::Options),
+            Some("review") => action = Some(PanelAction::Review(rule)),
             _ => {}
         }
         if shown.closed.is_some() {
@@ -657,7 +906,9 @@ impl PdfCraftApp {
         let (y, m, d) = self.session.today();
         // The saved report reads the way the interface reads, down to its `lang` attribute.
         let lang = crate::i18n::current();
-        let html = pdfcraft_engine::a11y::report_html(report, &doc.name, &format!("{y}-{m:02}-{d:02}"), lang.code(), &crate::i18n::words);
+        let date = format!("{y}-{m:02}-{d:02}");
+        let decisions = self.current_review(id).map_or(&[][..], |r| r.decisions.as_slice());
+        let html = pdfcraft_engine::a11y::report_html_with_review(report, &doc.name, &date, lang.code(), &crate::i18n::words, decisions);
         let stem = doc.name.trim_end_matches(".pdf").trim_end_matches(".PDF").to_string();
         let title = tl!("Save the accessibility report").to_string();
         self.write_files(&[(format!("{stem} Accessibility Report.html"), std::sync::Arc::new(html.into_bytes()))], &title);
@@ -678,6 +929,8 @@ impl PdfCraftApp {
             PanelAction::CheckAgain => self.run_accessibility_check(),
             PanelAction::Options => open_a11y_options(self, ctx),
             PanelAction::ShowReport => self.show_accessibility_report(),
+            PanelAction::Review(rule) => self.open_review_decision(ctx, rule),
+            PanelAction::OpenReview => self.open_review_file(),
             PanelAction::GoTo(p, bbox) => self.a11y_show_on_page(index, p, bbox),
             PanelAction::GoToTag(object, page, bbox) => {
                 let Some((_, id)) = self.active_ids() else { return };

@@ -1,5 +1,6 @@
 # Where PdfCraft falls short of Acrobat Pro
 
+> **Last reviewed:** 2026-12-01 | **Last updated:** 2026-12-01 | **Change:** patch (the accessibility checker records review decisions; estimates unchanged)
 > **Last reviewed:** 2026-12-01 | **Last updated:** 2026-12-01 | **Change:** patch (Link Properties warns of a web address PdfCraft would not open; estimates unchanged)
 > **Last reviewed:** 2026-12-01 | **Last updated:** 2026-12-01 | **Change:** patch (importing another PDF's comments says how many had no page; estimates unchanged)
 > **Last reviewed:** 2026-12-01 | **Last updated:** 2026-12-01 | **Change:** patch (a partial form data import says what it left out; estimates unchanged)
@@ -642,6 +643,7 @@ update the numbers.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-01 | patch | Accessibility checker: a rule can be marked Accepted, Needs work or Not reviewed, with a note, in the review file the tools already use; the HTML report lists the decisions. Estimates unchanged. |
 | 2026-12-01 | patch | Link Properties saved a web address such as `www.example.com`, or one over 2,048 characters, without a word, and a click on the link was then refused. It now says so under Link URL (OK still saves what was typed), and `link_list` marks such a link `blocked`. Estimates unchanged. |
 | 2026-12-01 | patch | Import comments from another PDF: comments on pages past the last page (and replies to them) were left out without a word in the app or in doc_import_data. The app now says how many, and `import_repairs` lists them. Estimates unchanged. |
 | 2026-11-30 | patch | Link Properties: Open a PDF file has Browse… (desktop), which names the chosen file from the document's folder or says why it can't. Estimates unchanged. |

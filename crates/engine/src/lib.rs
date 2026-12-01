@@ -16,6 +16,7 @@
 /// registers no `ai.` command or `ai_` tool and shows no AI window, tool group or preferences page.
 pub const AI_ENABLED: bool = option_env!("PDFCRAFT_NO_AI").is_none();
 
+pub mod a11y_review;
 pub mod actions;
 pub mod ai_edit;
 pub mod autotag;

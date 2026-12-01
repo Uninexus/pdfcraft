@@ -78,7 +78,8 @@ pub fn panel_body(app: &mut PdfCraftApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>,
                 sig_action = crate::sign_ui::panel(ui, &doc.signatures, sig_open);
             }
             RightPanel::Accessibility => {
-                a11y_action = crate::a11y_ui::panel(ui, a11y, id);
+                // Review decisions belong to a saved version, so unsaved changes give no generation.
+                a11y_action = crate::a11y_ui::panel(ui, a11y, id, (!doc.dirty).then(|| doc.edit_generation()));
             }
             RightPanel::Tags => {
                 let tags = tags_state.tags(doc);
