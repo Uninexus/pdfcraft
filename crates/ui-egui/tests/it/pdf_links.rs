@@ -332,3 +332,31 @@ fn a_long_pasted_link_address_is_saved_whole() {
     h.run_steps(3);
     assert_eq!(links(&h)[0].action, LinkAction::Uri(address));
 }
+
+/// Link Properties says so when PdfCraft would not open the address typed (no `https://`, or too long), and
+/// still saves it: the warning follows the field.
+#[test]
+fn link_properties_warns_of_an_address_it_would_not_open() {
+    let mut h = harness();
+    assert!(h.execute("edit.link"));
+    let (a, b) = (at(&h, 40.0, 300.0), at(&h, 160.0, 320.0));
+    drag(&mut h, a, b);
+    let paste = |h: &mut Harness<'static, PdfCraftApp>, address: &str| {
+        h.get_by_role_and_label(Role::TextInput, "Link URL").click();
+        h.run_steps(1);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(1);
+        h.event(egui::Event::Paste(address.into()));
+        h.run_steps(3);
+    };
+    let warned = |h: &Harness<'static, PdfCraftApp>| h.query_by_label_contains("PdfCraft won't open this address").is_some();
+    paste(&mut h, "https://example.org/");
+    assert!(!warned(&h));
+    paste(&mut h, &format!("https://example.org/?q={}", "a".repeat(3000)));
+    assert!(h.query_by_label_contains("it is 3023 characters long").is_some());
+    paste(&mut h, "www.example.org");
+    assert!(warned(&h));
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    assert_eq!(links(&h)[0].action, LinkAction::Uri("www.example.org".into()), "the warning doesn't block or rewrite");
+}

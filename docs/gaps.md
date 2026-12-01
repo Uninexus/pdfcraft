@@ -1,5 +1,6 @@
 # Where PdfCraft falls short of Acrobat Pro
 
+> **Last reviewed:** 2026-12-01 | **Last updated:** 2026-12-01 | **Change:** patch (Link Properties warns of a web address PdfCraft would not open; estimates unchanged)
 > **Last reviewed:** 2026-12-01 | **Last updated:** 2026-12-01 | **Change:** patch (importing another PDF's comments says how many had no page; estimates unchanged)
 > **Last reviewed:** 2026-12-01 | **Last updated:** 2026-12-01 | **Change:** patch (a partial form data import says what it left out; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (Link Properties has Browse… for the PDF a link opens; estimates unchanged)
@@ -641,6 +642,7 @@ update the numbers.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-01 | patch | Link Properties saved a web address such as `www.example.com`, or one over 2,048 characters, without a word, and a click on the link was then refused. It now says so under Link URL (OK still saves what was typed), and `link_list` marks such a link `blocked`. Estimates unchanged. |
 | 2026-12-01 | patch | Import comments from another PDF: comments on pages past the last page (and replies to them) were left out without a word in the app or in doc_import_data. The app now says how many, and `import_repairs` lists them. Estimates unchanged. |
 | 2026-11-30 | patch | Link Properties: Open a PDF file has Browse… (desktop), which names the chosen file from the document's folder or says why it can't. Estimates unchanged. |
 | 2026-11-30 | patch | Find: for a query over 1,024 characters, Include comments and Include bookmarks (find bar, Advanced search, all open documents) listed nothing without saying why. Comments and bookmark titles now use page search's matcher: any length, the same case and whole-word rules, and `^` as an ordinary character. Estimates unchanged. |

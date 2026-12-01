@@ -17930,3 +17930,21 @@ fn pdf_watermark_uses_visible_source_crop_through_tools() {
         assert_eq!(rendered[0], rendered[1], "same displayed source gives identical saved watermark at target rotation {rotation}");
     }
 }
+
+/// A web link PdfCraft would refuse to open is listed with `blocked`; one it opens is not.
+#[test]
+fn link_list_says_which_web_links_will_not_open() {
+    let dir = workdir("blocked-links");
+    std::fs::write(dir.join("one.pdf"), fixture(1)).unwrap();
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "one.pdf" }))["doc"].as_u64().unwrap();
+    let long = format!("https://example.org/?q={}", "a".repeat(3000));
+    for (i, url) in ["https://example.org/", "www.example.org", long.as_str()].into_iter().enumerate() {
+        let top = 100 + 40 * i;
+        ok(&mut a, "link_add", json!({ "doc": doc, "page": 1, "rect": [72, top, 200, top + 20], "url": url }));
+    }
+    let listed = ok(&mut a, "link_list", json!({ "doc": doc }));
+    assert_eq!(listed["links"][0].get("blocked"), None, "{listed}");
+    assert!(listed["links"][1]["blocked"].as_str().is_some(), "{listed}");
+    assert!(listed["links"][2]["blocked"].as_str().is_some_and(|why| why.contains("characters long")), "{listed}");
+}
