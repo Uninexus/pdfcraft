@@ -1147,6 +1147,45 @@ fn extract_as_separate_files_asks_before_replacing_a_file() {
     assert_ne!(h.files.file(&existing).as_deref(), Some(&b"mine"[..]), "Replace replaced it");
 }
 
+/// An export that writes one file asks for its name. A name of another type gets the export's
+/// extension added instead of that file being replaced, asking first if the result is taken.
+#[test]
+fn a_one_file_export_is_named_in_the_save_dialog() {
+    let dir = std::path::PathBuf::from("/scripted/export-named");
+    let (original, taken) = (dir.join("brief.pdf"), dir.join("brief.pdf.png"));
+    let mut h = rig(&[1], ScriptedFiles::held().with_file(&original, b"the pdf".to_vec()));
+    let export = |h: &mut Rig, command: &str, picked: Picked| {
+        assert!(h.execute(command));
+        h.steps(2);
+        press(h, "Export");
+        h.answer(picked);
+        h.steps(3);
+        h.files.requests().pop().expect("a pick")
+    };
+    let pick = |path: &std::path::Path| Picked::Paths(vec![path.to_path_buf()]);
+
+    let request = export(&mut h, "export.image", Picked::Cancelled);
+    assert!(matches!(request.kind, PickKind::Save), "one page asks for a file name");
+    assert_eq!(request.file_name.as_deref(), Some("doc0_page_1.png"));
+    assert!(h.files.written().is_empty(), "cancelling writes nothing");
+
+    export(&mut h, "export.image", pick(&dir.join("Exhibit A.PNG")));
+    assert!(h.files.file(&dir.join("Exhibit A.PNG")).is_some(), "the chosen name is used as typed");
+    let request = export(&mut h, "export.text", pick(&dir.join("notes")));
+    assert_eq!(request.file_name.as_deref(), Some("doc0.txt"));
+    assert!(h.files.file(&dir.join("notes.txt")).is_some(), "the extension is added");
+
+    export(&mut h, "export.image", pick(&original));
+    assert!(h.files.file(&taken).is_some(), "a PDF's name is not given to a picture");
+    assert_eq!(h.files.file(&original).as_deref(), Some(&b"the pdf"[..]));
+    let written = h.files.written().len();
+    export(&mut h, "export.image", pick(&original));
+    assert_eq!(h.files.written().len(), written, "the dialog never asked about the added name");
+    press(&mut h, "Replace");
+    h.steps(3);
+    assert_eq!(h.files.written().len(), written + 1);
+}
+
 /// Export all images and Export to Image into a folder that already holds their files ask first:
 /// Cancel writes nothing, Replace writes them again.
 #[test]
@@ -1155,7 +1194,7 @@ fn image_exports_ask_before_replacing_files() {
     let mut png = Vec::new();
     image::write_buffer_with_format(&mut std::io::Cursor::new(&mut png), &[200, 30, 30], 1, 1, image::ColorType::Rgb8, image::ImageFormat::Png)
         .unwrap();
-    let pdf = pdfcraft_engine::Session::new().create_from_images(&[("p.png".into(), png)]).unwrap().to_vec();
+    let pdf = pdfcraft_engine::Session::new().create_from_images(&[("p.png".into(), png.clone()), ("q.png".into(), png)]).unwrap().to_vec();
     for command in ["export.all_images", "export.image"] {
         let mut h = harness(&[]);
         let ctx = h.ctx.clone();

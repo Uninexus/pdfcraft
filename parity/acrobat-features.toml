@@ -7632,8 +7632,8 @@ milestone = "M10"
 status = "shipped"
 commands = ["export.image"]
 tools = ["doc_export_images", "page_render"]
-evidence = ["crates/ui-egui/tests/it/export.rs::export_dialogs_write_images_and_text", "crates/engine/src/tests.rs::export_images_and_text_follow_the_working_file", "crates/automation/tests/it/automation.rs::exporting_images_and_text_through_tools"]
-notes = "PNG at 72–600 dpi, page ranges; includes unsaved edits; background thread with progress"
+evidence = ["crates/ui-egui/tests/it/pickers.rs::a_one_file_export_is_named_in_the_save_dialog", "crates/ui-egui/tests/it/export.rs::export_dialogs_write_images_and_text", "crates/engine/src/tests.rs::export_images_and_text_follow_the_working_file", "crates/automation/tests/it/automation.rs::exporting_images_and_text_through_tools"]
+notes = "PNG at 72–600 dpi, page ranges; includes unsaved edits; background thread with progress. On the desktop an export of one page (any image format) asks for the file name in the Save dialog; several pages go into a chosen folder, named after the document."
 
 [[feature]]
 id = "create.export-jpeg-tiff"
@@ -7692,8 +7692,8 @@ milestone = "M10"
 status = "shipped"
 commands = ["export.text"]
 tools = ["doc_export_text", "text_extract"]
-evidence = ["crates/ui-egui/tests/it/export.rs::export_dialogs_write_images_and_text", "crates/automation/tests/it/automation.rs::exporting_images_and_text_through_tools"]
-notes = "plain reading-order text; accessible text (tags) comes with M12"
+evidence = ["crates/ui-egui/tests/it/pickers.rs::a_one_file_export_is_named_in_the_save_dialog", "crates/ui-egui/tests/it/export.rs::export_dialogs_write_images_and_text", "crates/automation/tests/it/automation.rs::exporting_images_and_text_through_tools"]
+notes = "plain reading-order text; accessible text (tags) comes with M12. On the desktop the file is named in the Save dialog."
 
 [[feature]]
 id = "create.export-accessible-text"

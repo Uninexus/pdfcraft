@@ -792,7 +792,7 @@ impl PdfCraftApp {
             }
         };
         let Some(job) = job else {
-            return self.submit_export(id, export.task, export.dir);
+            return self.submit_export_replacing(id, export.task, export.dir, export.confirmed);
         };
         let (settings, guard) = (job.settings.clone(), job.guard.clone());
         let count = Arc::new(JobCount::default());
@@ -817,7 +817,7 @@ impl PdfCraftApp {
         match self.session.get(doc).map(|d| d.export_source_with_ocr(&found)) {
             Some(Ok(source)) => {
                 export.task.src = source;
-                self.submit_export(doc, export.task, export.dir);
+                self.submit_export_replacing(doc, export.task, export.dir, export.confirmed);
             }
             Some(Err(e)) => self.notify_error(e),
             None => {}
@@ -1909,9 +1909,11 @@ mod tests {
                 min_side: 0,
                 pages: vec![0],
                 stem: "doc".into(),
+                file: None,
                 note: String::new(),
             },
             dir: std::env::temp_dir(),
+            confirmed: Default::default(),
         };
         let guard = app.session.ocr_guard(id).unwrap();
         let waiting = export(&app);
