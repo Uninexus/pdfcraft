@@ -163,7 +163,7 @@ impl StackDialog for ActionEditorDialog {
                 TextField::new(tl!("Action name:"), Bind::bound(&mut d.name)).show(ui);
             });
             Field::new(tl!("Description:")).show(ui, |ui, _| {
-                TextField::new(tl!("Description:"), Bind::bound(&mut d.description)).show(ui);
+                TextField::new(tl!("Description:"), Bind::bound(&mut d.description)).limit(None).show(ui);
             });
             FieldGroup::new(tl!("Steps")).show(ui, |ui, _| {
                 if d.steps.is_empty() {
@@ -177,7 +177,7 @@ impl StackDialog for ActionEditorDialog {
                         let label = format!("{}. {}", i + 1, tl!(s.label()));
                         Text::new(label.clone()).show(ui);
                         if let Some(arg) = s.arg_mut() {
-                            TextField::new(label, Bind::bound(arg)).show(ui);
+                            TextField::new(label, Bind::bound(arg)).limit(None).show(ui);
                         }
                         if Button::new(tl!("Remove")).show(ui).clicked() {
                             remove = Some(i);
@@ -325,7 +325,7 @@ impl StackDialog for ActionPromptDialog {
                 } else if let Some(value) = asks.iter().position(|&at| at == i).and_then(|k| values.get_mut(k)) {
                     let label = format!("{}. {}", i + 1, tl!(step.label()));
                     Field::new(label.clone()).show(ui, |ui, _| {
-                        TextField::new(label.clone(), Bind::bound(value)).show(ui);
+                        TextField::new(label.clone(), Bind::bound(value)).limit(None).show(ui);
                     });
                 }
             }

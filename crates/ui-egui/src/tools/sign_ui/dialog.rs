@@ -377,7 +377,7 @@ fn choose(ui: &mut egui::Ui, d: &mut SignDraft, ids: &[DigitalIdEntry], asked: &
 /// A labelled text field row.
 fn text_row(ui: &mut egui::Ui, label: &'static str, value: &mut String) {
     Field::new(label).show(ui, |ui, _| {
-        TextField::new(label, Bind::bound(&mut *value)).show(ui);
+        TextField::new(label, Bind::bound(&mut *value)).limit(None).show(ui);
     });
 }
 
@@ -402,19 +402,19 @@ fn configure(ui: &mut egui::Ui, d: &mut SignDraft, asked: &mut Asked) {
         });
         for (label, value) in [(tl!("Password"), &mut n.password), (tl!("Confirm Password"), &mut n.confirm)] {
             Field::new(label).show(ui, |ui, _| {
-                TextField::new(label, Bind::bound(&mut *value)).masked().show(ui);
+                TextField::new(label, Bind::bound(&mut *value)).masked().limit(None).show(ui);
             });
         }
         caption(tl!("Valid for 5 years, for digital signatures. Self-signed IDs are usually not trusted by others.")).show(ui);
     } else {
         Field::new(tl!("File (.p12, .pfx)")).show(ui, |ui, _| {
-            TextField::new(tl!("File (.p12, .pfx)"), Bind::bound(&mut n.file)).show(ui);
+            TextField::new(tl!("File (.p12, .pfx)"), Bind::bound(&mut n.file)).limit(None).show(ui);
             if Button::new(tl!("Browse…")).show(ui).clicked() {
                 asked.browse = true;
             }
         });
         Field::new(tl!("Password")).show(ui, |ui, _| {
-            TextField::new(tl!("Password"), Bind::bound(&mut n.file_password)).masked().show(ui);
+            TextField::new(tl!("Password"), Bind::bound(&mut n.file_password)).masked().limit(None).show(ui);
         });
     }
     error(ui, &d.error);
@@ -762,7 +762,7 @@ fn sign_as(ui: &mut egui::Ui, d: &mut SignDraft, ids: &[DigitalIdEntry], kept: K
     warn_before_signing(ui, warnings);
     for (label, value) in [(tl!("Reason"), &mut d.reason), (tl!("Location"), &mut d.location)] {
         Field::new(label).show(ui, |ui, _| {
-            TextField::new(label, Bind::bound(&mut *value)).placeholder(tl!("Optional")).show(ui);
+            TextField::new(label, Bind::bound(&mut *value)).placeholder(tl!("Optional")).limit(None).show(ui);
         });
     }
     if in_os_key_store {
@@ -775,7 +775,7 @@ fn sign_as(ui: &mut egui::Ui, d: &mut SignDraft, ids: &[DigitalIdEntry], kept: K
     } else {
         Field::new(tl!("Digital ID password")).show(ui, |ui, _| {
             // PLAN: `submits()` is assumed to make Enter report `EditResponse::submitted`.
-            let out = TextField::new(tl!("Digital ID password"), Bind::bound(&mut d.password)).masked().submits().show(ui);
+            let out = TextField::new(tl!("Digital ID password"), Bind::bound(&mut d.password)).masked().limit(None).submits().show(ui);
             if out.submitted {
                 asked.submit = true;
             }

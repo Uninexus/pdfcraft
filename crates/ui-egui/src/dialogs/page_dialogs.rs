@@ -197,7 +197,7 @@ impl ExtractFacts {
         };
         let bad = chosen.is_err();
         let params = vec![
-            Param::new("pages", tl!("Pages"), ParamKind::text("")).hint(hint),
+            Param::new("pages", tl!("Pages"), ParamKind::text("")).max_chars(usize::MAX).hint(hint),
             Param::custom("pages-message", "", move |ui, _, _| {
                 let text = Text::new(message.clone());
                 if bad { text.tone(Tone::Bad).show(ui) } else { text.show(ui) }
@@ -371,7 +371,7 @@ impl InsertSource {
             ),
             Err(e) => e,
         };
-        let params = vec![Param::new("pages", tl!("Pages (such as 1-3, 6; empty for all)"), ParamKind::text(""))];
+        let params = vec![Param::new("pages", tl!("Pages (such as 1-3, 6; empty for all)"), ParamKind::text("")).max_chars(usize::MAX)];
         ParamDialog::new(INSERT_RANGE, tl!("Insert Pages"), params).ok_enabled(ready).footer_note(note).values(Bind::bound(fields))
     }
 }

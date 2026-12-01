@@ -1,5 +1,6 @@
 # Where PdfCraft falls short of Acrobat Pro
 
+> **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (long pasted page ranges, document and comment text, signing boxes and digital ID passwords are no longer cut at 1,024 characters; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (long pasted web addresses, field lists and field default values are no longer cut at 1,024 characters; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (redaction word lists over the limits are refused, not shortened; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (Find text and redact has Export list…; estimates unchanged)
@@ -635,6 +636,7 @@ update the numbers.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-30 | patch | Long pastes: page ranges (Print, Combine, Extract, Insert, print presets), document properties, comment author and subject, attachment descriptions, redaction overlay text, the signing boxes and digital ID passwords, action values, tag titles and the advanced search box kept only the first 1,024 characters. They hold the whole paste. The find bar, Replace with and renaming a bookmark still stop at 1,024 (shared widgets). Estimates unchanged. |
 | 2026-11-30 | patch | Long pastes: Link URL, the bookmark web address, a field action's Value box and Field Properties text boxes kept only the first 1,024 characters and saved them as if whole. They hold the whole paste; a bookmark address over 2,048 characters is refused with the reason. Estimates unchanged. |
 | 2026-11-30 | patch | Redaction word lists: a list over 1,000 entries, or an entry over 256 characters, was cut and the rest stayed readable while success was reported. The app, redact_mark and redact_folder now refuse it and say why; carriage returns alone end lines too. Estimates unchanged. |
 | 2026-11-30 | patch | Find text and redact has Export list…, saving the word list for Import list…. Estimates unchanged. |

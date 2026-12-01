@@ -275,7 +275,7 @@ pub(crate) fn panel(
             TextField::new(tl!("Tag type"), Bind::bound(&mut draft.kind)).enabled(can_edit).show(ui);
         });
         Field::new(tl!("Title")).show(ui, |ui, _| {
-            TextField::new(tl!("Title"), Bind::bound(&mut draft.title)).enabled(can_edit).show(ui);
+            TextField::new(tl!("Title"), Bind::bound(&mut draft.title)).limit(None).enabled(can_edit).show(ui);
         });
         Field::new(tl!("Actual text")).show(ui, |ui, _| {
             TextField::new(tl!("Actual text"), Bind::bound(&mut draft.actual_text)).lines(2).enabled(can_edit).show(ui);

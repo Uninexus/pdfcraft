@@ -34,7 +34,7 @@ impl PdfCraftApp {
                 tl!("Edit attachment description"),
                 vec![
                     Param::read_only_text("name", tl!("Name"), name.clone()),
-                    Param::new("description", tl!("Description"), ParamKind::text(description.clone())),
+                    Param::new("description", tl!("Description"), ParamKind::text(description.clone())).max_chars(usize::MAX),
                 ],
             )
             .values(Bind::bound(fields))

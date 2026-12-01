@@ -267,7 +267,7 @@ fn tagging_form_fields_opens_the_tags_panel() {
 }
 
 /// Two tagged figures: an image without alternate text and a bar (role-mapped Photo) with.
-const FIGURES: &[u8] = b"%PDF-1.7
+pub(crate) const FIGURES: &[u8] = b"%PDF-1.7
 1 0 obj << /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /StructTreeRoot 5 0 R >> endobj
 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
 3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /StructParents 0 /Resources << /XObject << /Im 10 0 R >> >> >> endobj

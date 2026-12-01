@@ -134,7 +134,7 @@ impl RedactPrefs {
             d.use_overlay = b;
         }
         if let Some(t) = v["overlay"].as_str() {
-            d.overlay = t.chars().take(1000).collect();
+            d.overlay = t.to_owned();
         }
         if let Some(b) = v["use_code"].as_bool() {
             d.use_code = b;

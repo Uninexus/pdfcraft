@@ -69,7 +69,7 @@ fn props_rows(ui: &mut Ui, d: &mut RedactPrefs, recent: &RecentColours, request:
         });
         let codes_on = on && d.use_code;
         Field::new(tl!("Custom text")).enabled(on && !d.use_code).show(ui, |ui, _| {
-            TextField::new(tl!("Custom text"), Bind::bound(&mut d.overlay)).show(ui);
+            TextField::new(tl!("Custom text"), Bind::bound(&mut d.overlay)).limit(None).show(ui);
         });
         let sets: Vec<Entry<_>> = REDACTION_CODE_SETS.iter().map(|s| Entry::new(*s, s.name)).collect();
         Field::new(tl!("Code set")).enabled(codes_on).show(ui, |ui, _| {
