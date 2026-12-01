@@ -28,6 +28,7 @@ use craft::ui::runtime::requests::ColorRequest;
 use craft::ui::text::{NumberField, TextField};
 use egui::{Pos2, Rect};
 use pdfcraft_cos::ObjRef;
+use pdfcraft_engine::links::{BlockedLink, MAX_DOCUMENT_URL, document_url};
 use pdfcraft_engine::{
     Edit, EmbeddedTarget, LaunchTarget, LinkAction, LinkHighlight, LinkItem, LinkStyle, LinkZoom, MAX_EMBEDDED_PAGE, NamedTarget, SAFE_MENU_NAMES,
     ThreadTarget,
@@ -444,6 +445,8 @@ pub(crate) struct LinkPropsDialog {
     draft: LinkDraft,
     /// The document's page count, which bounds the Go to a page view target.
     pages: usize,
+    /// The document's base URI, which a relative web address is resolved against.
+    base: Option<String>,
     /// The document's article threads, which the Go to an article thread action chooses among.
     threads: Vec<ThreadChoice>,
     /// Whether the dialog is open: bound to the form's open state, so the host's dialog closes with it.
@@ -468,12 +471,13 @@ pub(crate) enum LinkAnswer {
 }
 
 impl LinkPropsDialog {
-    /// The dialog editing `draft` in a document of `pages` pages and these article threads.
-    pub(crate) fn new(draft: LinkDraft, pages: usize, threads: Vec<ThreadChoice>, recent: RecentColours) -> Self {
+    /// The dialog editing `draft` in a document of `pages` pages, this base URI and these article threads.
+    pub(crate) fn new(draft: LinkDraft, pages: usize, base: Option<String>, threads: Vec<ThreadChoice>, recent: RecentColours) -> Self {
         LinkPropsDialog {
             id: dialog_id("linkProps"),
             draft,
             pages,
+            base,
             threads,
             open: true,
             colour_request: None,
@@ -643,6 +647,8 @@ fn appearance(ui: &mut egui::Ui, d: &mut LinkDraft, request: &mut Option<ColorRe
 struct ActionCx<'a> {
     /// The document's page count.
     pages: usize,
+    /// The document's base URI.
+    base: Option<&'a str>,
     /// The document's article threads.
     threads: &'a [ThreadChoice],
     /// Why Browse…'s last file was not taken, and the path field as it then was.
@@ -670,7 +676,7 @@ fn action(ui: &mut egui::Ui, d: &mut LinkDraft, cx: &ActionCx<'_>, browse: &mut 
         let embedded_hint = if kind == LinkKind::Embedded && existing { embedded_problem(d) } else { None };
         RadioGroup::new(tl!("Link Action").to_string(), Bind::bound(&mut d.kind)).show(ui, |ui, _| {
             Radio::new(LinkKind::Web).label(tl!("Open a web page").to_string()).show(ui);
-            web_rows(ui, &mut d.url, kind == LinkKind::Web);
+            web_rows(ui, &mut d.url, cx.base, kind == LinkKind::Web);
             Radio::new(LinkKind::Page).label(tl!("Go to a page view").to_string()).show(ui);
             choose = page_rows(ui, &mut d.target, &mut d.zoom, cx.pages, kind == LinkKind::Page);
             Radio::new(LinkKind::Thread).label(tl!("Go to an article thread").to_string()).enabled(existing).show(ui);
@@ -693,11 +699,31 @@ fn action(ui: &mut egui::Ui, d: &mut LinkDraft, cx: &ActionCx<'_>, browse: &mut 
     choose
 }
 
+/// Why PdfCraft would not open a link to `url` in a document with this base URI: the check a click
+/// makes. OK is still offered, as another reader may take the address.
+fn address_warning(url: &str, base: Option<&str>) -> Option<String> {
+    let opened = pdfcraft_render::resolve_uri(base, url).unwrap_or_else(|| url.to_string());
+    let why = match document_url(&opened) {
+        Ok(_) => return None,
+        Err(BlockedLink::TooLong(n)) => crate::i18n::fmt(
+            tl!("PdfCraft won't open this address: it is {n} characters long, and the most it opens is {max}."),
+            &[("n", &n.to_string()), ("max", &MAX_DOCUMENT_URL.to_string())],
+        )
+        .to_string(),
+        Err(BlockedLink::Hidden) => tl!("PdfCraft won't open this address: it contains hidden or invisible characters.").to_string(),
+        Err(_) => tl!("PdfCraft won't open this address. Use a complete one, such as https://example.org or mailto:name@example.org.").to_string(),
+    };
+    Some(why)
+}
+
 /// The web address row of the Link Action group.
-fn web_rows(ui: &mut egui::Ui, url: &mut String, on: bool) {
+fn web_rows(ui: &mut egui::Ui, url: &mut String, base: Option<&str>, on: bool) {
     let mut field = Field::new(tl!("Link URL").to_string());
-    if on && !draft_ok_url(url) {
-        field = field.help(Help::Text(tl!("Type the web address.").to_string().into()));
+    if on {
+        let help = if draft_ok_url(url) { address_warning(url, base) } else { Some(tl!("Type the web address.").to_string()) };
+        if let Some(help) = help {
+            field = field.help(Help::Text(help.into()));
+        }
     }
     field.show(ui, |ui, _| {
         // No limit: a single-line box would otherwise keep only the first 1,024 characters of a
@@ -886,11 +912,11 @@ impl StackDialog for LinkPropsDialog {
 
     fn show(&mut self, ui: &mut egui::Ui, _: &DialogStack) -> Option<DialogResult<LinkAnswer>> {
         let title = if self.draft.index.is_some() { tl!("Link Properties") } else { tl!("Create Link") };
-        let LinkPropsDialog { draft, pages, threads, open, colour_request, recent, browse_request, file_note, .. } = self;
+        let LinkPropsDialog { draft, pages, base, threads, open, colour_request, recent, browse_request, file_note, .. } = self;
         let has_threads = !threads.is_empty();
         let reason = ok_reason(draft, has_threads);
         let form = FormDialog::new(title.to_string(), Bind::bound(&mut *draft)).opened(Bind::bound(open)).ok_reason(reason);
-        let cx = ActionCx { pages: *pages, threads: threads.as_slice(), file_note: file_note.as_ref() };
+        let cx = ActionCx { pages: *pages, base: base.as_deref(), threads: threads.as_slice(), file_note: file_note.as_ref() };
         let mut choose = None;
         let shown = form.show(ui, |ui, _, d| {
             appearance(ui, d, colour_request, recent);
@@ -923,12 +949,13 @@ impl PdfCraftApp {
             (Some(l), Some(doc)) => existing_draft(doc, &l, page, index),
             _ => LinkDraft { page, rect: rect.unwrap_or_default(), ..LinkDraft::default() },
         };
-        let (pages, threads) = self.session.get(id).map_or((1, Vec::new()), |d| (d.info.pages.len(), thread_choices(d)));
+        let (pages, base, threads) =
+            self.session.get(id).map_or((1, None, Vec::new()), |d| (d.info.pages.len(), d.info.uri_base.clone(), thread_choices(d)));
         // Properties opened afresh replace a view still being chosen.
         if let Some(view) = self.active.and_then(|i| self.views.get_mut(i)) {
             view.session.links.picking = None;
         }
-        crate::dialogs::host::open(self, LinkPropsDialog::new(draft, pages, threads, self.recent_colours.clone()));
+        crate::dialogs::host::open(self, LinkPropsDialog::new(draft, pages, base, threads, self.recent_colours.clone()));
     }
 
     /// One pass of Link Properties for the app: opens the colour picker the Color row asked for, and
@@ -1016,8 +1043,8 @@ impl PdfCraftApp {
                 return;
             }
         }
-        let (pages, threads) = (doc.info.pages.len(), thread_choices(doc));
-        crate::dialogs::host::open(self, LinkPropsDialog::new(*draft, pages, threads, self.recent_colours.clone()));
+        let (pages, base, threads) = (doc.info.pages.len(), doc.info.uri_base.clone(), thread_choices(doc));
+        crate::dialogs::host::open(self, LinkPropsDialog::new(*draft, pages, base, threads, self.recent_colours.clone()));
         ctx.request_repaint();
     }
 
@@ -1257,8 +1284,14 @@ pub(crate) fn edit_for(d: &LinkDraft) -> Edit {
 
 #[cfg(test)]
 mod tests {
-    use super::{LinkDraft, LinkKind, edit_for, zoom_label};
+    use super::{LinkDraft, LinkKind, address_warning, edit_for, zoom_label};
     use pdfcraft_engine::{Edit, LinkAction, LinkStyle, LinkZoom};
+
+    #[test]
+    fn a_relative_address_the_base_uri_completes_is_not_warned_about() {
+        assert!(address_warning("page.html", None).is_some());
+        assert!(address_warning("page.html", Some("https://example.org/docs/")).is_none());
+    }
 
     fn draft(current: LinkAction) -> LinkDraft {
         LinkDraft {

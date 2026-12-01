@@ -157,6 +157,10 @@ impl Automation {
                             Some(_) => None,
                             None => pdfcraft_render::resolve_uri(doc.info.uri_base.as_deref(), u),
                         };
+                        // What the viewer does on a click: the same check as for `text_links`.
+                        if let Err(e) = pdfcraft_engine::links::document_url(opened.as_deref().unwrap_or(u)) {
+                            v["blocked"] = json!(e.to_string());
+                        }
                         if let Some(opened) = opened.filter(|o| o != u) {
                             v["resolved_url"] = json!(opened);
                         }
