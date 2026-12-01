@@ -1374,6 +1374,33 @@ fn background_context(ui: &egui::Ui, session: &mut PageSession, cx: &PageBodyCx<
     session.menu_for = comment.map(|index| (page, Owner::Comment { index }));
 }
 
+/// The Menu key's place for the page menu's actions, rather than where a pointer last opened the
+/// menu: the point `at`, where the menu hangs, when a page is there. Between pages (the middle of
+/// a two-page spread, a gap in continuous view) it is the middle of what is on screen of the
+/// current page, or else of the page nearest `at`.
+fn key_context_anchor(session: &mut PageSession, cx: &PageBodyCx<'_>, body: &PageBody<'_>, at: Pos2) {
+    let on_screen = || {
+        body.pages.iter().filter_map(|placed| {
+            let part = placed.rect.intersect(body.rect);
+            part.is_positive().then_some((placed.page, part))
+        })
+    };
+    let target = on_screen().find(|(_, part)| part.contains(at)).map(|(page, _)| (page, at)).or_else(|| {
+        on_screen()
+            .find(|(page, _)| *page == cx.current)
+            .or_else(|| on_screen().min_by(|(_, a), (_, b)| a.distance_sq_to_pos(at).total_cmp(&b.distance_sq_to_pos(at))))
+            .map(|(page, part)| (page, part.center()))
+    });
+    session.comments.context_at = None;
+    let geo = cx.geometry(body);
+    if let Some((page, at)) = target
+        && let Some(xf) = session.page_xform(page, geo)
+    {
+        let page_cx = comments::PageCx { page, xf: &xf, info: cx.info, prefs: cx.prefs, allowed: cx.allowed, hidden: cx.comments_hidden };
+        comments::context_anchor(&page_cx, &mut session.comments, at);
+    }
+}
+
 /// The page body, run by the page view on every run of its canvas body. Its order is the paint order, and with it
 /// the stacking order hit testing ranks on: the placed pages recorded, the parts registered, the tool host, then the
 /// overlays.
@@ -1499,8 +1526,12 @@ fn page_before(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallb
         // The Menu key's request hangs the menu at the view's centre and leaves the comments alone.
         let secondary = egui::PointerButton::Secondary;
         let by_pointer = ui.input(|i| i.pointer.button_pressed(secondary) || i.pointer.button_released(secondary));
-        if let Some(request) = reply.context.as_ref().filter(|_| by_pointer) {
-            background_context(ui, session, cx, body, request.at);
+        if let Some(request) = reply.context.as_ref() {
+            if by_pointer {
+                background_context(ui, session, cx, body, request.at);
+            } else {
+                key_context_anchor(session, cx, body, request.at);
+            }
         }
         out.context = reply.context;
         out.back_to_select = finish.back_to_select;
@@ -2515,6 +2546,12 @@ fn apply_frame_requests(app: &mut PdfCraftApp, ctx: &egui::Context, index: usize
         Some(PageMenuAction::AddComment(page, at)) => {
             app.views[index].session.comments.composer =
                 Some(crate::comments::Composer { page, at, kind: crate::comments::ComposerKind::Note, text: String::new(), focus: true });
+        }
+        Some(PageMenuAction::AddImageComment(page, at)) => {
+            app.pick_image_comment(Some((page, at)));
+        }
+        Some(PageMenuAction::AddClipboardComment(page, at)) => {
+            app.image_comment_from_clipboard(ctx, Some((page, at)));
         }
         Some(PageMenuAction::FlattenComments) => {
             app.views[index].session.comments.select(None);

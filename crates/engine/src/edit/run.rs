@@ -1,6 +1,6 @@
 use super::{
-    AddedContent, Arc, Edit, EditError, FieldValue, ImageEdit, NewAnnotation, Shape, a11y, copy_image, decode_data_file, embed_image, fit_picture,
-    image_content_type, is_xfa_data_file, js, mark_source, measure, model_poster, strip_xfa, unrestricted, xfa, xfa_after_data_change,
+    AddedContent, Arc, Edit, EditError, FieldValue, ImageEdit, MarkFile, NewAnnotation, Shape, a11y, copy_image, decode_data_file, embed_image,
+    fit_picture, image_content_type, is_xfa_data_file, js, mark_source, measure, model_poster, strip_xfa, unrestricted, xfa, xfa_after_data_change,
 };
 use crate::SourceProblem;
 use crate::sources::{comment_source, import_pdf_comments};
@@ -55,6 +55,7 @@ pub(crate) fn check_permission(edit: &Edit, p: &pdfcraft_cos::Permissions) -> Re
         | Edit::AddTextBox { .. }
         | Edit::PasteComments { .. }
         | Edit::AddCustomStamp { .. }
+        | Edit::AddImageComment { .. }
         | Edit::AddModel3d { .. }
         | Edit::DeleteAnnotation { .. }
         | Edit::SetAnnotationContents { .. }
@@ -613,6 +614,70 @@ fn remove_marks(doc: &mut pdfcraft_cos::Document, kind: pdfcraft_edit::MarkKind,
     Ok(())
 }
 
+/// A stamp to be made from a picture file, as [`Edit::AddCustomStamp`] describes it.
+struct PictureStamp<'a> {
+    page: usize,
+    rect: [f64; 4],
+    name: &'a str,
+    file: &'a MarkFile,
+    author: &'a str,
+    line: Option<&'a str>,
+    /// Move a stamp placed at a point as far as needed to stay on the visible page.
+    keep_on_page: bool,
+}
+
+/// Move `rect` by the least that puts it inside `page`, which is at least as large.
+fn moved_inside(rect: [f64; 4], page: [f64; 4]) -> [f64; 4] {
+    let shift = |low: f64, high: f64, min: f64, max: f64| {
+        if low < min {
+            min - low
+        } else if high > max {
+            max - high
+        } else {
+            0.0
+        }
+    };
+    let dx = shift(rect[0], rect[2], page[0].min(page[2]), page[0].max(page[2]));
+    let dy = shift(rect[1], rect[3], page[1].min(page[3]), page[1].max(page[3]));
+    [rect[0] + dx, rect[1] + dy, rect[2] + dx, rect[3] + dy]
+}
+
+fn add_picture_stamp(doc: &mut pdfcraft_cos::Document, cx: &mut EditCtx, stamp: &PictureStamp<'_>) -> Result<(), EditError> {
+    let PictureStamp { page, rect, name, file, author, line, keep_on_page } = *stamp;
+    let src = mark_source(doc, file)?;
+    let line = line.map(str::trim).filter(|l| !l.is_empty()).map(|l| l.chars().take(crate::MAX_STAMP_LINE).collect::<String>());
+    let picture = (src.size.0.max(1.0), src.size.1.max(1.0));
+    // A text line adds its band under the picture, and widens the stamp to fit (#1741).
+    let (sw, sh) = pdfcraft_annot::custom_stamp_size(picture, line.as_deref());
+    let natural = rect[2] == rect[0] && rect[3] == rect[1];
+    let rotation = pdfcraft_organize::page_rotation(doc, page)?;
+    // The picture as displayed: a quarter turn swaps its sides in user space.
+    let (dw, dh) = if matches!(rotation, 90 | 270) { (sh, sw) } else { (sw, sh) };
+    let rect = if natural {
+        let visible = pdfcraft_model::page_at(doc, page).map(|p| p.crop(doc));
+        // At most 200 pt, and never past the visible page: a narrow one scales it down.
+        let fits = visible.map_or(1.0, |c| {
+            let room = |side: f64, size: f64| 0.9 * side / size.max(1.0);
+            room(c[2] - c[0], dw).min(room(c[3] - c[1], dh))
+        });
+        let k = (200.0 / sw.max(sh)).min(fits).min(1.0);
+        let (w, h) = (dw * k, dh * k);
+        let centred = [rect[0] - w / 2.0, rect[1] - h / 2.0, rect[0] + w / 2.0, rect[1] + h / 2.0];
+        match visible {
+            Some(c) if keep_on_page => moved_inside(centred, c),
+            _ => centred,
+        }
+    } else {
+        fit_picture(rect, dw, dh)
+    };
+    let shape = Shape::CustomStamp { rect, name: name.to_string(), picture: src.xobject, image: src.image, size: picture, line };
+    let style = pdfcraft_annot::Style::default_for(&shape);
+    let new = NewAnnotation { page, shape, style, contents: name.to_string(), author: author.to_string() };
+    let index = pdfcraft_annot::add_annotation(doc, &new, &cx.meta())?;
+    pdfcraft_annot::orient_image_stamp(doc, page, index, rotation)?;
+    Ok(())
+}
+
 /// Perform an edit on a working copy (the caller discards it on error).
 pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut EditCtx) -> Result<(), EditError> {
     match edit {
@@ -721,32 +786,15 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             note_skipped(doc, &report);
         }
         Edit::AddCustomStamp { page, rect, name, file, author, line } => {
-            let src = mark_source(doc, file)?;
-            let line = line.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(|l| l.chars().take(crate::MAX_STAMP_LINE).collect::<String>());
-            let picture = (src.size.0.max(1.0), src.size.1.max(1.0));
-            // A text line adds its band under the picture, and widens the stamp to fit (#1741).
-            let (sw, sh) = pdfcraft_annot::custom_stamp_size(picture, line.as_deref());
-            let natural = rect[2] == rect[0] && rect[3] == rect[1];
-            let rotation = pdfcraft_organize::page_rotation(doc, *page)?;
-            // The picture as displayed: a quarter turn swaps its sides in user space.
-            let (dw, dh) = if matches!(rotation, 90 | 270) { (sh, sw) } else { (sw, sh) };
-            let rect = if natural {
-                // At most 200 pt, and never past the visible page: a narrow one scales it down.
-                let fits = pdfcraft_model::page_at(doc, *page).map(|p| p.crop(doc)).map_or(1.0, |c| {
-                    let room = |side: f64, size: f64| 0.9 * side / size.max(1.0);
-                    room(c[2] - c[0], dw).min(room(c[3] - c[1], dh))
-                });
-                let k = (200.0 / sw.max(sh)).min(fits).min(1.0);
-                let (w, h) = (dw * k, dh * k);
-                [rect[0] - w / 2.0, rect[1] - h / 2.0, rect[0] + w / 2.0, rect[1] + h / 2.0]
-            } else {
-                fit_picture(*rect, dw, dh)
-            };
-            let shape = Shape::CustomStamp { rect, name: name.clone(), picture: src.xobject, image: src.image, size: picture, line };
-            let style = pdfcraft_annot::Style::default_for(&shape);
-            let new = NewAnnotation { page: *page, shape, style, contents: name.clone(), author: author.clone() };
-            let index = pdfcraft_annot::add_annotation(doc, &new, &cx.meta())?;
-            pdfcraft_annot::orient_image_stamp(doc, *page, index, rotation)?;
+            let stamp = PictureStamp { page: *page, rect: *rect, name, file, author, line: line.as_deref(), keep_on_page: false };
+            add_picture_stamp(doc, cx, &stamp)?;
+        }
+        Edit::AddImageComment { page, at: [x, y], name, file, author } => {
+            if !x.is_finite() || !y.is_finite() {
+                return Err(EditError::Edit(pdfcraft_edit::EditError::Invalid("the place for the picture isn't a point".into())));
+            }
+            let stamp = PictureStamp { page: *page, rect: [*x, *y, *x, *y], name, file, author, line: None, keep_on_page: true };
+            add_picture_stamp(doc, cx, &stamp)?;
         }
         Edit::AddModel3d { page, rect, model, poster, activation, name } => {
             // A file that is not a model is refused before its poster is brought in.

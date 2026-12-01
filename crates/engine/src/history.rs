@@ -66,6 +66,7 @@ pub(crate) fn scope_of(edit: &Edit) -> Scope {
         | Edit::AddTextBox { .. }
         | Edit::PasteComments { .. }
         | Edit::AddCustomStamp { .. }
+        | Edit::AddImageComment { .. }
         | Edit::AddModel3d { .. }
         | Edit::DeleteAnnotation { .. }
         | Edit::SetAnnotationContents { .. }
