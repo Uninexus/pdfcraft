@@ -150,6 +150,8 @@ pub(crate) fn post_queued(app: &mut PdfCraftApp, ctx: &egui::Context) {
     for request in std::mem::take(&mut app.progress_requests) {
         apply(app, ctx, request);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    app.recovery_health.show(ctx, &app.notices);
 }
 
 /// The text of every card shown in `ctx` after the app's queue is posted into it, oldest first: a card's title, then its

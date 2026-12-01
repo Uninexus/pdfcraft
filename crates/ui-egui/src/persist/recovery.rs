@@ -11,6 +11,9 @@
 //!
 //! Encrypted documents are stored encrypted (the working file is), so recovery never writes
 //! plaintext of a protected document to disk. The web build has no recovery store.
+//!
+//! A recovery folder that can't be used, or a copy that can't be written, is told to the user
+//! ([`RecoveryHealth`]): otherwise they would take unsaved work to be protected.
 
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
@@ -18,7 +21,13 @@ use std::time::SystemTime;
 
 #[cfg(not(target_arch = "wasm32"))]
 use craft::platform::autosave::{AutosaveDoc, RecoveryEntry, SettingsMode, adopt_legacy_recovery, recovery_dir};
+#[cfg(not(target_arch = "wasm32"))]
+use craft::theme::variant::Tone;
 use craft::ui::dialog::{DialogResult, RecoveredDocument, RecoveryAnswer, RecoveryDialog};
+#[cfg(not(target_arch = "wasm32"))]
+use craft::ui::notices::{NoticeCenter, PostedNotice};
+#[cfg(not(target_arch = "wasm32"))]
+use craft::ui::runtime::toast::ToastId;
 
 use crate::PdfCraftApp;
 
@@ -85,6 +94,86 @@ pub fn default_dictionary_dir() -> Option<PathBuf> {
     }
 }
 
+/// Whether recovery copies are being written, and the notice that says when they aren't.
+///
+/// One notice per outage, however many autosaves fail. The outage ends when a copy is written
+/// and no changed document is left whose last write failed.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub(crate) struct RecoveryHealth {
+    /// Changed documents whose last recovery write failed.
+    failing: std::collections::HashSet<u64>,
+    /// This outage has been told to the user.
+    told: bool,
+    /// What to say at the next UI pass, which is when the interface language is known.
+    unsaid: Option<RecoveryProblem>,
+    /// The notice of this outage, which may since have been dismissed.
+    card: Option<ToastId>,
+    /// A notice to take down: its outage ended.
+    retired: Option<ToastId>,
+}
+
+/// Why unsaved work is not protected, with the error's own text.
+#[cfg(not(target_arch = "wasm32"))]
+enum RecoveryProblem {
+    /// The recovery folder can't be used: recovery is off for this run.
+    Folder(String),
+    /// A copy couldn't be written; the next autosave tries again.
+    Write(String),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl RecoveryHealth {
+    /// The health of a run whose recovery folder can't be used.
+    pub(crate) fn unusable(error: String) -> Self {
+        Self { told: true, unsaid: Some(RecoveryProblem::Folder(error)), ..Self::default() }
+    }
+
+    /// A copy of document `id` couldn't be written.
+    fn failed(&mut self, id: u64, error: String) {
+        self.failing.insert(id);
+        if !self.told {
+            self.told = true;
+            self.unsaid = Some(RecoveryProblem::Write(error));
+        }
+    }
+
+    /// A copy of document `id` was written. `true` when that ends an outage the user has seen.
+    fn written(&mut self, id: u64) -> bool {
+        self.failing.remove(&id);
+        if !self.told || !self.failing.is_empty() {
+            return false;
+        }
+        self.told = false;
+        self.retired = self.card.take();
+        self.unsaid.take().is_none()
+    }
+
+    /// Post the outage's notice, or take down the one of an outage that ended.
+    pub(crate) fn show(&mut self, ctx: &egui::Context, notices: &NoticeCenter) {
+        if let Some(id) = self.retired.take() {
+            notices.remove(ctx, id);
+        }
+        let Some(problem) = self.unsaid.take() else { return };
+        let (title, message, error) = match problem {
+            RecoveryProblem::Folder(error) => (
+                tl!("Crash recovery is off"),
+                tl!(
+                    "The recovery folder can't be used, so unsaved changes would be lost if PdfCraft closed unexpectedly. Save your work often. ({e})"
+                ),
+                error,
+            ),
+            RecoveryProblem::Write(error) => (
+                tl!("Recovery copies aren't being saved"),
+                tl!("Unsaved changes may be lost if PdfCraft closes unexpectedly. Save your work. ({e})"),
+                error,
+            ),
+        };
+        let notice = PostedNotice::new(title).message(crate::i18n::fmt(message, &[("e", &error)])).tone(Tone::Bad).sticky();
+        self.card = notices.post(ctx, &notice, &[]);
+    }
+}
+
 impl PdfCraftApp {
     /// Write snapshots of every document with unsaved changes now (a frame panicked, or a
     /// snapshot must replace an older one).
@@ -110,6 +199,8 @@ impl PdfCraftApp {
             let Some(store) = self.recovery.clone() else { return };
             let docs: Vec<AutosaveDoc> =
                 self.session.autosave_docs().map(|(id, revision, dirty)| AutosaveDoc { id: id.0, revision, dirty }).collect();
+            // A document that was saved, undone clean or closed has nothing left unprotected.
+            self.recovery_health.failing.retain(|id| docs.iter().any(|d| d.id == *id && d.dirty));
             let due = self.autosave.due(now, docs.iter().cloned());
             for id in due.discard {
                 if let Err(e) = store.discard(id) {
@@ -129,8 +220,16 @@ impl PdfCraftApp {
                         };
                         store.write(id, &meta, &snap.bytes).map_err(|e| e.to_string())
                     }
-                    None => Err("the document could not be copied without its password fields".to_string()),
+                    None => Err(tl!("the document could not be copied without its password fields").to_string()),
                 };
+                match &result {
+                    Ok(()) => {
+                        if self.recovery_health.written(id) {
+                            self.notify_tr("Recovery copies are being saved again");
+                        }
+                    }
+                    Err(error) => self.recovery_health.failed(id, error.clone()),
+                }
                 // A failure leaves the document due again at the next interval.
                 if let Some(message) = self.autosave.finished(id, revision, result) {
                     log::warn!("{message}");
