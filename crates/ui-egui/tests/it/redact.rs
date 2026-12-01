@@ -8,7 +8,7 @@ use craft::host::{Picked, ScriptedFiles};
 use egui::Pos2;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use pdfcraft_ui_egui::{PdfCraftApp, SaveTarget};
 
 fn harness() -> Harness<'static, PdfCraftApp> {
@@ -734,6 +734,56 @@ fn redacting_an_imported_word_list() {
     let ctx_h = h.ctx.clone();
     h.state_mut().use_files(&ctx_h, pdfcraft_ui_egui::FilePurpose::RedactWords, vec![("huge.txt".into(), too_big)]);
     assert_eq!(h.state().redact_search.words, "Ada\nprivate\nabsent", "an oversized list changes nothing");
+}
+
+/// Export list saves the typed word list as a text file Import list reads back, by pointer or
+/// keyboard, without marking anything; a cancelled save writes nothing.
+#[test]
+fn a_typed_word_list_can_be_exported_and_imported_again() {
+    let files = Arc::new(ScriptedFiles::new());
+    let app_files = files.clone();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::app_with_files(app_files);
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app.open_bytes(&egui::Context::default(), "form.pdf", None, include_bytes!("../data/form.pdf").to_vec()).unwrap();
+        app
+    });
+    crate::support::settle(&mut h);
+    h.execute("redact.search");
+    h.run_steps(2);
+    let enabled = |h: &Harness<'static, PdfCraftApp>| !h.get_by_label("Export list…").accesskit_node().is_disabled();
+    h.state_mut().redact_search.words = "Ada Lovelace\nZoë".into();
+    h.run_steps(2);
+    assert!(!enabled(&h), "the list is not what is searched for");
+    h.state_mut().redact_search.mode = pdfcraft_ui_egui::RedactSearchMode::Words;
+    h.state_mut().redact_search.words = " \n\n".into();
+    h.run_steps(2);
+    assert!(!enabled(&h), "nothing to export");
+    h.state_mut().redact_search.words = "Ada Lovelace\nZoë".into();
+    h.run_steps(2);
+
+    let dir = std::env::temp_dir();
+    let cancelled = dir.join("pdfcraft-words-cancelled.txt");
+    files.queue(Picked::Cancelled);
+    h.get_by_label("Export list…").click();
+    h.run_steps(4);
+    assert!(files.file(&cancelled).is_none() && latest_notice(&h).is_empty(), "{}", latest_notice(&h));
+
+    let path = dir.join("pdfcraft-words.txt");
+    pick(&files, &path);
+    h.get_by_label("Export list…").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    let written = files.file(&path).expect("written");
+    assert!(latest_notice(&h).contains("pdfcraft-words.txt"), "{}", latest_notice(&h));
+    assert_eq!((marks(&h), h.state().redact_search.found), (0, None), "exporting marks nothing");
+
+    h.state_mut().redact_search.words.clear();
+    let ctx = h.ctx.clone();
+    h.state_mut().use_files(&ctx, pdfcraft_ui_egui::FilePurpose::RedactWords, vec![("pdfcraft-words.txt".into(), written.to_vec())]);
+    assert_eq!(h.state().redact_search.words, "Ada Lovelace\nZoë");
 }
 
 #[test]
