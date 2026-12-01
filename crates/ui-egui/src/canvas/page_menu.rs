@@ -22,9 +22,10 @@ pub(crate) enum PageMenuAction {
     HandTool,
     MarqueeZoom,
     Copy,
-    Paste(usize, [f64; 2]),
-    /// Paste the copied comments, centred at this point of the page.
-    PasteComments(usize, [f64; 2]),
+    /// Paste at this point of a page; between the pages, as the Edit menu does.
+    Paste(Option<(usize, [f64; 2])>),
+    /// Paste the copied comments, centred at this point of a page; between the pages, placed by a click.
+    PasteComments(Option<(usize, [f64; 2])>),
     AddComment(usize, [f64; 2]),
     /// A picture file as a comment, centred at this point of the page.
     AddImageComment(usize, [f64; 2]),
@@ -45,6 +46,8 @@ pub(crate) enum PageMenuAction {
 pub(crate) struct PageMenuPerms {
     pub can_modify: bool,
     pub can_assemble: bool,
+    /// The menu is on a page, not between them: its point is a place for what it adds or pastes.
+    pub on_page: bool,
     /// The menu is on a page, and comments may be added: a comment has a place to go.
     pub can_comment_here: bool,
     pub can_print: bool,
@@ -143,6 +146,8 @@ pub(crate) fn default_rows(perms: &PageMenuPerms, page: usize, at: [f64; 2], pic
         (IconId::new("hand"), tl!("Hand Tool").to_string(), true, A::HandTool),
         (IconId::new("zoom_in"), tl!("Marquee Zoom").to_string(), true, A::MarqueeZoom),
     ]));
+    // Between the pages `at` is no place on any page.
+    let place = perms.on_page.then_some((page, at));
     rows.push(PageMenuRow::Separator);
     rows.push(PageMenuRow::Item {
         label: tl!("Copy").to_string(),
@@ -153,11 +158,11 @@ pub(crate) fn default_rows(perms: &PageMenuPerms, page: usize, at: [f64; 2], pic
     rows.push(PageMenuRow::Item {
         label: tl!("Paste").to_string(),
         enabled: perms.can_paste,
-        pick: RowPick::Page(A::Paste(page, at)),
+        pick: RowPick::Page(A::Paste(place)),
         chord_of: Some("edit.paste"),
     });
     if perms.can_paste_comments {
-        rows.push(item(tl!("Paste comments").to_string(), true, A::PasteComments(page, at)));
+        rows.push(item(tl!("Paste comments").to_string(), true, A::PasteComments(place)));
     }
     rows.push(PageMenuRow::Separator);
     rows.push(item(tl!("Add comment").to_string(), perms.can_comment_here, A::AddComment(page, at)));
@@ -415,6 +420,7 @@ fn rows(ui: &mut egui::Ui, view: &mut DocView, cx: &PageMenuCx<'_>, menu_for: Op
     let perms = PageMenuPerms {
         can_modify,
         can_assemble: cx.doc.allows_assembly(),
+        on_page: view.session.comments.context_at.is_some(),
         can_comment_here: cx.rights.allowed && view.session.comments.context_at.is_some(),
         can_print: cx.doc.allows_printing(),
         can_copy: cx.can_copy,
