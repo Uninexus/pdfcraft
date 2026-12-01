@@ -7,6 +7,8 @@ use std::sync::Arc;
 use crate::support::AppHarness as _;
 use craft::host::{AppInfo, Host, ManualJobs, Picked, ScriptedFiles, Wake};
 use craft::platform::autosave::RecoveryStore;
+use craft::ui::runtime::env::WindowKey;
+use craft::ui::runtime::toast;
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
@@ -66,6 +68,11 @@ struct Rig {
 
 /// An app with recovery in `dir`, built through the host the way the application builds it.
 fn new_app(dir: &Path) -> (PdfCraftApp, Rig) {
+    app_with(Some(dir))
+}
+
+/// [`new_app`], or an app with recovery off (`None`).
+fn app_with(dir: Option<&Path>) -> (PdfCraftApp, Rig) {
     let files = Arc::new(ScriptedFiles::new());
     let jobs = Arc::new(ManualJobs::new());
     let info = AppInfo { id: "pdfcraft", name: "PdfCraft", version: env!("CARGO_PKG_VERSION") };
@@ -75,7 +82,7 @@ fn new_app(dir: &Path) -> (PdfCraftApp, Rig) {
     let (intake, _) = craft::platform::open::FileIntake::new(wake.clone());
     let watch = craft::platform::watch::FileWatch::new(wake.clone());
     // A recovery folder turns autosave and recovery on.
-    let services = AppServices::new(wake, clipboard, Some(dir.to_path_buf()), None, intake, watch);
+    let services = AppServices::new(wake, clipboard, dir.map(Path::to_path_buf), None, intake, watch);
     let mut app = PdfCraftApp::with_host(Arc::new(host), services);
     app.set_option(&egui::Context::default(), "language", "en").unwrap();
     (app, Rig { files, jobs })
@@ -254,6 +261,92 @@ fn a_failed_autosave_is_written_by_the_next_one() {
     std::fs::remove_file(&dir).unwrap();
     h.state_mut().autosave_now();
     assert_eq!(files_in(&dir), 2, "the snapshot that failed is written by the next autosave");
+}
+
+/// The titles of the notices on screen.
+fn notices(h: &Harness<'_, PdfCraftApp>) -> Vec<String> {
+    toast::cards(&h.ctx, &WindowKey::main()).into_iter().filter_map(|c| c.toast.title.map(|t| t.as_str().to_owned())).collect()
+}
+
+/// How many of the notices on screen are titled `title`.
+fn count(h: &Harness<'_, PdfCraftApp>, title: &str) -> usize {
+    notices(h).iter().filter(|t| *t == title).count()
+}
+
+/// Edit the open document, autosave at once and draw.
+fn edit_and_autosave(h: &mut Harness<'static, PdfCraftApp>) {
+    let ctx = h.ctx.clone();
+    assert!(h.state_mut().apply_edit(&ctx, Edit::RotatePages { pages: vec![0], degrees: 90 }));
+    h.state_mut().autosave_now();
+    h.run_steps(2);
+}
+
+const NOT_SAVED: &str = "Recovery copies aren't being saved";
+const SAVED_AGAIN: &str = "Recovery copies are being saved again";
+
+/// A recovery copy that can't be written is said once, however often it fails, and said to be
+/// over once a copy is written; a later failure is said again.
+#[test]
+fn a_recovery_write_that_fails_is_said_once_until_it_works_again() {
+    let dir = folder("write-fails");
+    let (app, rig) = new_app(&dir);
+    let mut h = harness_of(app);
+    let ctx = h.ctx.clone();
+    h.state_mut().open_bytes(&ctx, "a.pdf", None, fixture(1)).unwrap();
+    settle(&mut h, &rig, "the document opening", |app| app.views.len() == 1);
+    edit_and_autosave(&mut h);
+    assert!(notices(&h).iter().all(|t| t != NOT_SAVED), "nothing to say while copies are written");
+
+    // A folder with something in it where the copy goes: the copy can't replace it.
+    let copy = file_with(&dir, "pdf");
+    let block = || {
+        std::fs::remove_file(&copy).unwrap();
+        std::fs::create_dir(&copy).unwrap();
+        std::fs::write(copy.join("held"), b"x").unwrap();
+    };
+    block();
+    edit_and_autosave(&mut h);
+    assert_eq!(count(&h, NOT_SAVED), 1, "{:?}", notices(&h));
+    h.state_mut().autosave_now();
+    h.run_steps(2);
+    edit_and_autosave(&mut h);
+    assert_eq!(count(&h, NOT_SAVED), 1, "one notice however often it fails: {:?}", notices(&h));
+    let card =
+        toast::cards(&h.ctx, &WindowKey::main()).into_iter().find(|c| c.toast.title.as_ref().is_some_and(|t| t.as_str() == NOT_SAVED)).unwrap();
+    assert_eq!(card.toast.timeout, None, "it stays until dismissed");
+    // The toast host announces each new card once; this tone makes that announcement assertive.
+    assert_eq!(card.toast.tone, craft::theme::variant::Tone::Bad, "announced at once");
+
+    std::fs::remove_dir_all(&copy).unwrap();
+    h.state_mut().autosave_now();
+    h.run_steps(2);
+    assert!(copy.is_file(), "the copy is written");
+    assert_eq!(count(&h, NOT_SAVED), 0, "the warning is taken down: {:?}", notices(&h));
+    assert_eq!(count(&h, SAVED_AGAIN), 1, "{:?}", notices(&h));
+
+    block();
+    edit_and_autosave(&mut h);
+    assert_eq!(count(&h, NOT_SAVED), 1, "a new failure is said: {:?}", notices(&h));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A recovery folder that can't be made turns recovery off, which is said at start; an app that
+/// has no recovery folder at all says nothing.
+#[test]
+fn an_unusable_recovery_folder_is_said_at_start() {
+    const OFF: &str = "Crash recovery is off";
+    let parent = folder("unusable");
+    std::fs::create_dir_all(&parent).unwrap();
+    let file = parent.join("a-file");
+    std::fs::write(&file, b"").unwrap();
+    let (app, _rig) = new_app(&file.join("recovery"));
+    let h = harness_of(app);
+    assert_eq!(count(&h, OFF), 1, "{:?}", notices(&h));
+
+    let (app, _rig) = app_with(None);
+    let h = harness_of(app);
+    assert!(notices(&h).is_empty(), "{:?}", notices(&h));
+    let _ = std::fs::remove_dir_all(&parent);
 }
 
 #[test]

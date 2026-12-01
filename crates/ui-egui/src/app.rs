@@ -227,10 +227,13 @@ impl PdfCraftApp {
             watch,
         } = services;
         #[cfg(not(target_arch = "wasm32"))]
+        let mut recovery_health = recovery::RecoveryHealth::default();
+        #[cfg(not(target_arch = "wasm32"))]
         let store = recovery_dir.and_then(|dir| match RecoveryStore::open(dir) {
             Ok(store) => Some(Arc::new(store)),
             Err(e) => {
                 log::warn!("autosave is off: the recovery folder can't be used: {e}");
+                recovery_health = recovery::RecoveryHealth::unusable(e.to_string());
                 None
             }
         });
@@ -534,6 +537,8 @@ impl PdfCraftApp {
             form_preview: false,
             #[cfg(not(target_arch = "wasm32"))]
             recovery: store,
+            #[cfg(not(target_arch = "wasm32"))]
+            recovery_health,
             recovered,
             autosave,
             recovered_paths: Default::default(),

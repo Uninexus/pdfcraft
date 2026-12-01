@@ -549,8 +549,8 @@ milestone = "M4"
 status = "shipped"
 commands = []
 tools = []
-evidence = ["crates/engine/src/tests.rs::autosave_snapshots_only_changed_documents", "crates/ui-egui/tests/it/recovery.rs::saving_or_closing_clears_the_entry_and_nothing_is_written_for_clean_documents"]
-notes = ""
+evidence = ["crates/engine/src/tests.rs::autosave_snapshots_only_changed_documents", "crates/ui-egui/tests/it/recovery.rs::saving_or_closing_clears_the_entry_and_nothing_is_written_for_clean_documents", "crates/ui-egui/tests/it/recovery.rs::a_recovery_write_that_fails_is_said_once_until_it_works_again", "crates/ui-egui/tests/it/recovery.rs::an_unusable_recovery_folder_is_said_at_start"]
+notes = "A recovery copy that can't be written, or a recovery folder that can't be used, is said in a notice that stays until dismissed: once per outage, taken down with a second notice when copies are written again."
 
 [[feature]]
 id = "core.crash-recovery"
