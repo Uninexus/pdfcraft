@@ -64,6 +64,11 @@ impl PdfCraftApp {
         })
     }
 
+    /// A file asked for has not been answered yet.
+    pub(crate) fn pick_waiting(&self) -> bool {
+        !self.picks.waiting.is_empty()
+    }
+
     /// Run the continuations of the picks answered since the last call, oldest first. Called each
     /// pass. It reads the file service's answers, not the frame's input, so a second pass in one
     /// frame finds only what was answered since the first and nothing runs twice. A continuation

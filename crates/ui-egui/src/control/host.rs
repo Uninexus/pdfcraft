@@ -107,6 +107,8 @@ impl crate::PdfCraftApp {
                 // Every selected comment (⌘-click adds), the one with the handles first.
                 "selected_comments": v.session.comments.selection().iter().map(|(p, i)| json!({ "page": p + 1, "index": i + 1 })).collect::<Vec<_>>(),
                 "comment_composer_open": v.session.comments.composer.is_some() || v.session.comments.rich.is_some(),
+                // An image comment waiting for a click, or Enter, to give it a place.
+                "picture_waiting_for_place": v.session.comments.picture.is_some(),
             })),
             // The Combine files tab: how its files show, and each grid thumbnail's state.
             "combine": {
@@ -199,6 +201,15 @@ impl crate::PdfCraftApp {
             return Err(format!("{id} is disabled right now"));
         }
         self.execute(ctx, id);
+        // An image comment is not on the page yet: say what it waits for.
+        if matches!(id, "comment.image" | "comment.image_clipboard") {
+            if self.active.and_then(|i| self.views.get(i)).is_some_and(|v| v.session.comments.picture.is_some()) {
+                return Ok(json!({ "ran": id, "pending": true, "waiting_for": "place" }));
+            }
+            if id == "comment.image" && self.pick_waiting() {
+                return Ok(json!({ "ran": id, "pending": true, "waiting_for": "file" }));
+            }
+        }
         Ok(json!({ "ran": id }))
     }
 

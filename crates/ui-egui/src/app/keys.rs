@@ -19,12 +19,16 @@ impl PdfCraftApp {
         }
     }
 
-    /// The app's one Escape arm, run once after the tool host has taken Escape: it closes Find,
+    /// The app's one Escape arm, run once after the tool host has taken Escape: it lets go of a
+    /// picture waiting for its place (the keyboard may have left the page view), or closes Find,
     /// or else leaves full screen. Esc closes one thing at a time (#5302): the camera, a field, a
     /// selection and an open menu took theirs before this arm, so full screen stays while any of
     /// them is open. With Preferences ▸ Esc leaves full screen off, only ⌘L / Ctrl+L leaves it. A
     /// Combine file shown large keeps Escape for itself.
     fn escape(&mut self, _ctx: &egui::Context) {
+        if self.drop_pending_pictures() {
+            return;
+        }
         if let Some(view) = self.active.and_then(|i| self.views.get_mut(i))
             && view.escape_closes_find()
         {

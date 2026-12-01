@@ -45,9 +45,8 @@ pub(crate) enum PageMenuAction {
 pub(crate) struct PageMenuPerms {
     pub can_modify: bool,
     pub can_assemble: bool,
-    pub can_annotate: bool,
-    /// The menu is on a page, and comments may be added: a picture has a place to go.
-    pub can_place_picture: bool,
+    /// The menu is on a page, and comments may be added: a comment has a place to go.
+    pub can_comment_here: bool,
     pub can_print: bool,
     pub can_copy: bool,
     pub can_copy_items: bool,
@@ -161,9 +160,9 @@ pub(crate) fn default_rows(perms: &PageMenuPerms, page: usize, at: [f64; 2], pic
         rows.push(item(tl!("Paste comments").to_string(), true, A::PasteComments(page, at)));
     }
     rows.push(PageMenuRow::Separator);
-    rows.push(item(tl!("Add comment").to_string(), perms.can_annotate, A::AddComment(page, at)));
-    rows.push(item(tl!("Add image comment here…").to_string(), perms.can_place_picture, A::AddImageComment(page, at)));
-    rows.push(item(tl!("Add clipboard picture here").to_string(), perms.can_place_picture, A::AddClipboardComment(page, at)));
+    rows.push(item(tl!("Add comment").to_string(), perms.can_comment_here, A::AddComment(page, at)));
+    rows.push(item(tl!("Add image comment here…").to_string(), perms.can_comment_here, A::AddImageComment(page, at)));
+    rows.push(item(tl!("Add clipboard picture here").to_string(), perms.can_comment_here, A::AddClipboardComment(page, at)));
     if perms.has_annotations {
         rows.push(item(tl!("Flatten comments").to_string(), perms.can_modify, A::FlattenComments));
     }
@@ -416,8 +415,7 @@ fn rows(ui: &mut egui::Ui, view: &mut DocView, cx: &PageMenuCx<'_>, menu_for: Op
     let perms = PageMenuPerms {
         can_modify,
         can_assemble: cx.doc.allows_assembly(),
-        can_annotate: cx.rights.allowed,
-        can_place_picture: cx.rights.allowed && view.session.comments.context_at.is_some(),
+        can_comment_here: cx.rights.allowed && view.session.comments.context_at.is_some(),
         can_print: cx.doc.allows_printing(),
         can_copy: cx.can_copy,
         can_copy_items,

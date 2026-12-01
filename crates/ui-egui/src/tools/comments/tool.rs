@@ -16,6 +16,7 @@ use super::{CommentPrefs, CommentTool, CommentView, DocInfo, Edit, MAX_LINE_WIDT
 use crate::canvas::note_marker::{MARKER_KEYS, MarkerKey};
 use crate::canvas::page_parts::{Owner, PagePress};
 use crate::canvas::{PageGeometry, PageSession};
+use crate::tools::image_comment::PendingPicture;
 
 /// Copied comments hanging on the pointer, waiting for a click to place them.
 pub struct PastePlacement {
@@ -42,6 +43,8 @@ pub(crate) struct CommentsTool<'a> {
     annotate: &'a mut AnnotateTool,
     beneath: Option<Box<dyn CanvasTool + 'a>>,
     paste: &'a mut Option<PastePlacement>,
+    /// A picture waiting for its place, while there is a slot for it.
+    picture: Option<&'a mut Option<PendingPicture>>,
     placed: Option<&'a mut Option<Edit>>,
     notice: Option<&'a mut Option<&'static str>>,
     map: PageMap<'a>,
@@ -73,6 +76,7 @@ impl<'a> CommentsTool<'a> {
             beneath: None,
             marker: None,
             paste,
+            picture: None,
             placed: None,
             notice: None,
             map,
@@ -85,6 +89,25 @@ impl<'a> CommentsTool<'a> {
             caret: None,
             image_aspect: None,
         }
+    }
+
+    /// The slot of the picture waiting for its place.
+    pub(crate) fn picture(mut self, picture: &'a mut Option<PendingPicture>) -> Self {
+        self.picture = Some(picture);
+        self
+    }
+
+    fn picture_waits(&self) -> bool {
+        self.picture.as_ref().is_some_and(|p| p.is_some())
+    }
+
+    /// Lets the waiting picture go, and says so; false when none waits.
+    fn drop_picture(&mut self) -> bool {
+        let dropped = self.picture.as_mut().is_some_and(|p| p.take().is_some());
+        if dropped && let Some(notice) = self.notice.as_deref_mut() {
+            *notice = Some("The picture was not added");
+        }
+        dropped
     }
 
     /// Where the sticky note marker's keys are queued: `None` while there is no marker.
@@ -281,6 +304,21 @@ impl CanvasTool for CommentsTool<'_> {
 
     fn press(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) -> ToolAction {
         *self.pressed = false;
+        if self.picture_waits() {
+            // A click puts the picture there, centred; a right-click lets it go. Between pages there is no place.
+            if pointer.button == PointerButton::Secondary {
+                self.drop_picture();
+            } else if self.allowed
+                && let Some(page) = self.page_under(pointer.pos)
+                && let Some(at) = self.map.to_page(page, Point::new(f64::from(pointer.pos.x), f64::from(pointer.pos.y)))
+            {
+                let at = self.map.to_user(page, at);
+                if let Some(picture) = self.picture.as_mut().and_then(|p| p.as_mut()) {
+                    picture.at = Some((page, at));
+                }
+            }
+            return ToolAction::Done;
+        }
         if self.paste.is_some() {
             // A click places the bundle, centred where it is clicked, on the page under it; a right-click lets it
             // go. Nothing else on the page takes the press.
@@ -383,7 +421,7 @@ impl CanvasTool for CommentsTool<'_> {
             // One step back per press: drop a paste, cancel the drawing, deselect, then Fill & Sign's own steps (its
             // placing closes the type box, then leaves the tool), or drop a comment tool. The text selection beneath
             // Select or a markup tool takes no part in them.
-            if self.paste.take().is_some() {
+            if self.paste.take().is_some() || self.drop_picture() {
                 return true;
             }
             if !self.annotate.drawing().is_empty() {
@@ -418,12 +456,17 @@ impl CanvasTool for CommentsTool<'_> {
     }
 
     fn takes(&self, button: PointerButton, mods: Mods) -> bool {
-        button == PointerButton::Primary || self.paste.is_some() && button == PointerButton::Secondary || self.annotate.takes(button, mods)
+        button == PointerButton::Primary
+            || (self.paste.is_some() || self.picture_waits()) && button == PointerButton::Secondary
+            || self.annotate.takes(button, mods)
     }
 
     fn cursor(&self, cx: &ToolContext<'_>) -> Cursor {
         if self.paste.is_some() && cx.pointer.is_some_and(|p| self.page_under(p.pos).is_some()) {
             return Cursor::System(CursorIcon::Grabbing);
+        }
+        if self.picture_waits() && cx.pointer.is_some_and(|p| self.page_under(p.pos).is_some()) {
+            return Cursor::System(CursorIcon::Crosshair);
         }
         let own = self.annotate.cursor(cx);
         if self.annotating() {

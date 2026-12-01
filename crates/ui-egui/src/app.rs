@@ -936,6 +936,7 @@ impl PdfCraftApp {
             i18n::set_current(lang);
             crate::fonts::ui_fonts(lang).install(&ctx);
         }
+        self.settle_pending_pictures();
         // Another tool lets go of a click whose picture is still being found.
         if self.quick_tool != QuickTool::Select {
             for view in &mut self.views {

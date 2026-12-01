@@ -2,6 +2,9 @@
 //! page. The arrows move it (further with Shift), Enter opens the note or box there as a click would, and Escape leaves
 //! the tool.
 //!
+//! A picture waiting to become a comment has the same marker: it starts at the middle of the current page, and Enter
+//! puts the picture there.
+//!
 //! The comment tool claims the keys while the marker shows ([`MARKER_KEYS`], the arrows and Enter) and queues them here;
 //! they are applied after the page view's pass.
 
@@ -29,6 +32,7 @@ const FAR: f32 = 48.0;
 pub(crate) enum Placed {
     Note,
     TextBox,
+    Picture,
 }
 
 impl Placed {
@@ -41,10 +45,12 @@ impl Placed {
         }
     }
 
-    fn composer(self) -> ComposerKind {
+    /// What is typed at the place: nothing for a picture.
+    fn composer(self) -> Option<ComposerKind> {
         match self {
-            Self::Note => ComposerKind::Note,
-            Self::TextBox => ComposerKind::TextBox { size: None },
+            Self::Note => Some(ComposerKind::Note),
+            Self::TextBox => Some(ComposerKind::TextBox { size: None }),
+            Self::Picture => None,
         }
     }
 }
@@ -93,6 +99,12 @@ impl DocView {
     /// A new marker: at the text caret when there is one on screen, else in the middle of what shows of the current page.
     fn new_marker(&self, viewport: Rect, placed: Placed) -> Option<NoteMarker> {
         let marker = |page, at| NoteMarker { placed, page, at, keys: Vec::new() };
+        // A waiting picture's marker starts at the page's middle, which the app has scrolled to.
+        if placed == Placed::Picture && self.session.comments.picture.as_ref().is_some_and(|p| !p.marked) {
+            let page = self.view.current;
+            let (width, height) = *self.page_sizes.get(page)?;
+            return Some(marker(page, [width / 2.0, height / 2.0]));
+        }
         if let Some(caret) = &self.session.caret
             && let Some(line) = self.layer(caret.head.page).and_then(|text| caret.line(text))
             && self.view_point_on_screen(caret.head.page, [line[0], line[1]]).is_some_and(|at| viewport.contains(at))
@@ -127,6 +139,7 @@ fn place_words(view: &DocView, marker: &NoteMarker) -> Option<String> {
     let words = match marker.placed {
         Placed::Note => crate::i18n::t("Note marker: page {page}, {place}"),
         Placed::TextBox => crate::i18n::t("Text box marker: page {page}, {place}"),
+        Placed::Picture => crate::i18n::t("Picture marker: page {page}, {place}"),
     };
     Some(crate::i18n::fmt(words, &[("page", &page), ("place", rough)]))
 }
@@ -139,6 +152,11 @@ pub(super) fn update(view: &mut DocView, info: &DocInfo, viewport: Rect, ctx: &e
     // The reader has gone to other pages: the marker comes to where they are looking.
     let Some(mut marker) = held.filter(|m| m.placed == placed && view.session.placed.iter().any(|shown| shown.page == m.page)) else {
         view.session.note_marker = view.new_marker(viewport, placed);
+        if view.session.note_marker.is_some()
+            && let Some(picture) = view.session.comments.picture.as_mut()
+        {
+            picture.marked = true;
+        }
         // The arrows and Escape are the marker's now: a comment left selected (one just placed) would take them.
         if view.session.note_marker.is_some() {
             view.session.comments.select(None);
@@ -171,13 +189,12 @@ pub(super) fn update(view: &mut DocView, info: &DocInfo, viewport: Rect, ctx: &e
             MarkerKey::Place => {
                 if let Some(page) = info.pages.get(marker.page) {
                     let [x, y] = page.view_to_user(marker.at[0], marker.at[1]);
-                    view.session.comments.composer = Some(Composer {
-                        page: marker.page,
-                        at: [f64::from(x), f64::from(y)],
-                        kind: marker.placed.composer(),
-                        text: String::new(),
-                        focus: true,
-                    });
+                    let (page, at) = (marker.page, [f64::from(x), f64::from(y)]);
+                    if let Some(kind) = marker.placed.composer() {
+                        view.session.comments.composer = Some(Composer { page, at, kind, text: String::new(), focus: true });
+                    } else if let Some(picture) = view.session.comments.picture.as_mut() {
+                        picture.at = Some((page, at));
+                    }
                     ctx.request_repaint();
                     return false;
                 }
@@ -188,8 +205,12 @@ pub(super) fn update(view: &mut DocView, info: &DocInfo, viewport: Rect, ctx: &e
         if let Some(said) = place_words(view, &marker) {
             announce(ctx, said, Politeness::Polite);
         }
-        if view.view_point_on_screen(marker.page, marker.at).is_some_and(|at| !viewport.contains(at)) {
-            view.reveal_rect(marker.page, [marker.at[0], marker.at[1], marker.at[0], marker.at[1]], info);
+        if view.view_point_on_screen(marker.page, marker.at).is_some_and(|at| !viewport.contains(at))
+            && let Some(page) = info.pages.get(marker.page)
+        {
+            // The marker is kept in page view space; revealing takes user space.
+            let [x, y] = page.view_to_user(marker.at[0], marker.at[1]);
+            view.reveal_rect(marker.page, [x, y, x, y], info);
         }
         ctx.request_repaint();
     }
