@@ -42,6 +42,7 @@ impl TextFilter {
 
 mod paragraph;
 mod search;
+pub use search::TextQuery;
 
 /// Whether `(x, y)` lies in or on the convex quadrilateral `quad`, whichever way it winds. A
 /// quad with a NaN corner, or no area, holds nothing.
@@ -100,7 +101,7 @@ pub fn fold_case(s: &str) -> String {
 /// and not overlapping. Find and replace matches a paragraph's text with it, so what the find bar
 /// highlights is what gets replaced.
 pub fn find_in_text(text: &str, needle: &str, case_sensitive: bool, whole_words: bool, limit: usize) -> Vec<std::ops::Range<usize>> {
-    search::find_in_text(text, needle, case_sensitive, whole_words, limit)
+    TextQuery::new(needle, case_sensitive, whole_words).find_in(text, limit)
 }
 
 /// The text of one page, in content order, with line structure.
