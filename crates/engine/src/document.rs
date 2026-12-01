@@ -951,6 +951,17 @@ impl Document {
         self.signatures.iter().any(|s| s.signed)
     }
 
+    /// What taking the XFA out of the form removed with it, a line each; empty while it has its XFA.
+    pub fn xfa_removed_notes(&self) -> Vec<String> {
+        self.xfa_warnings.iter().filter_map(|w| w.strip_prefix(crate::XFA_REMOVED_PREFIX)).map(String::from).collect()
+    }
+
+    /// Whether this is an XFA form whose XFA can be taken out leaving a form every viewer shows
+    /// ([`crate::Edit::XfaToStatic`]): not a dynamic form that was never laid out.
+    pub fn xfa_can_be_static(&self) -> bool {
+        self.editor.as_ref().and_then(|e| pdfcraft_xfa::xfa_shape(&e.cos)).is_some_and(|s| s.strippable())
+    }
+
     /// The signature field whose lock covers the field `name`, if any. A signature already invalid holds nothing back.
     /// Reads the form: for a click or a command, not for every frame.
     pub fn signature_locking(&self, name: &str) -> Option<String> {

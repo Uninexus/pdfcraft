@@ -21,6 +21,10 @@ pub(crate) struct OpenPrompts {
     pub(crate) apply_redactions: Option<DialogId>,
     /// The Sanitize question.
     pub(crate) sanitize: Option<DialogId>,
+    /// The question about making an XFA form static, and the document it is about.
+    pub(crate) static_form: Option<(DialogId, DocId)>,
+    /// What making an XFA form static took out of it.
+    pub(crate) static_form_report: Option<DialogId>,
     /// The question about locking placed signatures into the page before a save (`pending_lock`).
     pub(crate) lock_signatures: Option<DialogId>,
     /// The confirmation question before deleting pages.
@@ -132,6 +136,40 @@ impl PdfCraftApp {
         self.prompts.remote_link = Some(self.dialogs.open(prompt));
     }
 
+    /// Ask before taking the XFA out of the active form. A signed form is refused at once: the
+    /// conversion rewrites the file.
+    pub(crate) fn ask_static_form(&mut self) {
+        let Some((_, id)) = self.active_ids() else { return };
+        if self.session.get(id).is_some_and(|d| d.is_signed()) {
+            self.notify_tr("This form is signed. Converting it would break the signature, so it was not changed.");
+            return;
+        }
+        let prompt = StandardPrompt::custom(tl!(
+            "The pages, fields and values stay as an ordinary PDF form. The XFA data and scripts are removed: calculations, checks and buttons that run those scripts stop working."
+        ))
+        .title(tl!("Convert XFA to a static form?"))
+        .paragraph(tl!("Whoever asked for this form may require the original XFA form. Save under a new name to keep it."))
+        .button(PromptChoice::Proceed, tl!("Convert to static"))
+        .button(PromptChoice::Cancel, tl!("Cancel"))
+        .default_choice(PromptChoice::Cancel)
+        .instance("static-form");
+        self.prompts.static_form = Some((crate::dialogs::host::open(self, prompt), id));
+    }
+
+    /// Make the active form static and say what that took out of it.
+    fn make_form_static(&mut self, ctx: &egui::Context) {
+        if !self.apply_edit(ctx, pdfcraft_engine::Edit::XfaToStatic) {
+            return;
+        }
+        let removed = self.active_ids().and_then(|(_, id)| self.session.get(id)).map(|d| d.xfa_removed_notes()).unwrap_or_default();
+        let prompt = StandardPrompt::custom(tl!("This is now a static form. Save to keep the change, or use Undo to bring the XFA back."))
+            .title(tl!("Converted to a static form"))
+            .lines(removed.into_iter().map(Into::into))
+            .button(PromptChoice::Proceed, tl!("OK"))
+            .instance("static-form-report");
+        self.prompts.static_form_report = Some(crate::dialogs::host::open(self, prompt));
+    }
+
     /// Ask before deleting pages.
     pub(crate) fn ask_delete_pages(&mut self, pages: &[usize]) {
         let n = pages.len();
@@ -205,6 +243,24 @@ impl PdfCraftApp {
             if go {
                 crate::redact_ui::finish_sanitize(ctx, self);
             }
+        }
+        if let Some((dialog, doc)) = self.prompts.static_form {
+            // The question is about one document: another tab coming forward, or that one
+            // closing, withdraws it.
+            if self.active_ids().map(|(_, id)| id) != Some(doc) {
+                self.dialogs.cancel_by_id(ctx, dialog);
+                self.prompts.static_form = None;
+            } else if let Some(go) = proceeded(self.dialogs.take_by_id::<StandardPrompt>(dialog)) {
+                self.prompts.static_form = None;
+                if go {
+                    self.make_form_static(ctx);
+                }
+            }
+        }
+        if let Some(dialog) = self.prompts.static_form_report
+            && self.dialogs.take_by_id::<StandardPrompt>(dialog).is_some()
+        {
+            self.prompts.static_form_report = None;
         }
         if let Some(dialog) = self.prompts.lock_signatures
             && let Some(result) = self.dialogs.take_by_id::<StandardPrompt>(dialog)

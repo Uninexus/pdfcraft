@@ -137,7 +137,10 @@ fn every_registered_command_is_implemented() {
         app.set_option(&egui::Context::default(), "language", "en").unwrap();
         // The PDF-app commands must never write the registry or open Settings of the PC running the tests.
         app.default_app_hooks = DefaultAppHooks { available: true, register: |_| Ok(()), open_settings: || Ok(()), unregister: || Ok(()) };
-        if spec.id.starts_with("form.") || spec.id == "comment.flatten" {
+        if spec.id == "form.static" {
+            // Only an XFA form can be made static.
+            app.open_bytes(&egui::Context::default(), "xfa.pdf", None, pdfcraft_xfa::fixtures::static_shell("<form1/>")).unwrap();
+        } else if spec.id.starts_with("form.") || spec.id == "comment.flatten" {
             app.open_bytes(&egui::Context::default(), "form.pdf", None, include_bytes!("../data/form.pdf").to_vec()).unwrap();
         } else if spec.id == "protect.unlock" {
             // Only a permissions password: opens restricted, and can be unlocked.

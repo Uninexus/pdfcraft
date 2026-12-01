@@ -419,3 +419,67 @@ fn a_form_that_turns_field_highlighting_on_gets_it() {
     h.run_steps(4);
     assert!(h.state().views[1].session.highlight_fields, "the next document opens highlighted");
 }
+
+fn run(h: &mut Harness<'static, PdfCraftApp>, command: &str) {
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, command);
+    h.run_steps(4);
+}
+
+fn can_convert(h: &Harness<'static, PdfCraftApp>) -> bool {
+    let s = h.state();
+    let spec = pdfcraft_engine::commands::command("form.static").expect("registered");
+    pdfcraft_engine::commands::is_enabled(spec, &s.session, s.active.map(|i| s.views[i].id))
+}
+
+/// Prepare a form ▸ Convert XFA to a static form asks first, Escape keeps the XFA, Convert
+/// keeps the fields and values and says what went, and Undo brings the XFA back.
+#[test]
+fn an_xfa_form_is_made_static_after_a_question_that_escape_declines() {
+    let name = "form1[0].page1[0].name[0]";
+    let mut h = open(pdfcraft_xfa::fixtures::static_shell("<form1><page1><name>Ada</name></page1></form1>"));
+    assert!(can_convert(&h));
+    run(&mut h, "form.static");
+    h.get_by_label_contains("calculations, checks and buttons");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_label_contains("calculations, checks and buttons").is_none());
+    assert_eq!(xfa(&h), Some(pdfcraft_render::Xfa::Static), "declined");
+
+    run(&mut h, "form.static");
+    h.get_by_label("Convert to static").click();
+    h.run_steps(6);
+    assert_eq!(xfa(&h), None);
+    let value = |h: &Harness<'static, PdfCraftApp>| {
+        let s = h.state();
+        s.session.get(s.views[0].id).unwrap().form.iter().find(|f| f.name == name).map(|f| f.value.clone())
+    };
+    assert_eq!(value(&h), Some(vec!["Ada".to_string()]));
+    h.get_by_label_contains("The XFA was taken out of the form");
+    h.get_by_label("OK").click();
+    h.run_steps(4);
+    assert!(h.query_by_label_contains("The XFA was taken out of the form").is_none());
+    assert!(!can_convert(&h), "nothing left to convert");
+
+    run(&mut h, "edit.undo");
+    assert_eq!(xfa(&h), Some(pdfcraft_render::Xfa::Static));
+}
+
+/// The question is about the document it was asked on: another tab coming forward withdraws it.
+/// Documents without an XFA form to keep don't offer the conversion.
+#[test]
+fn the_static_form_question_does_not_follow_another_tab() {
+    let mut h = open(pdfcraft_xfa::fixtures::static_shell("<form1/>"));
+    run(&mut h, "form.static");
+    h.get_by_label("Convert to static");
+    let field = "<< /FT /Tx /T (name) /Rect [20 20 200 40] /Type /Annot /Subtype /Widget /P 3 0 R >>";
+    let ctx = h.ctx.clone();
+    h.state_mut().open_bytes(&ctx, "plain.pdf", None, pdf("/AcroForm << /Fields [5 0 R] >>", "", &[field])).expect("opens");
+    h.run_steps(4);
+    assert!(h.query_by_label("Convert to static").is_none(), "withdrawn");
+    assert!(!can_convert(&h), "an ordinary form");
+    assert_eq!(xfa(&h), Some(pdfcraft_render::Xfa::Static), "the first document is unchanged");
+    // A dynamic form PdfCraft could not lay out has only a placeholder page to keep.
+    let h = open(pdf("/AcroForm << /Fields [] /XFA 5 0 R >>", "/NeedsRendering true", &[XFA_PACKET]));
+    assert!(!can_convert(&h));
+}
