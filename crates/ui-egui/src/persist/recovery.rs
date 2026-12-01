@@ -14,6 +14,10 @@
 //!
 //! A recovery folder that can't be used, or a copy that can't be written, is told to the user
 //! ([`RecoveryHealth`]): otherwise they would take unsaved work to be protected.
+//!
+//! An edit that takes content out, or adds a password, leaves no earlier copy of what was there
+//! ([`PdfCraftApp::renew_recovery`]). A copy that can't be deleted is emptied; one that can't be
+//! emptied either is said to the user, with its path, and tried again (`StaleCopies`).
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::ffi::OsString;
@@ -39,6 +43,9 @@ use crate::PdfCraftApp;
 pub const AUTOSAVE_SECS: f64 = 60.0;
 /// The longest interval Preferences offer, in minutes; the shortest is one. Recovery copies can't be turned off.
 pub const AUTOSAVE_MINUTES_MAX: u32 = 60;
+/// How often a copy that couldn't be removed is tried again.
+#[cfg(not(target_arch = "wasm32"))]
+const STALE_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The folder an earlier PdfCraft kept its recovery entries in (the portable data folder's
 /// `Recovery`, else `~/Library/Application Support/PdfCraft/Recovery` on macOS,
@@ -125,6 +132,149 @@ pub(crate) struct RecoveryHealth {
     card: Option<ToastId>,
     /// A notice to take down: its outage ended.
     retired: Option<ToastId>,
+    /// Earlier copies that should be gone and aren't.
+    stale: StaleCopies,
+}
+
+/// Copies made before content was taken out or protected, which couldn't be removed.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct StaleCopies {
+    /// Files still to remove, and whether each still holds its content (else it is empty).
+    files: Vec<(PathBuf, bool)>,
+    /// The notice is out of date.
+    unsaid: bool,
+    /// The notice on them, which may since have been dismissed.
+    card: Option<ToastId>,
+    /// When to try again.
+    retry: Option<web_time::Instant>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl StaleCopies {
+    /// Remove, or else empty, `paths` and everything tried before.
+    fn clear(&mut self, paths: Vec<PathBuf>) {
+        let before: Vec<PathBuf> = self.holding().cloned().collect();
+        // A new removal that fails is said again, even if an earlier notice was dismissed.
+        let new = !paths.is_empty();
+        for path in paths {
+            if !self.files.iter().any(|(p, _)| *p == path) {
+                self.files.push((path, true));
+            }
+        }
+        self.files.retain_mut(|(path, holds)| match remove_or_empty(path) {
+            Remains::Nothing => false,
+            left => {
+                *holds = left == Remains::Content;
+                true
+            }
+        });
+        self.unsaid |= !self.holding().eq(before.iter()) || (new && self.holding().next().is_some());
+    }
+
+    /// A new copy was written over `path`: what was there is gone.
+    fn replaced(&mut self, path: &Path) {
+        let held = self.holding().any(|p| p == path);
+        self.files.retain(|(p, _)| p != path);
+        self.unsaid |= held;
+    }
+
+    /// The files that still hold their content.
+    fn holding(&self) -> impl Iterator<Item = &PathBuf> {
+        self.files.iter().filter(|(_, holds)| *holds).map(|(p, _)| p)
+    }
+
+    /// Try again when it is time. How long until the next try, while there is something to try.
+    fn tick(&mut self, now: web_time::Instant) -> Option<std::time::Duration> {
+        if self.files.is_empty() {
+            self.retry = None;
+            return None;
+        }
+        match self.retry {
+            Some(at) if now < at => return Some(at.saturating_duration_since(now)),
+            Some(_) => self.clear(Vec::new()),
+            None => {}
+        }
+        self.retry = Some(now + STALE_RETRY);
+        Some(STALE_RETRY)
+    }
+
+    /// Post, update or take down the notice.
+    fn show(&mut self, ctx: &egui::Context, notices: &NoticeCenter) {
+        if !std::mem::take(&mut self.unsaid) {
+            return;
+        }
+        let shown = self.card.take();
+        if let Some(id) = shown {
+            notices.remove(ctx, id);
+        }
+        let paths = self.holding().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
+        if paths.is_empty() {
+            if shown.is_some() {
+                notices.post(ctx, &PostedNotice::new(tl!("The earlier recovery copy no longer holds the removed content")), &[]);
+            }
+            return;
+        }
+        let message = tl!(
+            "It holds the document as it was before content was removed or a password added. It couldn't be deleted or emptied, and may be offered when PdfCraft next starts. PdfCraft keeps trying while it is open. If this stays, delete the file yourself: {path}"
+        );
+        let notice = PostedNotice::new(tl!("An earlier recovery copy still holds removed content"))
+            .message(crate::i18n::fmt(message, &[("path", &paths)]))
+            .tone(Tone::Bad)
+            .sticky();
+        self.card = notices.post(ctx, &notice, &[]);
+    }
+}
+
+/// What is left of a copy after trying to be rid of it.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Remains {
+    Nothing,
+    /// The file, with nothing in it.
+    EmptyFile,
+    /// The file and its content.
+    Content,
+}
+
+/// Delete the file at `path`, or empty it where deleting is refused.
+#[cfg(not(target_arch = "wasm32"))]
+fn remove_or_empty(path: &Path) -> Remains {
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    match std::fs::remove_file(path) {
+        Ok(()) => return Remains::Nothing,
+        Err(e) if gone(&e) => return Remains::Nothing,
+        Err(e) => log::warn!("couldn't remove an earlier recovery copy {}: {e}", path.display()),
+    }
+    match std::fs::symlink_metadata(path) {
+        // Only a plain file is a copy, and only one is opened: writing through a link would change
+        // a file elsewhere.
+        Ok(m) if !m.is_file() => Remains::Nothing,
+        Ok(m) if m.len() == 0 => Remains::EmptyFile,
+        Ok(_) => match std::fs::OpenOptions::new().write(true).truncate(true).open(path) {
+            Ok(_) => Remains::EmptyFile,
+            Err(e) => {
+                log::warn!("couldn't empty an earlier recovery copy {}: {e}", path.display());
+                Remains::Content
+            }
+        },
+        Err(e) if gone(&e) => Remains::Nothing,
+        Err(_) => Remains::Content,
+    }
+}
+
+/// The files of the entry `key` in `dir` that may hold a document: all but its sidecar.
+#[cfg(not(target_arch = "wasm32"))]
+fn copies_of(dir: &Path, key: &str) -> Vec<PathBuf> {
+    // The copy autosave writes is named, so it is tried even if the folder can't be listed.
+    let mut out = vec![dir.join(format!("{key}.pdf"))];
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        if name.to_str().and_then(|n| n.split_once('.')).is_some_and(|(stem, ext)| stem == key && !matches!(ext, "pdf" | "json" | "lock")) {
+            out.push(entry.path());
+        }
+    }
+    out
 }
 
 /// Why unsaved work is not protected, with the error's own text.
@@ -165,6 +315,7 @@ impl RecoveryHealth {
 
     /// Post the outage's notice, or take down the one of an outage that ended.
     pub(crate) fn show(&mut self, ctx: &egui::Context, notices: &NoticeCenter) {
+        self.stale.show(ctx, notices);
         if let Some(id) = self.retired.take() {
             notices.remove(ctx, id);
         }
@@ -192,6 +343,8 @@ impl PdfCraftApp {
     /// Write snapshots of every document with unsaved changes now (a frame panicked, or a
     /// snapshot must replace an older one).
     pub fn autosave_now(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.recovery_health.stale.clear(Vec::new());
         self.autosave.autosave_now();
         self.autosave_pass(web_time::Instant::now());
     }
@@ -238,6 +391,7 @@ impl PdfCraftApp {
                 };
                 match &result {
                     Ok(()) => {
+                        self.recovery_health.stale.replaced(&store.dir().join(format!("{}.pdf", store.key(id))));
                         if self.recovery_health.written(id) {
                             self.notify_tr("Recovery copies are being saved again");
                         }
@@ -261,18 +415,28 @@ impl PdfCraftApp {
         self.recovered_paths.remove(&doc);
         self.autosave.forget(doc.0);
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(store) = &self.recovery
-            && let Err(e) = store.discard(doc.0)
-        {
-            log::warn!("couldn't remove a recovery copy: {e}");
+        if let Some(store) = &self.recovery {
+            if let Err(e) = store.discard(doc.0) {
+                log::warn!("couldn't remove a recovery copy: {e}");
+            }
+            self.recovery_health.stale.clear(Vec::new());
         }
     }
 
     /// Replace a document's recovery snapshot with its current state now. After an edit that takes
-    /// content out (Apply Redactions, Sanitize, Remove Hidden Information), the last snapshot still
-    /// holds what went, until the next autosave, and for good if the app is killed before then.
+    /// content out (Apply Redactions, Sanitize, Remove Hidden Information) or adds a password, the
+    /// last snapshot still holds what went, or holds it unprotected, until the next autosave, and
+    /// for good if the app is killed before then.
     pub(crate) fn renew_recovery(&mut self, doc: pdfcraft_engine::DocId) {
+        // Taken first: discarding forgets the name a recovered document's snapshot has, even
+        // when the file stays.
+        #[cfg(not(target_arch = "wasm32"))]
+        let old = self.recovery.as_ref().map(|store| (store.dir().to_path_buf(), store.key(doc.0)));
         self.forget_recovery(doc);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((dir, key)) = old {
+            self.recovery_health.stale.clear(copies_of(&dir, &key));
+        }
         self.autosave_now();
     }
 
@@ -286,6 +450,9 @@ impl PdfCraftApp {
             return;
         }
         self.autosave_pass(now);
+        if let Some(wait) = self.recovery_health.stale.tick(now) {
+            ctx.request_repaint_after(wait);
+        }
         // An idle native window has no input-driven frames: wake it at the timer's deadline,
         // which exists only while a changed document waits for its write.
         if let Some(deadline) = self.autosave.deadline() {
@@ -419,6 +586,9 @@ impl PdfCraftApp {
 
     /// Clean shutdown: documents were saved or discarded, so nothing needs recovering.
     pub fn shutdown_recovery(&mut self) {
+        // The last try at a copy that couldn't be removed.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.recovery_health.stale.clear(Vec::new());
         #[cfg(not(target_arch = "wasm32"))]
         if self.first_dirty().is_none()
             && let Some(store) = &self.recovery

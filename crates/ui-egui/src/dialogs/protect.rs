@@ -399,6 +399,10 @@ impl PdfCraftApp {
         if let Some(DialogResult::Ok(draft)) = self.dialogs.take::<ProtectDialog>()
             && self.apply_edit(ctx, draft.edit())
         {
+            // The last recovery copy holds the document unprotected.
+            if let Some((_, id)) = self.active_ids() {
+                self.renew_recovery(id);
+            }
             self.notify_tr("Password protection will be applied when you save");
         }
     }

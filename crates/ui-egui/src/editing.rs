@@ -168,6 +168,13 @@ fn form_edit_pages(
     (changed_pages, unbaked)
 }
 
+/// Whether the history step `label` takes content out of a document or adds a password.
+fn outdates_recovery(label: &pdfcraft_engine::Label) -> bool {
+    [Edit::ApplyRedactions { pages: None }, Edit::Sanitize, Edit::RemoveHidden { which: Vec::new() }, Edit::Protect(Default::default())]
+        .iter()
+        .any(|edit| *label == edit.label())
+}
+
 impl PdfCraftApp {
     /// Apply an edit to the active document. Returns `true` on success; failures are shown.
     pub fn apply_edit(&mut self, ctx: &egui::Context, edit: Edit) -> bool {
@@ -430,6 +437,11 @@ impl PdfCraftApp {
         let result = if undo { self.session.undo(id) } else { self.session.redo(id) };
         match result {
             Ok(label) => {
+                // Redone, an edit that takes content out or adds a password leaves the last
+                // recovery copy holding what was there, as the first time.
+                if !undo && outdates_recovery(&label) {
+                    self.renew_recovery(id);
+                }
                 if let Some(doc) = self.session.get(id)
                     && let Some(view) = self.views.get_mut(i)
                 {
