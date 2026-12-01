@@ -1,9 +1,13 @@
 //! Edit a PDF ▸ Link: drag a rectangle to create a link, then choose its appearance and action
 //! (go to a page, open a web page) in Link Properties; with the Link tool, existing links show
-//! their outlines, a click selects one, a double-click edits it and Delete removes it.
+//! their outlines, a click selects one, a double-click edits it and Delete removes it. Open a
+//! PDF file takes a typed relative path or, on the desktop, a file chosen with Browse….
 
 use craft::behavior::kurbo::{BezPath, Point};
+use std::path::{Component, Path};
+
 use craft::behavior::{CancelReason, Cursor, CursorIcon, PointerButton, PressPhase, PressState};
+use craft::host::PickRequest;
 use craft::pages::ui::{PageBody, PlacedPage};
 use craft::theme::Srgba;
 use craft::ui::buttons::Button;
@@ -448,6 +452,11 @@ pub(crate) struct LinkPropsDialog {
     colour_request: Option<ColorRequest>,
     /// The session's recent custom colours, which the Color row offers.
     recent: RecentColours,
+    /// Browse… was clicked, for the app to ask for a file.
+    browse_request: bool,
+    /// Why the file last chosen with Browse… was not taken, and the path field as it then was: the
+    /// reason is shown until the field changes.
+    file_note: Option<(String, String)>,
 }
 
 /// What Link Properties answers.
@@ -461,12 +470,43 @@ pub(crate) enum LinkAnswer {
 impl LinkPropsDialog {
     /// The dialog editing `draft` in a document of `pages` pages and these article threads.
     pub(crate) fn new(draft: LinkDraft, pages: usize, threads: Vec<ThreadChoice>, recent: RecentColours) -> Self {
-        LinkPropsDialog { id: dialog_id("linkProps"), draft, pages, threads, open: true, colour_request: None, recent }
+        LinkPropsDialog {
+            id: dialog_id("linkProps"),
+            draft,
+            pages,
+            threads,
+            open: true,
+            colour_request: None,
+            recent,
+            browse_request: false,
+            file_note: None,
+        }
     }
 
     /// Sets the link's colour: the colour picker's answer.
     pub(crate) fn set_colour(&mut self, colour: [f64; 3]) {
         self.draft.style.color = colour;
+    }
+
+    /// The link whose file Browse… asked for since the last call.
+    fn take_browse_request(&mut self) -> Option<ObjRef> {
+        std::mem::take(&mut self.browse_request).then_some(self.draft.obj).flatten()
+    }
+
+    /// Takes Browse…'s answer for `link` (the path to name, or why there is none), unless the
+    /// dialog has since been opened for another link. A refusal leaves the typed path as it was.
+    fn browsed(&mut self, link: ObjRef, answer: Result<String, String>) -> bool {
+        if self.draft.obj != Some(link) {
+            return false;
+        }
+        match answer {
+            Ok(file) => {
+                self.draft.file = file;
+                self.file_note = None;
+            }
+            Err(why) => self.file_note = Some((self.draft.file.clone(), why)),
+        }
+        true
     }
 
     /// The custom-colour request raised since the last call.
@@ -605,10 +645,12 @@ struct ActionCx<'a> {
     pages: usize,
     /// The document's article threads.
     threads: &'a [ThreadChoice],
+    /// Why Browse…'s last file was not taken, and the path field as it then was.
+    file_note: Option<&'a (String, String)>,
 }
 
 /// The Link Action group. True when the user asked to choose the view in the document.
-fn action(ui: &mut egui::Ui, d: &mut LinkDraft, cx: &ActionCx<'_>) -> bool {
+fn action(ui: &mut egui::Ui, d: &mut LinkDraft, cx: &ActionCx<'_>, browse: &mut bool) -> bool {
     let mut choose = false;
     FieldGroup::new(tl!("Link Action").to_string()).show(ui, |ui, _| {
         Text::new(tl!("Link Action").to_uppercase()).shade(Shade::Muted).show(ui);
@@ -636,7 +678,8 @@ fn action(ui: &mut egui::Ui, d: &mut LinkDraft, cx: &ActionCx<'_>) -> bool {
             Radio::new(LinkKind::Menu).label(tl!("Run a menu item").to_string()).enabled(existing).show(ui);
             menu_rows(ui, &mut d.menu, kind == LinkKind::Menu && existing);
             Radio::new(LinkKind::File).label(tl!("Open a PDF file").to_string()).enabled(existing).show(ui);
-            file_rows(ui, &mut d.file, &mut d.new_window, kind == LinkKind::File && existing);
+            let note = cx.file_note.filter(|(typed, _)| *typed == d.file).map(|(_, why)| why.as_str());
+            *browse |= file_rows(ui, &mut d.file, &mut d.new_window, note, kind == LinkKind::File && existing);
             Radio::new(LinkKind::Embedded).label(tl!("Go to a page in an attached file").to_string()).enabled(can_embed).show(ui);
             let at = EmbeddedAt { attachments: &d.attachments, hint: embedded_hint.as_deref(), on: kind == LinkKind::Embedded && can_embed };
             embedded_rows(ui, &at, &mut d.embedded, &mut d.embedded_page);
@@ -745,15 +788,50 @@ fn menu_rows(ui: &mut egui::Ui, menu: &mut usize, on: bool) {
 }
 
 /// The file and window rows of the Link Action group.
-fn file_rows(ui: &mut egui::Ui, file: &mut String, new_window: &mut bool, on: bool) {
+/// True when Browse… was clicked; `note` says why the file it last gave was not taken.
+fn file_rows(ui: &mut egui::Ui, file: &mut String, new_window: &mut bool, note: Option<&str>, on: bool) -> bool {
     let mut field = Field::new(tl!("File to open").to_string());
-    if on && LaunchTarget::new(file.trim(), None).is_err() {
+    if let Some(why) = note.filter(|_| on) {
+        field = field.help(Help::Text(why.to_string().into()));
+    } else if on && LaunchTarget::new(file.trim(), None).is_err() {
         field = field.help(Help::Text(tl!("Type a relative path to a PDF file, such as folder/other.pdf.").to_string().into()));
     }
     field.show(ui, |ui, _| {
         TextField::new(tl!("File to open").to_string(), Bind::bound(&mut *file)).placeholder("other.pdf").enabled(on).show(ui);
     });
+    // A browser gives a chosen file's name, never where it is, so there is no path to work out.
+    let browse = cfg!(not(target_arch = "wasm32")) && Button::new(tl!("Browse…")).enabled(on).show(ui).clicked();
     Checkbox::new(Bind::bound(&mut *new_window)).label(tl!("Open in a new window").to_owned()).enabled(on).show(ui);
+    browse
+}
+
+/// The path a link in the document at `document` names `chosen` by: relative to the document's
+/// folder, with `/` separators. A file outside that folder, or one whose path a link cannot
+/// hold ([`LaunchTarget::new`]), gives the reason instead; nothing is shortened or renamed.
+fn relative_link_path(document: &Path, chosen: &Path) -> Result<String, String> {
+    let outside = || tl!("The file wasn't set. Choose a PDF file in this document's folder, or in a folder inside it.").to_string();
+    let folder = document.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let relative = match chosen.strip_prefix(folder) {
+        Ok(relative) => relative.to_path_buf(),
+        // The same folder can be written two ways (a relative document path, letter case on
+        // Windows, a linked folder), so compare where both really are.
+        Err(_) => {
+            let (Ok(folder), Ok(chosen)) = (folder.canonicalize(), chosen.canonicalize()) else { return Err(outside()) };
+            chosen.strip_prefix(folder).map_err(|_| outside())?.to_path_buf()
+        }
+    };
+    let unnameable = || {
+        tl!("The file wasn't set. A link can name a PDF file only if its name and folders use the letters A to Z, digits, . _ - and space, none starts with -, and the whole path is at most 255 characters.")
+            .to_string()
+    };
+    let mut parts = Vec::new();
+    for part in relative.components() {
+        let Component::Normal(name) = part else { return Err(outside()) };
+        parts.push(name.to_str().ok_or_else(unnameable)?);
+    }
+    let path = parts.join("/");
+    LaunchTarget::new(&path, None).map_err(|_| unnameable())?;
+    Ok(path)
 }
 
 /// What the attached-file rows of the Link Action group show.
@@ -808,15 +886,15 @@ impl StackDialog for LinkPropsDialog {
 
     fn show(&mut self, ui: &mut egui::Ui, _: &DialogStack) -> Option<DialogResult<LinkAnswer>> {
         let title = if self.draft.index.is_some() { tl!("Link Properties") } else { tl!("Create Link") };
-        let LinkPropsDialog { draft, pages, threads, open, colour_request, recent, .. } = self;
+        let LinkPropsDialog { draft, pages, threads, open, colour_request, recent, browse_request, file_note, .. } = self;
         let has_threads = !threads.is_empty();
         let reason = ok_reason(draft, has_threads);
         let form = FormDialog::new(title.to_string(), Bind::bound(&mut *draft)).opened(Bind::bound(open)).ok_reason(reason);
-        let cx = ActionCx { pages: *pages, threads: threads.as_slice() };
+        let cx = ActionCx { pages: *pages, threads: threads.as_slice(), file_note: file_note.as_ref() };
         let mut choose = None;
         let shown = form.show(ui, |ui, _, d| {
             appearance(ui, d, colour_request, recent);
-            if action(ui, d, &cx) {
+            if action(ui, d, &cx, browse_request) {
                 choose = Some(Box::new(d.clone()));
             }
             draft_ok(d, has_threads)
@@ -864,6 +942,9 @@ impl PdfCraftApp {
                 }
             });
         }
+        if let Some(link) = self.dialogs.get_mut::<LinkPropsDialog>().and_then(|d| d.take_browse_request()) {
+            self.browse_link_file(ctx, link);
+        }
         match self.dialogs.take::<LinkPropsDialog>() {
             Some(DialogResult::Ok(LinkAnswer::Edit(edit))) => {
                 self.apply_edit(ctx, *edit);
@@ -877,6 +958,39 @@ impl PdfCraftApp {
             _ => {}
         }
         self.finish_link_view(ctx);
+    }
+
+    /// Link Properties ▸ Browse…: ask for the PDF file `link` is to open. The answer fills the
+    /// dialog's path field; only OK changes the document.
+    fn browse_link_file(&mut self, ctx: &egui::Context, link: ObjRef) {
+        let Some((_, id)) = self.active_ids() else { return };
+        let Some(path) = self.session.get(id).and_then(|d| d.path.clone()) else {
+            let why = tl!("Save this document first: the link names the file from the document's folder.").to_string();
+            self.link_file_browsed(ctx, link, Err(why));
+            return;
+        };
+        let mut request = PickRequest::open("link.file").title(tl!("Choose a PDF file to open").to_string()).filter("PDF", &["pdf"]);
+        if let Some(folder) = Path::new(&path).parent().filter(|p| !p.as_os_str().is_empty()) {
+            request = request.default_directory(folder.to_path_buf());
+        }
+        let target = self.pick_target(Some(id));
+        self.pick_first(request, target, move |app, ctx, chosen| {
+            // Where the document is now: it may have been saved elsewhere meanwhile.
+            let Some(path) = app.session.get(id).and_then(|d| d.path.clone()) else { return };
+            app.link_file_browsed(ctx, link, relative_link_path(Path::new(&path), &chosen));
+        });
+    }
+
+    /// Hands Browse…'s answer to Link Properties, if it is still open for `link`, and says it.
+    fn link_file_browsed(&mut self, ctx: &egui::Context, link: ObjRef, answer: Result<String, String>) {
+        let said = match &answer {
+            Ok(file) => crate::i18n::fmt(tl!("File to open: {file}"), &[("file", file)]).to_string(),
+            Err(why) => why.clone(),
+        };
+        if self.dialogs.get_mut::<LinkPropsDialog>().is_some_and(|d| d.browsed(link, answer)) {
+            announce(ctx, said, Politeness::Polite);
+            ctx.request_repaint();
+        }
     }
 
     /// Reopens Link Properties once the view bar is answered, with the view on screen when it was taken.
@@ -1162,6 +1276,25 @@ mod tests {
         let style = LinkStyle::default();
         let draft = draft(LinkAction::Other("named destination".into()));
         assert_eq!(edit_for(&draft), Edit::SetLink { page: 0, index: 3, rect: None, action: None, style: Some(style) });
+    }
+
+    #[test]
+    fn a_browsed_file_is_named_from_the_documents_folder_or_refused() {
+        let folder = std::env::temp_dir().join("matter");
+        let document = folder.join("brief.pdf");
+        let named = |chosen: &std::path::Path| super::relative_link_path(&document, chosen);
+        assert_eq!(named(&folder.join("Exhibit A.pdf")).as_deref(), Ok("Exhibit A.pdf"));
+        assert_eq!(named(&folder.join("exhibits").join("b.pdf")).as_deref(), Ok("exhibits/b.pdf"));
+        // Elsewhere, climbing out, or a name a link cannot hold: no path, never a shortened one.
+        for refused in [
+            std::env::temp_dir().join("other.pdf"),
+            folder.join("..").join("other.pdf"),
+            folder.join("Exhibit (signed).pdf"),
+            folder.join("notes.txt"),
+            folder.join("x".repeat(300) + ".pdf"),
+        ] {
+            assert!(named(&refused).is_err(), "{}", refused.display());
+        }
     }
 
     #[test]

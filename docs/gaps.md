@@ -1,5 +1,6 @@
 # Where PdfCraft falls short of Acrobat Pro
 
+> **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (Link Properties has Browse… for the PDF a link opens; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (Include comments and Include bookmarks find a phrase over 1,024 characters; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (the find bar, Replace with and bookmark renaming no longer cut long pastes at 1,024 characters; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (long pasted page ranges, document and comment text, signing boxes and digital ID passwords are no longer cut at 1,024 characters; estimates unchanged)
@@ -638,6 +639,7 @@ update the numbers.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-30 | patch | Link Properties: Open a PDF file has Browse… (desktop), which names the chosen file from the document's folder or says why it can't. Estimates unchanged. |
 | 2026-11-30 | patch | Find: for a query over 1,024 characters, Include comments and Include bookmarks (find bar, Advanced search, all open documents) listed nothing without saying why. Comments and bookmark titles now use page search's matcher: any length, the same case and whole-word rules, and `^` as an ordinary character. Estimates unchanged. |
 | 2026-11-30 | patch | Long pastes: the find bar, Replace with and renaming a bookmark kept only the first 1,024 characters, and a long replacement was written into the document cut. The craft-libs pin move fixes all three; tests in `long_pastes.rs`. Include comments and Include bookmarks still found nothing for a query over 1,024 characters (fixed in the row above). Estimates unchanged. |
 | 2026-11-30 | patch | Long pastes: page ranges (Print, Combine, Extract, Insert, print presets), document properties, comment author and subject, attachment descriptions, redaction overlay text, the signing boxes and digital ID passwords, action values, tag titles and the advanced search box kept only the first 1,024 characters. They hold the whole paste. The find bar, Replace with and renaming a bookmark still stop at 1,024 (shared widgets). Estimates unchanged. |
