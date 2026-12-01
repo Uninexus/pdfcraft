@@ -1039,7 +1039,16 @@ impl PdfCraftApp {
     /// instead, as other readers do: the field keeps the value it had, and the editor Tab or a
     /// click opened on the next field stays open, so the user can go on filling the form.
     fn apply_queued_edit(&mut self, ctx: &egui::Context, i: usize) -> bool {
-        let Some(edit) = self.views.get_mut(i).and_then(|v| v.session.pending_edit.take()) else { return true };
+        let Some(view) = self.views.get_mut(i) else { return true };
+        let queued_text = view.session.content.queued.take();
+        let Some(edit) = view.session.pending_edit.take() else {
+            if let Some(queued) = queued_text {
+                queued.restore(&mut view.session.content);
+                return false;
+            }
+            return true;
+        };
+        let includes_text = queued_text.as_ref().is_some_and(|queued| queued.included_in(&edit));
         let signature_page = self.views.get_mut(i).and_then(|v| v.session.fill_signature.take());
         let doc_id = self.views.get(i).map(|v| v.id);
         let committed = self.views.get_mut(i).and_then(|v| v.session.forms.committed.take());
@@ -1047,9 +1056,26 @@ impl PdfCraftApp {
             (Edit::SetFieldValue { name, .. }, Some(draft)) => *name == draft.name,
             _ => false,
         };
-        if let Err(e) = self.try_apply_edit(ctx, edit) {
+        let result = self.try_apply_edit(ctx, edit);
+        let applied = result.is_ok();
+        if applied && includes_text && queued_text.as_ref().is_some_and(|queued| queued.done) {
+            self.quick_tool = crate::QuickTool::Select;
+        }
+        let mut text_ok = true;
+        if let Some(queued) = queued_text
+            && !(applied && includes_text)
+            && let Some(view) = self.views.get_mut(i)
+        {
+            queued.restore(&mut view.session.content);
+            view.session.pending_text_open = None;
+            if view.session.line_editor.as_ref().is_some_and(|ed| !ed.has_changes()) {
+                view.session.line_editor = None;
+            }
+            text_ok = false;
+        }
+        if let Err(e) = result {
             if !typed {
-                return true;
+                return text_ok;
             }
             if !e.is_rejected_value()
                 && let (Some(draft), Some(view)) = (committed, self.views.get_mut(i))
@@ -1099,7 +1125,7 @@ impl PdfCraftApp {
             view.session.comments.reveal = true;
             self.quick_tool = crate::QuickTool::Select;
         }
-        true
+        text_ok
     }
 
     /// [`Self::commit_form_typing`] for document `id`, which may not be the active tab (a save
