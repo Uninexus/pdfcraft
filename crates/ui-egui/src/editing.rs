@@ -117,6 +117,8 @@ fn select_after_edit(
         Edit::Batch { edits, .. } if edits.iter().all(|e| matches!(e, Edit::MoveAnnotation { .. })) => {}
         // Set Page Boxes over pages with different /UserUnit is a batch too; like one SetPageBox it keeps the selection.
         Edit::Batch { edits, .. } if edits.iter().all(|e| matches!(e, Edit::SetPageBox { .. })) => {}
+        // A status or checkmark on several comments: its records are appended, so the comments keep their places.
+        Edit::Batch { edits, .. } if edits.iter().all(|e| matches!(e, Edit::SetAnnotationStatus { .. } | Edit::MarkAnnotation { .. })) => {}
         Edit::Batch { .. } => view.session.comments.clear_selection(),
         // The copies the paste added (and nothing that was there before): select them all.
         Edit::PasteComments { page, .. } => {

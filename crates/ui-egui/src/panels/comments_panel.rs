@@ -18,7 +18,7 @@ use pdfcraft_render::{Annotation, AttachmentSource, DocInfo, ReviewStates};
 
 use crate::canvas::DocView;
 // PLAN: assumed `crate::comments::{kind_of, pdf_date_seconds, thread_id, rgb8}` re-exported (`rgb8` is private in w7's bridge) and `CommentView::{panel, select_keys, copy_text_request}` (pdf-comments-w7)
-use crate::comments::{CommentPrefs, CommentTool, kind_of, pdf_date_seconds, rgb8, thread_id};
+use crate::comments::{CommentPrefs, CommentTool, Review, kind_of, pdf_date_seconds, review_edit, rgb8, thread_id};
 use crate::panels::Nav;
 
 /// Where a new note goes: this far from the page's right edge and down from its top, in page units.
@@ -397,8 +397,8 @@ pub(crate) fn show(
                 }
             }
             CommentEdit::SetStatus { thread, status, .. } => {
-                if let Some((page, index)) = map.key(thread, 0) {
-                    applied.push(Edit::SetAnnotationStatus { page, index, state: review_state(status), author: prefs.author.clone() });
+                if let Some(key) = map.key(thread, 0) {
+                    applied.extend(review_edit(&view.session.comments, info, key, Review::Status(review_state(status)), &prefs.author));
                 }
             }
             CommentEdit::Mark { thread, marked, .. } => {
@@ -435,7 +435,7 @@ pub(crate) fn show(
             CardRow::OpenAttachment => view.session.comments.attachment_request = Some((key.0, key.1, true)),
             CardRow::ToggleCheck => {
                 let marked = list.iter().find(|t| t.id == id).is_some_and(|t| t.marked);
-                applied.push(Edit::MarkAnnotation { page: key.0, index: key.1, marked: !marked, author: prefs.author.clone() });
+                applied.extend(review_edit(&view.session.comments, info, key, Review::Mark(!marked), &prefs.author));
             }
             CardRow::CopyText => {
                 let text = annotation_at(info, key).and_then(|a| a.contents.clone()).unwrap_or_default();
