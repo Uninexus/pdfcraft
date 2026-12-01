@@ -424,7 +424,8 @@ impl Session {
                 let more = renamed.len().saturating_sub(shown.len());
                 let more = if more > 0 { format!(", and {more} more") } else { String::new() };
                 format!(
-                    "inserted pages renamed {} form field{} to keep their names separate ({}{more}); scripts that refer to the old names were not rewritten",
+                    "{}{} form field{} to keep their names separate ({}{more}); scripts that refer to the old names were not rewritten",
+                    crate::edit::RENAMED_FIELDS,
                     renamed.len(),
                     if renamed.len() == 1 { "" } else { "s" },
                     shown.join(", ")
@@ -555,6 +556,9 @@ impl Session {
             notices.push(EditNotice::RedactionIdentification(cx.redaction_identification));
         }
         notices.extend(substitute_notice(&cx));
+        if !cx.renamed_fields.is_empty() {
+            notices.push(EditNotice::FieldsRenamed(crate::edit::renamed_names(&cx.renamed_fields)));
+        }
         notices.extend(std::mem::take(&mut cx.import_left_out).into_iter().map(EditNotice::ImportLeftOut));
         let previous = std::mem::replace(&mut editor.cos, next);
         let keys = keys_after(&edit).unwrap_or_else(|| editor.keys.clone());

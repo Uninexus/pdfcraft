@@ -11593,11 +11593,47 @@ fn one_click_on_grouped_text_opens_it_for_editing() {
     assert_eq!(doc(&h), (1, 1, Some("Prepare grouped text".into())), "the page's grouped text is prepared, in one step");
     let editing = h.state().views[0].session.line_editor.as_ref().map(|e| e.text.clone());
     assert_eq!(editing.as_deref(), Some("Grouped words"), "the paragraph clicked opens for typing");
+    let log = h.state().session.get(id).unwrap().repair_log();
+    assert!(log.iter().any(|l| l.contains("grouped text")), "preparing is noted: {log:?}");
+    assert!(h.query_by_label_contains("This file was damaged and has been repaired.").is_none(), "that is not damage: {log:?}");
 
     assert!(h.execute("edit.undo"));
     h.run_steps(3);
     let (blocks, images, _) = doc(&h);
     assert_eq!((blocks, images), (0, 2), "undo puts the group back");
+}
+
+/// Inserting a form whose field is named like the document's renames it. The user is told so,
+/// and is not told that the file was damaged.
+#[test]
+fn inserting_a_form_with_the_same_field_name_says_renamed_not_damaged() {
+    let objs: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Annots [4 0 R] >>".to_vec(),
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (Client) /Rect [60 60 200 80] /P 3 0 R >>".to_vec(),
+    ];
+    let pdf = pdf_of_objects(&objs);
+    let other = pdf.clone();
+    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        {
+            let mut app = crate::control::new_app();
+            app.set_option(&egui::Context::default(), "language", "en").unwrap();
+            app.open_bytes(&egui::Context::default(), "intake.pdf", None, pdf.clone()).expect("opens");
+            app
+        }
+    });
+    h.run_steps(4);
+    let id = h.state().views[0].id;
+    let ctx = h.ctx.clone();
+    h.state_mut().insert_files(&ctx, vec![("more.pdf".into(), other)]);
+    h.run_steps(4);
+    let log = h.state().session.get(id).unwrap().repair_log();
+    assert!(log.iter().any(|l| l.contains("Client → Client-1")), "{log:?}");
+    assert!(h.query_by_label_contains("This file was damaged and has been repaired.").is_none(), "{log:?}");
+    let said = crate::support::shown_notice(&h).unwrap_or_default();
+    assert!(said.contains("Client → Client-1") && said.contains("Scripts"), "{said}");
 }
 
 #[test]

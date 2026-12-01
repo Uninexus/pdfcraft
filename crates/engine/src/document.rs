@@ -162,6 +162,9 @@ pub enum EditNotice {
     SubstituteFont { fonts: Vec<String>, missing: Vec<char> },
     /// An import of form data or comments took only part of its file.
     ImportLeftOut(ImportLeftOut),
+    /// Inserted pages had form fields named like the document's, so they were renamed ("old →
+    /// new"). Scripts that use the old names were not rewritten.
+    FieldsRenamed(LeftOutNames),
 }
 
 /// What an import did not take from its file (see [`EditNotice::ImportLeftOut`]).
@@ -210,6 +213,11 @@ impl std::fmt::Display for EditNotice {
                 l.file, l.refused.count, l.unmatched.count, l.extra_rows, l.off_page, l.appearances
             ),
             EditNotice::Undrawn(n) => n.fmt(f),
+            EditNotice::FieldsRenamed(names) => write!(
+                f,
+                "{} inserted form field(s) were renamed to keep their names separate: {names}. Scripts that use the old names were not updated.",
+                names.count
+            ),
             EditNotice::BackdropsLeftOff { pages } => {
                 let (which, own) = if pages.len() == 1 { ("page", "its") } else { ("pages", "their") };
                 write!(
@@ -1362,10 +1370,10 @@ impl Document {
         self.editor.as_ref().map(|e| e.cos.repair_log().to_vec()).unwrap_or_default()
     }
 
-    /// Whether the repair log holds anything besides imports' notes: what the viewer's "damaged
-    /// and has been repaired" notice stands for.
+    /// Whether the repair log holds anything besides notes about edits and imports: what the
+    /// viewer's "damaged and has been repaired" notice stands for.
     pub fn was_repaired(&self) -> bool {
-        self.editor.as_ref().is_some_and(|e| e.cos.repair_log().iter().any(|l| !crate::edit::is_import_note(l)))
+        self.editor.as_ref().is_some_and(|e| e.cos.repair_log().iter().any(|l| !crate::edit::is_edit_note(l)))
     }
 
     /// Objects of the file that could not be read and read as null, one line each (see

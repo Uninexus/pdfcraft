@@ -14,7 +14,7 @@ mod labels;
 mod run;
 
 pub use labels::{BATCH_LABELS, EDIT_LABELS};
-pub(crate) use run::{EditCtx, check_permission, is_import_note, run_edit};
+pub(crate) use run::{EditCtx, RENAMED_FIELDS, check_permission, is_edit_note, renamed_names, run_edit};
 
 /// Edits that can be applied to a document. Page indices are 0-based.
 #[derive(Clone, Debug, PartialEq)]

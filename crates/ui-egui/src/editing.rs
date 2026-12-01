@@ -308,15 +308,17 @@ impl PdfCraftApp {
                         pdfcraft_engine::EditNotice::RedactionWholePictures { pages } => crate::redact_ui::whole_pictures_note(pages),
                         pdfcraft_engine::EditNotice::SubstituteFont { fonts, missing } => substitute_font_message(fonts, missing),
                         pdfcraft_engine::EditNotice::ImportLeftOut(l) => import_left_out_message(l),
+                        pdfcraft_engine::EditNotice::FieldsRenamed(names) => fields_renamed_message(names),
                     });
                 }
-                // A partial import is said even when another notice (text drawn as `?`) came first.
+                // A partial import and renamed fields are said even when another notice (text drawn as `?`) came first.
                 let later: Vec<String> = self.session.get(id).map_or_else(Vec::new, |d| {
                     d.edit_notices
                         .iter()
                         .skip(1)
                         .filter_map(|n| match n {
                             pdfcraft_engine::EditNotice::ImportLeftOut(l) => Some(import_left_out_message(l)),
+                            pdfcraft_engine::EditNotice::FieldsRenamed(names) => Some(fields_renamed_message(names)),
                             _ => None,
                         })
                         .collect()
@@ -1615,6 +1617,14 @@ pub(crate) fn substitute_font_message(fonts: &[String], missing: &[char]) -> Str
             "A font lacks {letters}: they (and, where the font can't be mixed with the stand-in, the rest of the paragraph) were drawn in {font}. Undo to restore the original, or choose a font that has the letters."
         ),
         &[("letters", &letters), ("font", &fonts.join(", "))],
+    )
+}
+
+/// After inserted pages had fields renamed: which, and what that doesn't update.
+fn fields_renamed_message(names: &pdfcraft_engine::LeftOutNames) -> String {
+    crate::i18n::fmt(
+        tl!("Inserted form fields renamed to keep them separate ({n}): {names}. Scripts that use the old names were not updated."),
+        &[("n", &names.count.to_string()), ("names", &names.to_string())],
     )
 }
 

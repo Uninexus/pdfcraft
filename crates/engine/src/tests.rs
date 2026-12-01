@@ -1498,6 +1498,8 @@ fn insert_from_file_renames_colliding_fields_and_notes_it() {
         "the note names the rename and the scripts caveat: {:?}",
         doc.repair_log()
     );
+    assert!(!doc.was_repaired(), "a rename is not damage: {:?}", doc.repair_log());
+    assert!(doc.edit_notices.iter().any(|n| n.to_string().contains("Text1 → Text1-1")), "{:?}", doc.edit_notices);
     let label = s.undo(id).unwrap();
     assert_eq!(label.as_str(), "Insert pages from b.pdf — 1 field renamed");
     let doc = s.get(id).unwrap();
@@ -16563,6 +16565,25 @@ fn a_comment_imported_without_its_appearance_is_said_in_the_repair_log() {
     s.apply(id, Edit::PasteComments { xfdf: xfdf.into(), page: 0, offset: None }).unwrap();
     assert_eq!(said(&s, id), 1, "{:?}", s.get(id).unwrap().repair_log());
     assert!(!s.get(id).unwrap().was_repaired(), "a pasted comment's note is not damage");
+}
+
+/// Changing the comments of a page iPhone or iPad Markup drew on drops Apple's private copy of
+/// them. The repair log says so, and a sound file is not called damaged for it.
+#[test]
+fn dropping_apple_markups_private_copy_is_not_damage() {
+    let pdf = pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /AAPL:PPK (ink) >>".into(),
+    ]);
+    let mut s = Session::new().with_clock(|| 1_700_000_000);
+    let id = s.open("a.pdf", None, Arc::new(pdf), None).unwrap();
+    let shape = Shape::Rectangle { rect: [10.0, 10.0, 60.0, 40.0] };
+    let comment = NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: String::new(), author: "Test".into() };
+    s.apply(id, Edit::AddAnnotation(comment)).unwrap();
+    let doc = s.get(id).unwrap();
+    assert!(doc.repair_log().iter().any(|l| l.contains("Apple Markup")), "{:?}", doc.repair_log());
+    assert!(!doc.was_repaired(), "{:?}", doc.repair_log());
 }
 
 /// Six comments without their appearances: one line naming five and counting the sixth, a name
