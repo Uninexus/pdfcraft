@@ -483,3 +483,21 @@ fn the_static_form_question_does_not_follow_another_tab() {
     let h = open(pdf("/AcroForm << /Fields [] /XFA 5 0 R >>", "/NeedsRendering true", &[XFA_PACKET]));
     assert!(!can_convert(&h));
 }
+
+/// A signed XFA form is refused at once: a notice says why, nothing is asked and the file is
+/// left as it was, since the conversion would break the signature.
+#[test]
+fn a_signed_xfa_form_is_not_made_static() {
+    let signed = pdfcraft_xfa::fixtures::saved_with_pages_shell("required", true);
+    let mut h = open(signed.clone());
+    assert!(can_convert(&h), "offered, so the refusal can say why");
+    run(&mut h, "form.static");
+    assert!(shown_notices(&h).iter().any(|text| text.contains("This form is signed.")), "{:?}", shown_notices(&h));
+    assert!(h.query_by_label("Convert to static").is_none(), "no question");
+    assert!(!crate::support::dialog_open(&h));
+    let s = h.state();
+    let doc = s.session.get(s.views[0].id).unwrap();
+    assert!(!doc.dirty);
+    assert_eq!(doc.bytes[..], signed[..], "the file is unchanged");
+    assert_eq!(xfa(&h), Some(pdfcraft_render::Xfa::Static));
+}
