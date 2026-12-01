@@ -5,7 +5,7 @@
 //! so it reads the way the interface that saved it reads. Only the file name, the date and what the
 //! findings say about the document itself come from elsewhere.
 
-use crate::{Category, Report, Status, Words};
+use crate::{Category, Report, ReviewDecision, ReviewOutcome, Status, Words};
 
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
@@ -28,11 +28,24 @@ pub const REPORT_WORDS: &[&str] = &[
     "Rule Name",
     "Status",
     "Description",
+    "Review decisions",
+    "Decisions recorded by a person. They do not change the check results above.",
+    "Decision",
+    "Page",
+    "Note",
+    "Accepted",
+    "Needs work",
+    "Not reviewed",
 ];
 
 /// The report for `file_name`, dated `date` (as the caller formats it), written in the language
 /// `words` translates into and marked `lang` (`"en"` and `&|s: &str| s.to_owned()` for English).
 pub fn report_html(report: &Report, file_name: &str, date: &str, lang: &str, words: Words) -> String {
+    report_html_with_review(report, file_name, date, lang, words, &[])
+}
+
+/// [`report_html`], with a table of the human review decisions after it when there are any.
+pub fn report_html_with_review(report: &Report, file_name: &str, date: &str, lang: &str, words: Words, decisions: &[ReviewDecision]) -> String {
     let title = esc(&words("Accessibility Report"));
     let mut h = String::new();
     h.push_str(&format!("<!doctype html>\n<html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{title}</title>\n<style>\n", esc(lang)));
@@ -79,6 +92,27 @@ pub fn report_html(report: &Report, file_name: &str, date: &str, lang: &str, wor
                 h.push_str("</ul>");
             }
             h.push_str("</td></tr>\n");
+        }
+        h.push_str("</table>\n");
+    }
+    if !decisions.is_empty() {
+        h.push_str(&format!("<h2>{}</h2>\n", esc(&words("Review decisions"))));
+        h.push_str(&format!("<p>{}</p>\n", esc(&words("Decisions recorded by a person. They do not change the check results above."))));
+        let (decision, page, note) = (esc(&words("Decision")), esc(&words("Page")), esc(&words("Note")));
+        h.push_str(&format!("<table><tr><th>{name}</th><th>{decision}</th><th>{page}</th><th>{note}</th></tr>\n"));
+        for d in decisions {
+            let outcome = match d.outcome {
+                ReviewOutcome::Accepted => words("Accepted"),
+                ReviewOutcome::NeedsWork => words("Needs work"),
+                ReviewOutcome::Skipped => words("Not reviewed"),
+            };
+            h.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
+                esc(&words(d.rule.name())),
+                esc(&outcome),
+                d.page.map(|p| p.to_string()).unwrap_or_default(),
+                esc(d.note.as_deref().unwrap_or_default())
+            ));
         }
         h.push_str("</table>\n");
     }

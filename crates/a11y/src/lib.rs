@@ -49,7 +49,40 @@ pub use heading_levels::{TextBlock, heading_levels};
 pub use headings::{Heading, MAX_HEADINGS, headings, headings_with_truncation};
 pub use layout_table::{LayoutTableError, layout_table_to_blocks};
 pub use reading_order::{ReadingItem, ReadingOrder, reading_order};
-pub use report::{REPORT_WORDS, report_html};
+pub use report::{REPORT_WORDS, report_html, report_html_with_review};
+
+/// What a person concluded about a rule on review.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewOutcome {
+    Accepted,
+    NeedsWork,
+    /// Deliberately left unreviewed.
+    Skipped,
+}
+
+impl ReviewOutcome {
+    /// The name review files and tools use.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::NeedsWork => "needs_work",
+            Self::Skipped => "skipped",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        [Self::Accepted, Self::NeedsWork, Self::Skipped].into_iter().find(|o| o.id() == id)
+    }
+}
+
+/// One human decision on a rule, for the whole document or (1-based) one page of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewDecision {
+    pub rule: Rule,
+    pub outcome: ReviewOutcome,
+    pub page: Option<u64>,
+    pub note: Option<String>,
+}
 pub use tags::{TagContentItem, TagError, TagInfo, TagPlacement, TagProperty, move_tag, set_tag_property, tag_content, tags};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

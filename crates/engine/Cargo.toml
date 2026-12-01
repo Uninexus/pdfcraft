@@ -39,6 +39,8 @@ pdfcraft-create = { workspace = true }
 pdfcraft-model = { workspace = true }
 pdfcraft-geom = { workspace = true }
 serde_json = { workspace = true }
+# Ties an accessibility review file to the exact bytes it reviewed (already in the graph).
+sha2 = "0.11"
 thiserror = { workspace = true }
 # Already in the graph (url and idna through webbrowser, icu_properties through boa): they show
 # the host of a document's link the way the browser reads it (links::display_host).

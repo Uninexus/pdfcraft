@@ -9142,8 +9142,8 @@ milestone = "M12"
 status = "shipped"
 commands = ["a11y.report"]
 tools = ["accessibility_report", "accessibility_review_record", "accessibility_review_html"]
-evidence = ["crates/a11y/src/tests.rs::rules_have_ids_and_the_report_lists_them", "crates/ui-egui/tests/it/accessibility.rs::checking_fixing_skipping_and_reporting", "crates/automation/tests/it/automation.rs::accessibility_check_report_and_fixes_through_tools", "crates/automation/tests/it/automation.rs::accessibility_review_record_compares_two_versions_without_changing_them", "crates/automation/src/a11y.rs::document_names_are_escaped_in_review_html"]
-notes = "HTML checker report: summary counts and a table per category with descriptions and findings. The headline shows manual or skipped rules when there are no automated failures. Headless comparison of two open versions exports the same before-and-after evidence as JSON or accessible, self-contained HTML with hashes, rule changes, and remaining review items."
+evidence = ["crates/ui-egui/tests/it/accessibility.rs::review_decisions_are_recorded_in_a_file_reopened_and_reported", "crates/ui-egui/tests/it/accessibility.rs::review_decisions_stay_with_the_version_and_document_reviewed", "crates/a11y/src/tests.rs::rules_have_ids_and_the_report_lists_them", "crates/ui-egui/tests/it/accessibility.rs::checking_fixing_skipping_and_reporting", "crates/automation/tests/it/automation.rs::accessibility_check_report_and_fixes_through_tools", "crates/automation/tests/it/automation.rs::accessibility_review_record_compares_two_versions_without_changing_them", "crates/automation/src/a11y.rs::document_names_are_escaped_in_review_html"]
+notes = "HTML checker report: summary counts and a table per category with descriptions and findings. The headline shows manual or skipped rules when there are no automated failures. Headless comparison of two open versions exports the same before-and-after evidence as JSON or accessible, self-contained HTML with hashes, rule changes, and remaining review items. In the app (desktop), right-click a rule > Record review decision records Accepted, Needs work or Not reviewed with a note in a review file of its own (the file accessibility_review_save and accessibility_review_load use), tied to one saved version of the PDF; Open review decisions reads it back and the report lists the decisions. Not in the app: page-level decisions (kept and listed), the two-version comparison."
 
 [[feature]]
 id = "a11y.checker-fix"
@@ -9767,7 +9767,7 @@ status = "planned"
 commands = []
 tools = []
 evidence = []
-notes = "Review decisions can be saved and reopened through accessibility_review_save and accessibility_review_load. A GUI assistant is still missing."
+notes = "Review decisions can be saved and reopened through accessibility_review_save and accessibility_review_load, and in the app from the checker panel. A GUI assistant is still missing."
 
 [[feature]]
 id = "a11y.read-aloud"

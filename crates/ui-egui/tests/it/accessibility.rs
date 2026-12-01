@@ -554,3 +554,158 @@ fn tab_goes_round_the_window_without_losing_the_focus_or_hiding_panels() {
         assert!(round, "{modifiers:?}: Tab never came back to {first}");
     }
 }
+
+/// A checked one-page document whose host files are `files`.
+fn checked(files: Arc<ScriptedFiles>) -> Harness<'static, PdfCraftApp> {
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::app_with_files(files);
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app.open_bytes(&egui::Context::default(), "notes.pdf", None, FIXTURE.to_vec()).unwrap();
+        app.a11y_options.show_dialog = false;
+        app
+    });
+    h.run_steps(4);
+    assert!(h.execute("a11y.check"));
+    h.run_steps(3);
+    h
+}
+
+fn record(h: &mut Harness<'static, PdfCraftApp>, row: &str, decision: &str) {
+    right_click(h, row);
+    h.get_by_label("Record review decision…").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Dialog, "Review decision");
+    h.get_by_role_and_label(Role::ComboBox, "Decision").click();
+    h.run_steps(2);
+    h.get_by_label(decision).click();
+    h.run_steps(2);
+    h.get_by_label("Record").click();
+    h.run_steps(4);
+}
+
+fn review_in(files: &ScriptedFiles, path: &str) -> Vec<(Rule, &'static str)> {
+    let bytes = files.file(std::path::Path::new(path)).expect("a review file was written");
+    pdfcraft_engine::a11y_review::parse_sidecar(&bytes).unwrap().decisions.iter().map(|d| (d.rule, d.outcome.id())).collect()
+}
+
+#[test]
+fn review_decisions_are_recorded_in_a_file_reopened_and_reported() {
+    let path = "/reviews/notes.json";
+    let files = Arc::new(ScriptedFiles::answering([Picked::Paths(vec![path.into()])]));
+    let mut h = checked(files.clone());
+    record(&mut h, "Title - Failed", "Needs work");
+    h.get_by_label("Title - Failed - Review: Needs work");
+    record(&mut h, "Primary language - Failed", "Accepted");
+    assert_eq!(files.requests().len(), 1, "the review file is asked for once");
+    assert_eq!(review_in(&files, path), [(Rule::Title, "needs_work"), (Rule::PrimaryLanguage, "accepted")]);
+    assert!(!h.state().session.get(h.state().active_ids().unwrap().1).unwrap().dirty, "the PDF is not changed");
+    // "No decision" takes one back out of the file.
+    record(&mut h, "Primary language - Failed - Review: Accepted", "No decision");
+    assert_eq!(review_in(&files, path), [(Rule::Title, "needs_work")]);
+    // The report lists what a person decided.
+    files.queue(Picked::Paths(vec!["/reports".into()]));
+    h.get_by_label("Report").click();
+    h.run_steps(3);
+    let html = String::from_utf8(files.file(std::path::Path::new("/reports/notes Accessibility Report.html")).unwrap()).unwrap();
+    assert!(html.contains("Review decisions") && html.contains("Needs work"), "{html}");
+
+    // Another session on the same bytes reads them back.
+    let saved = files.file(std::path::Path::new(path)).unwrap();
+    let files = Arc::new(ScriptedFiles::answering([Picked::Paths(vec![path.into()])]).with_file(path, saved));
+    let mut h = checked(files);
+    assert!(h.query_by_label("Title - Failed - Review: Needs work").is_none());
+    h.get_by_label("Open review decisions…").click();
+    h.run_steps(4);
+    h.get_by_label("Title - Failed - Review: Needs work");
+    h.get_by_label("Review file: notes.json");
+}
+
+#[test]
+fn review_decisions_stay_with_the_version_and_document_reviewed() {
+    // A review of other bytes: neither shown nor written over.
+    let other = pdfcraft_engine::a11y_review::sidecar("2026-01-01", &"0".repeat(64), 1, &[]).to_string().into_bytes();
+    let (theirs, mine) = ("/reviews/other.json", "/reviews/mine.json");
+    let files = Arc::new(
+        ScriptedFiles::answering([
+            Picked::Paths(vec![theirs.into()]),
+            Picked::Paths(vec![theirs.into()]),
+            Picked::Cancelled,
+            Picked::Paths(vec![mine.into()]),
+        ])
+        .with_file(theirs, other.clone()),
+    );
+    let mut h = checked(files.clone());
+    h.get_by_label("Open review decisions…").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Review file: other.json").is_none());
+    record(&mut h, "Title - Failed", "Accepted");
+    assert_eq!(files.file(std::path::Path::new(theirs)).unwrap(), other, "another version's review is left as it was");
+    // No file chosen, so no decision is claimed.
+    record(&mut h, "Title - Failed", "Accepted");
+    assert!(h.query_by_label("Title - Failed - Review: Accepted").is_none());
+    record(&mut h, "Title - Failed", "Accepted");
+    h.get_by_label("Title - Failed - Review: Accepted");
+
+    // Another tab has none of them.
+    h.state_mut().open_bytes(&egui::Context::default(), "b.pdf", None, FIXTURE.to_vec()).unwrap();
+    h.run_steps(3);
+    h.state_mut().run_accessibility_check();
+    h.run_steps(3);
+    h.get_by_label("Title - Failed");
+    assert!(h.query_by_label("Review file: mine.json").is_none());
+    h.state_mut().active = Some(0);
+    h.run_steps(2);
+    h.state_mut().run_accessibility_check();
+    h.run_steps(3);
+    h.get_by_label("Title - Failed - Review: Accepted");
+
+    // Unsaved changes: nothing is shown and nothing can be recorded.
+    assert!(h.execute("page.rotate"));
+    h.run_steps(4);
+    assert!(h.query_by_label("Title - Failed - Review: Accepted").is_none());
+    h.get_by_label_contains("so the decisions in mine.json are not shown");
+    right_click(&mut h, "Title - Failed");
+    h.get_by_label("Record review decision…").click();
+    h.run_steps(3);
+    assert!(h.state().dialogs.is_empty(), "an unsaved change blocks recording");
+    // Undone, the working file is still a new one: the file has to be opened again.
+    assert!(h.execute("edit.undo"));
+    h.run_steps(4);
+    assert!(h.query_by_label("Title - Failed - Review: Accepted").is_none());
+}
+
+/// The review is tied to the file as saved, so it still opens against that file later; the rule menu opens
+/// by keyboard and Escape records nothing.
+#[test]
+fn a_review_recorded_after_saving_matches_the_saved_file_and_works_by_keyboard() {
+    let (saved, review) = ("/out/saved.pdf", "/out/review.json");
+    let files = Arc::new(ScriptedFiles::answering([Picked::Paths(vec![saved.into()]), Picked::Paths(vec![review.into()])]));
+    let mut h = checked(files.clone());
+    assert!(h.execute("page.rotate"));
+    h.run_steps(3);
+    assert!(h.execute("file.save_as"));
+    h.run_steps(8);
+    let id = h.state().active_ids().unwrap().1;
+    assert!(!h.state().session.get(id).unwrap().dirty, "saved");
+    h.state_mut().run_accessibility_check();
+    h.run_steps(3);
+
+    // Keyboard: focus the row, open its menu, then leave the dialog with Escape.
+    h.get_by_label("Title - Failed").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
+    h.run_steps(3);
+    h.get_by_label("Record review decision…").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Dialog, "Review decision");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().dialogs.is_empty());
+    assert_eq!(files.requests().len(), 1, "only the save asked for a file");
+
+    record(&mut h, "Title - Failed", "Accepted");
+    let bytes = files.file(std::path::Path::new(review)).unwrap();
+    let written = files.file(std::path::Path::new(saved)).expect("the document was saved");
+    assert_eq!(pdfcraft_engine::a11y_review::parse_sidecar(&bytes).unwrap().sha256, pdfcraft_engine::a11y_review::revision_hash(&written));
+}
