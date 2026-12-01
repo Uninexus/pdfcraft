@@ -240,6 +240,154 @@ fn applying_redactions_replaces_the_recovery_snapshot_at_once() {
     assert_eq!(files_in(&dir), 2, "the redacted document is autosaved in its place");
 }
 
+/// Mark the current page and apply, through the commands and their dialogs.
+fn redact_page(h: &mut Harness<'static, PdfCraftApp>) {
+    assert!(h.execute("redact.mark"));
+    h.run_steps(2);
+    h.execute("redact.pages");
+    h.run_steps(2);
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    h.execute("redact.apply");
+    h.run_steps(2);
+    h.get_by_label("Apply").click();
+    h.run_steps(4);
+}
+
+/// A never-saved document with unsaved changes, whose recovery copy holds its text.
+fn autosaved_unsaved_document(dir: &Path) -> (Harness<'static, PdfCraftApp>, Rig) {
+    let (app, rig) = new_app(dir);
+    let mut h = harness_of(app);
+    let ctx = h.ctx.clone();
+    h.state_mut().open_bytes(&ctx, "a.pdf", None, fixture(1)).unwrap();
+    settle(&mut h, &rig, "the document opening", |app| app.views.len() == 1);
+    edit_and_autosave(&mut h);
+    assert!(snapshot_holds(dir, b"Confidential"), "the autosave before the removal holds the page's text");
+    (h, rig)
+}
+
+/// Redone, a redaction replaces the snapshot as it does the first time: one autosaved after Undo
+/// holds the text again.
+#[test]
+fn redoing_a_redaction_replaces_the_recovery_snapshot_at_once() {
+    let dir = folder("redo");
+    let (mut h, _rig) = autosaved_unsaved_document(&dir);
+    redact_page(&mut h);
+    let ctx = h.ctx.clone();
+    h.state_mut().undo(&ctx);
+    h.state_mut().autosave_now();
+    assert!(snapshot_holds(&dir, b"Confidential"), "undone, the text is part of the document again");
+    h.state_mut().redo(&ctx);
+    assert!(!snapshot_holds(&dir, b"Confidential"), "a recovery snapshot still holds the redacted text");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The plaintext snapshot autosaved before a password was added is replaced at once, not at the
+/// next autosave.
+#[test]
+fn adding_a_password_replaces_the_plaintext_recovery_snapshot_at_once() {
+    let dir = folder("protect");
+    let (mut h, _rig) = autosaved_unsaved_document(&dir);
+    h.execute("protect.password");
+    h.run_steps(3);
+    for label in ["Type Password", "Re-type Password"] {
+        let field = h.get_by_role_and_label(Role::PasswordInput, label);
+        field.focus();
+        field.type_text("open sesame");
+        h.run_steps(2);
+    }
+    h.get_by_label("Apply").click();
+    h.run_steps(4);
+    assert!(!snapshot_holds(&dir, b"Confidential"), "a recovery snapshot still holds the unprotected text");
+    assert!(has_snapshot(&dir), "the protected document is autosaved in its place");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Whether `dir` has a snapshot file at all.
+fn has_snapshot(dir: &Path) -> bool {
+    std::fs::read_dir(dir).unwrap().flatten().any(|e| e.path().extension().is_some_and(|x| x == "pdf"))
+}
+
+/// Holds `path` open as another program might: it can't be deleted or replaced, and can only be
+/// written to when `share` includes writing.
+#[cfg(windows)]
+fn hold(path: &Path, share: u32) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().read(true).share_mode(share).open(path).unwrap()
+}
+
+#[cfg(windows)]
+const SHARE_READ: u32 = 1;
+#[cfg(windows)]
+const SHARE_READ_WRITE: u32 = 3;
+
+#[cfg(windows)]
+const STILL_HOLDS: &str = "An earlier recovery copy still holds removed content";
+
+/// A copy that can be neither deleted nor replaced is emptied, so the redacted text goes.
+#[cfg(windows)]
+#[test]
+fn a_recovery_copy_that_cant_be_deleted_is_emptied_of_the_redacted_text() {
+    let dir = folder("held");
+    let (mut h, _rig) = autosaved_unsaved_document(&dir);
+    let held = hold(&file_with(&dir, "pdf"), SHARE_READ_WRITE);
+    redact_page(&mut h);
+    assert!(!snapshot_holds(&dir, b"Confidential"), "a recovery snapshot still holds the redacted text");
+    assert_eq!(count(&h, STILL_HOLDS), 0, "nothing is left to warn about: {:?}", notices(&h));
+    drop(held);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A copy that can't be cleared at all is said, with where it is, until it can be: closing the
+/// document doesn't end that, and the removal is tried again.
+#[cfg(windows)]
+#[test]
+fn a_recovery_copy_that_cant_be_cleared_is_said_until_it_is_cleared() {
+    let dir = folder("stuck");
+    let (mut h, _rig) = autosaved_unsaved_document(&dir);
+    let copy = file_with(&dir, "pdf");
+    let held = hold(&copy, SHARE_READ);
+    redact_page(&mut h);
+    assert!(snapshot_holds(&dir, b"Confidential"), "the held copy can't be changed");
+    assert_eq!(count(&h, STILL_HOLDS), 1, "{:?}", notices(&h));
+    let card =
+        toast::cards(&h.ctx, &WindowKey::main()).into_iter().find(|c| c.toast.title.as_ref().is_some_and(|t| t.as_str() == STILL_HOLDS)).unwrap();
+    assert_eq!(card.toast.timeout, None, "it stays until dismissed");
+    assert_eq!(card.toast.tone, craft::theme::variant::Tone::Bad, "announced at once");
+    assert!(card.toast.message.as_str().contains(&copy.display().to_string()), "it says where: {}", card.toast.message.as_str());
+
+    h.state_mut().close_tab(0);
+    h.run_steps(2);
+    assert_eq!(count(&h, STILL_HOLDS), 1, "closing doesn't end it: {:?}", notices(&h));
+
+    drop(held);
+    h.state_mut().autosave_now();
+    h.run_steps(2);
+    assert!(!snapshot_holds(&dir, b"Confidential"), "the removal is tried again");
+    assert_eq!(count(&h, STILL_HOLDS), 0, "the warning is taken down: {:?}", notices(&h));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A recovered document's snapshot is the one the crashed run left, under that run's name: a
+/// redaction clears it even when it can't be deleted and the next snapshot gets a new name.
+#[cfg(windows)]
+#[test]
+fn redacting_a_recovered_document_clears_the_snapshot_it_came_from() {
+    let dir = folder("held-recovered");
+    crashed_session(&dir, fixture(3), None, None);
+    let copy = leftovers(&dir).remove(0).path;
+    let (app, rig) = new_app(&dir);
+    let mut h = harness_of(app);
+    h.get_by_label("Recover").click();
+    settle(&mut h, &rig, "recovered document", |app| app.views.len() == 1);
+    let held = hold(&copy, SHARE_READ_WRITE);
+    redact_page(&mut h);
+    let old = std::fs::read(&copy).unwrap();
+    assert!(!old.windows(14).any(|w| w == b"Confidential 2"), "the snapshot it came from still holds the redacted text");
+    drop(held);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// An autosave that could not be written leaves the document due, so the next one writes it.
 /// Renewing the snapshot after a redaction removes the old one first, so nothing else is left.
 #[cfg(unix)]
