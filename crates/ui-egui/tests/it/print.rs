@@ -971,6 +971,14 @@ fn print_restricted_documents_say_so_before_the_dialog() {
     h.get_by_label("Print…").hover();
     h.run_steps(30);
     h.get_by_label_contains("don't allow printing");
+    // Nor does a thumbnail's menu offer it.
+    h.set_option("panel", "pages").unwrap();
+    h.run_steps(4);
+    h.get_by_label("Page 1").click_button(egui::PointerButton::Secondary);
+    h.run_steps(2);
+    assert!(h.get_by_label("Print pages…").accesskit_node().is_disabled());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
     assert!(!h.execute("print.dialog"));
     h.run_steps(2);
     assert!(!h.is_open());
