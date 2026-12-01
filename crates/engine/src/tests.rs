@@ -17484,6 +17484,15 @@ fn an_image_comment_stays_on_the_page_it_was_put_on() {
             }
         }
     }
+    // A cropped page: the picture stays inside the crop box, the part that is shown.
+    session.apply(id, Edit::SetPageBox { pages: vec![0], which: PageBox::Crop, spec: BoxSpec::Margins([50.0, 60.0, 70.0, 80.0]) }).unwrap();
+    let c = session.get(id).unwrap().info.pages[0].crop;
+    assert!(c[0] > 0.0 && c[1] > 0.0 && c[2] < 300.0 && c[3] < 400.0, "cropped: {c:?}");
+    for at in [[0.0, 0.0], [300.0, 400.0], [f64::from(c[2]), f64::from(c[1])]] {
+        session.apply(id, comment(at)).unwrap();
+        let r = session.get(id).unwrap().info.annotations.iter().max_by_key(|a| a.index).unwrap().rect;
+        assert!(r[0] >= c[0] && r[1] >= c[1] && r[2] <= c[2] && r[3] <= c[3], "{at:?}: inside the crop {c:?}: {r:?}");
+    }
     let count = session.get(id).unwrap().info.annotations.len();
     assert!(session.apply(id, comment([f64::NAN, 10.0])).is_err());
     assert_eq!(session.get(id).unwrap().info.annotations.len(), count, "nothing was added");

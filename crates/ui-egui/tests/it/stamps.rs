@@ -410,3 +410,80 @@ fn the_page_menu_puts_an_image_comment_where_it_was_opened() {
     assert!((mx - hung.0).abs() < 0.05 && (my - hung.1).abs() < 0.05, "at the view's middle {hung:?}, not ({mx}, {my})");
     let _ = std::fs::remove_file(&picture);
 }
+
+/// Where the middle of the view is between pages, the page menu opened by its key still has a
+/// place: what is on screen of the current page. A two-page spread has the pages' gap there, and
+/// so can a continuous view.
+#[test]
+fn the_menu_key_between_pages_puts_an_image_comment_on_the_current_page() {
+    use craft::platform::clipboard::ClipboardImage;
+
+    for layout in ["two-up", "continuous"] {
+        let clipboard =
+            crate::support::RecordingClipboard::holding_image(ClipboardImage { width: 30, height: 10, rgba: [200u8, 30, 30, 255].repeat(30 * 10) });
+        let mut app = crate::support::app_with_clipboard(clipboard);
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        let blank = pdfcraft_engine::Session::new().create_blank(300.0, 400.0, 2).unwrap();
+        app.open_bytes(&egui::Context::default(), "blank.pdf", None, blank.to_vec()).unwrap();
+        let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+            crate::support::install_runtime(&cc.egui_ctx);
+            app
+        });
+        h.run_steps(6);
+        h.state_mut().set_option(&egui::Context::default(), "layout", layout).unwrap();
+        h.run_steps(8);
+        if layout == "continuous" {
+            h.state_mut().set_option(&egui::Context::default(), "zoom", "100").unwrap();
+            h.run_steps(8);
+            // Scroll until the gap between the pages is in the middle of the view.
+            let middle = h.state().views[0].viewport_rect().center();
+            h.hover_at(middle);
+            for _ in 0..4 {
+                let s = h.state();
+                let (Some(first), Some(second)) = (s.views[0].page_screen_rect(0), s.views[0].page_screen_rect(1)) else { break };
+                let off = (first.bottom() + second.top()) / 2.0 - middle.y;
+                if off.abs() < 1.0 {
+                    break;
+                }
+                h.event(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -off),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                    source: egui::MouseWheelSource::Unknown,
+                });
+                h.run_steps(30);
+            }
+        }
+        let view = h.state().views[0].viewport_rect();
+        // A click in the gap gives the page view the keys.
+        h.hover_at(view.center());
+        h.run_steps(1);
+        for pressed in [true, false] {
+            let pos = view.center();
+            h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+            h.run_steps(1);
+        }
+        h.run_steps(4);
+        let current = h.state().views[0].current();
+        let pages: Vec<_> = (0..2).filter_map(|p| h.state().views[0].page_screen_rect(p)).collect();
+        assert_eq!(pages.len(), 2, "{layout}: both pages are on screen");
+        assert!(!pages.iter().any(|p| p.contains(view.center())), "{layout}: the view's middle {:?} is between {pages:?}", view.center());
+        let page = pages[current];
+        let shown = page.intersect(view);
+
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
+        h.run_steps(4);
+        h.get_by_label("Add clipboard picture here").click();
+        h.run_steps(6);
+        let s = h.state();
+        let annotations = &s.session.get(s.views[0].id).unwrap().info.annotations;
+        assert_eq!(annotations.len(), 1, "{layout}: the picture was added");
+        let a = &annotations[0];
+        assert_eq!(a.page, current, "{layout}: on the current page");
+        let at =
+            egui::pos2(page.left() + page.width() * (a.rect[0] + a.rect[2]) / 600.0, page.bottom() - page.height() * (a.rect[1] + a.rect[3]) / 800.0);
+        assert!(shown.contains(at), "{layout}: on the part on screen {shown:?}, not {at:?}");
+        assert!((at - shown.center()).length() < shown.size().min_elem() / 4.0, "{layout}: towards its middle, {shown:?}, not {at:?}");
+    }
+}
