@@ -2312,3 +2312,37 @@ fn a_list_boxs_selection_change_tab_stores_and_removes_its_script() {
     h.run_steps(4);
     assert_eq!(script(&h), None);
 }
+
+/// Field Properties keeps the whole of a paste: a cut default value or list of fields to reset would
+/// be accepted as if it were all there was.
+#[test]
+fn field_properties_keep_long_pastes_whole() {
+    use pdfcraft_engine::{FieldAction, FieldTrigger};
+    let mut h = harness();
+    h.execute("form.prepare");
+    h.run_steps(2);
+    open_props(&mut h, "city");
+    let paste = |h: &mut Harness<'static, PdfCraftApp>, label: &str, text: &str| {
+        h.get_by_role_and_label(Role::TextInput, label).click();
+        h.run_steps(1);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(1);
+        h.event(egui::Event::Paste(text.to_owned()));
+        h.run_steps(2);
+    };
+    let tooltip = format!("{} end", "word ".repeat(300));
+    paste(&mut h, "Tooltip:", &tooltip);
+    tab(&mut h, "Actions");
+    pick(&mut h, "Select Trigger:", "Mouse Up");
+    pick(&mut h, "Select Action:", "Reset a form");
+    let names: Vec<String> = (0..200).map(|i| format!("field{i}")).collect();
+    paste(&mut h, "Value:", &names.join(","));
+    h.get_by_label("Add").click();
+    h.run_steps(2);
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    let s = h.state();
+    let doc = s.session.get(s.views[0].id).unwrap();
+    assert_eq!(doc.field_actions("city"), [(FieldTrigger::MouseUp, FieldAction::Reset(names))]);
+    assert_eq!(doc.form.iter().find(|f| f.name == "city").unwrap().tooltip.as_deref(), Some(tooltip.as_str()));
+}

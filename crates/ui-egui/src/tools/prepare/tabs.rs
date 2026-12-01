@@ -225,7 +225,8 @@ pub(super) fn actions_tab(ui: &mut egui::Ui, d: &mut FieldDraft) {
             _ => tl!("URL to submit to"),
         };
         Field::new(tl!("Value:")).id_salt("action-text").show(ui, |ui, _| {
-            TextField::new(tl!("Value:"), Bind::bound(&mut a.text)).placeholder(hint).show(ui);
+            // No limit: a cut address or list of field names would be accepted as if whole.
+            TextField::new(tl!("Value:"), Bind::bound(&mut a.text)).placeholder(hint).limit(None).show(ui);
         });
     }
     if d.new_action != before {

@@ -1,10 +1,13 @@
 //! Bookmarks panel ▸ Set web address…: the bookmark opens a web or email address instead of going to a page. The
-//! address is checked as a link's is; OK waits for one that PdfCraft would offer to open. One undo step. The tool
-//! `bookmark_set_url` does the same headlessly.
+//! address is checked as a link's is; OK waits for one that PdfCraft would offer to open, and says why when the
+//! address is too long. One undo step. The tool `bookmark_set_url` does the same headlessly.
 
-use craft::ui::contract::Bind;
+use craft::theme::variant::Tone;
+use craft::ui::contract::{Bind, Show as _};
+use craft::ui::display::Text;
 use craft::ui::patterns::form_dialogs::{DialogFields, HostedParamDialog, Param, ParamDialog, ParamKind};
 use pdfcraft_engine::Edit;
+use pdfcraft_engine::links::{BlockedLink, MAX_DOCUMENT_URL, document_url};
 use pdfcraft_render::{LinkTarget, OutlineItem};
 
 use crate::PdfCraftApp;
@@ -34,9 +37,30 @@ pub(crate) fn open(app: &mut PdfCraftApp, ctx: &egui::Context, path: Vec<usize>)
     fields.set(PATH, at);
     fields.set("url", now);
     let dialog = HostedParamDialog::new(ctx, KEY, fields, move |fields| {
-        let ready = pdfcraft_engine::links::document_url(fields.text("url").unwrap_or_default()).is_ok();
-        let rows = vec![Param::new("url", tl!("Web address"), ParamKind::text(String::new())).hint("https://")];
-        ParamDialog::new(KEY, tl!("Set web address"), rows).title_note(line.clone()).ok_enabled(ready).values(Bind::bound(fields))
+        let check = document_url(fields.text("url").unwrap_or_default());
+        // A half-typed address needs no words; one that is too long to take says why OK waits.
+        let too_long = match &check {
+            Err(BlockedLink::TooLong(n)) => Some(crate::i18n::fmt(
+                tl!("The address is {n} characters long. A bookmark takes at most {max}."),
+                &[("n", &n.to_string()), ("max", &MAX_DOCUMENT_URL.to_string())],
+            )),
+            _ => None,
+        };
+        // No limit: a box that kept only the start of a paste would accept a different address.
+        let rows = vec![Param::new("url", tl!("Web address"), ParamKind::text(String::new())).hint("https://").max_chars(usize::MAX)];
+        let reason = too_long.clone();
+        let mut dialog =
+            ParamDialog::new(KEY, tl!("Set web address"), rows).title_note(line.clone()).ok_enabled(check.is_ok()).values(Bind::bound(fields)).below(
+                move |ui, _| {
+                    if let Some(why) = &too_long {
+                        Text::new(why.clone()).tone(Tone::Bad).show(ui);
+                    }
+                },
+            );
+        if let Some(reason) = reason {
+            dialog = dialog.ok_reason(reason.into());
+        }
+        dialog
     });
     crate::dialogs::host::open(app, dialog);
 }
