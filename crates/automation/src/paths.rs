@@ -151,6 +151,33 @@ pub(crate) fn unused(dir: &Path, stem: &str) -> PathBuf {
     (2..10_000u32).map(|n| child(dir, &format!("{stem} ({n}).pdf"))).find(|p| !p.exists()).unwrap_or(first)
 }
 
+/// The most names [`refuse_existing`] lists before counting the rest.
+const NAMES_LISTED: usize = 5;
+
+/// Refuses a call that would replace any of `targets`, files it is about to write under names the
+/// caller did not type: called before the first is written, so nothing is. A link counts, wherever
+/// it points. A folder of that name is left to the write itself, which can't replace it.
+pub(crate) fn refuse_existing(targets: &[PathBuf]) -> Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    let taken: Vec<String> = targets
+        .iter()
+        .filter(|target| target.symlink_metadata().is_ok_and(|m| !m.is_dir()) && seen.insert(*target))
+        .map(|target| target.file_name().unwrap_or_default().to_string_lossy().into_owned())
+        .collect();
+    if taken.is_empty() {
+        return Ok(());
+    }
+    let mut list: Vec<String> = taken.iter().take(NAMES_LISTED).cloned().collect();
+    if taken.len() > list.len() {
+        list.push(format!("and {} more", taken.len() - list.len()));
+    }
+    Err(failed(format!(
+        "the output folder already holds {} (delete or move them, or choose another folder); nothing was written: {}",
+        if taken.len() == 1 { "a file of that name" } else { "files of those names" },
+        list.join(", ")
+    )))
+}
+
 /// What one call wrote into a folder, so that a call that fails part way can take it back.
 pub(crate) struct Written {
     /// The folders this call made, deepest first.

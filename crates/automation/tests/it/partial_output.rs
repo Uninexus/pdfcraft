@@ -76,19 +76,17 @@ fn an_image_export_that_cannot_write_a_later_page_removes_the_pages_it_wrote() {
     let out = dir.path().join("out");
     std::fs::create_dir_all(out.join("in_page_2.png")).unwrap();
     std::fs::write(out.join("keep.txt"), "mine").unwrap();
+    let message = refused(&mut a, "doc_export_images", json!({ "doc": id, "folder": "out", "dpi": 18 }));
+    assert!(message.ends_with("in_page_2.png: is a folder, not a file"), "{message}");
+    assert_eq!(names(&out), ["in_page_2.png", "keep.txt"], "page 1 is removed again");
+    assert_eq!(std::fs::read_to_string(out.join("keep.txt")).unwrap(), "mine");
+
+    // A page file that is already there is never replaced: refused by name before page 1.
     std::fs::write(out.join("in_page_3.png"), "old").unwrap();
     let message = refused(&mut a, "doc_export_images", json!({ "doc": id, "folder": "out", "dpi": 18 }));
-    assert!(message.ends_with("in_page_2.png: is a folder, not a file"), "{message}");
-    assert_eq!(names(&out), ["in_page_2.png", "in_page_3.png", "keep.txt"], "page 1 is removed again");
-    assert_eq!(std::fs::read_to_string(out.join("keep.txt")).unwrap(), "mine");
+    assert!(message.ends_with("nothing was written: in_page_3.png"), "{message}");
+    assert_eq!(names(&out), ["in_page_2.png", "in_page_3.png", "keep.txt"]);
     assert_eq!(std::fs::read_to_string(out.join("in_page_3.png")).unwrap(), "old");
-
-    // A page file that was already there is replaced, as before, and is not removed.
-    std::fs::write(out.join("in_page_1.png"), "old").unwrap();
-    let message = refused(&mut a, "doc_export_images", json!({ "doc": id, "folder": "out", "dpi": 18 }));
-    assert!(message.ends_with("in_page_2.png: is a folder, not a file"), "{message}");
-    assert_eq!(names(&out), ["in_page_1.png", "in_page_2.png", "in_page_3.png", "keep.txt"]);
-    assert!(std::fs::read(out.join("in_page_1.png")).unwrap().starts_with(b"\x89PNG"), "the replaced page holds the new image");
 }
 
 /// Names of 255 bytes are the most a file may have: page 10's is one byte over, so pages 1 to 9

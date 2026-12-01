@@ -733,6 +733,8 @@ impl PdfCraftApp {
 
     /// [`Self::write_files`], then `after` once every file is written, on the later frame when
     /// the user chooses the folder. `after` never runs when writing fails or is cancelled.
+    /// When the folder already holds any of the names, they are listed and nothing is written
+    /// unless the user chooses Replace.
     /// Every name must be a plain file name ([`is_plain_file_name`]); otherwise nothing is written
     /// and no folder is asked for.
     #[cfg(not(target_arch = "wasm32"))]
@@ -746,23 +748,42 @@ impl PdfCraftApp {
             return;
         }
         {
-            let write = move |app: &mut Self, ctx: &egui::Context, picked: Picked| {
+            let chosen = move |app: &mut Self, ctx: &egui::Context, picked: Picked| {
                 let Some(dir) = picked.first_path() else { return };
-                for (name, bytes) in &named {
-                    if let Err(e) = app.host.files().write(&dir.join(name), bytes, WriteIntent::SaveAs) {
-                        app.notify_fmt("Couldn't write {name}: {e}", &[("name", name), ("e", &e.to_string())]);
-                        return;
-                    }
-                }
-                if named.len() == 1 {
-                    app.notify_fmt("Wrote 1 file to {dir}", &[("dir", &dir.display().to_string())]);
+                let taken: Vec<String> =
+                    named.iter().filter(|(name, _)| app.host.files().exists(&dir.join(name))).map(|(name, _)| name.clone()).collect();
+                if taken.is_empty() {
+                    app.write_into(ctx, &dir, &named, after);
                 } else {
-                    app.notify_fmt("Wrote {n} files to {dir}", &[("n", &named.len().to_string()), ("dir", &dir.display().to_string())]);
+                    let into = dir.clone();
+                    app.ask_replace_files(&taken, &dir, move |app, ctx| app.write_into(ctx, &into, &named, after));
                 }
-                after(app, ctx);
             };
-            self.pick_file(PickRequest::folder("export.folder").title(title), None, write);
+            self.pick_file(PickRequest::folder("export.folder").title(title), None, chosen);
         }
+    }
+
+    /// Write `named` into `dir`, replacing what is there, and run `after` if every file was written.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_into(
+        &mut self,
+        ctx: &egui::Context,
+        dir: &std::path::Path,
+        named: &[(String, Arc<Vec<u8>>)],
+        after: impl FnOnce(&mut Self, &egui::Context),
+    ) {
+        for (name, bytes) in named {
+            if let Err(e) = self.host.files().write(&dir.join(name), bytes, WriteIntent::SaveAs) {
+                self.notify_fmt("Couldn't write {name}: {e}", &[("name", name), ("e", &e.to_string())]);
+                return;
+            }
+        }
+        if named.len() == 1 {
+            self.notify_fmt("Wrote 1 file to {dir}", &[("dir", &dir.display().to_string())]);
+        } else {
+            self.notify_fmt("Wrote {n} files to {dir}", &[("n", &named.len().to_string()), ("dir", &dir.display().to_string())]);
+        }
+        after(self, ctx);
     }
 
     /// The web's [`Self::write_files`]: there is no folder to ask for, so each file is a download.

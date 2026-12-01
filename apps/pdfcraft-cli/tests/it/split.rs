@@ -94,3 +94,20 @@ fn a_non_positive_or_unparseable_every_is_refused_before_the_file_is_opened() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Part names are not typed by the caller, so a file already there is never replaced: the split
+/// is refused by name before the first part is written.
+#[test]
+fn a_part_already_in_the_out_dir_is_not_replaced() {
+    let dir = workdir("taken");
+    let parts = dir.join("parts");
+    std::fs::create_dir_all(&parts).unwrap();
+    std::fs::write(parts.join("report-p3.pdf"), b"mine").unwrap();
+    let out = split(&dir, &parts);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("report-p3.pdf"), "{stderr}");
+    assert_eq!(std::fs::read(parts.join("report-p3.pdf")).unwrap(), b"mine");
+    assert_eq!(std::fs::read_dir(&parts).unwrap().count(), 1, "no other part is written");
+    let _ = std::fs::remove_dir_all(&dir);
+}
