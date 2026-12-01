@@ -5798,3 +5798,79 @@ fn a_connector_line_joins_a_comment_to_its_open_pop_up_unless_turned_off() {
     h.run_steps(3);
     assert!(!joined(&h, note_right, window_left), "turned off, there is none");
 }
+
+/// With several comments selected, Set status and the checkmark of the page's menu and of the
+/// lead card's menu act on each of them as one undo step, and not on an unselected comment. One
+/// that already has the state gets no second record.
+#[test]
+fn status_and_checkmark_act_on_every_selected_comment() {
+    let mut h = visible_page_harness(|app| app.set_option(&egui::Context::default(), "quick", "square").unwrap());
+    for (a, b) in [((20.0, 20.0), (60.0, 60.0)), ((100.0, 20.0), (140.0, 60.0)), ((180.0, 20.0), (220.0, 60.0))] {
+        drag_pt(&mut h, a, b);
+    }
+    h.set_option("quick", "select").unwrap();
+    let select_two = |h: &mut Harness<'static, PdfCraftApp>| {
+        h.state_mut().views[0].session.comments.select_only((0, 1));
+        h.state_mut().views[0].session.comments.toggle((0, 0));
+        h.run_steps(2);
+    };
+    // For each of the three shapes: Tester's statuses, whether Tester checked it.
+    let reviews = |h: &Harness<'static, PdfCraftApp>| -> Vec<(Vec<String>, bool)> {
+        let all = comments(h);
+        let states = pdfcraft_render::ReviewStates::new(&all);
+        (0..3)
+            .map(|i| {
+                let a = all.iter().find(|a| a.index == i).expect("the shape");
+                (states.statuses(a).into_iter().map(|(_, s)| s.to_owned()).collect(), states.marked_by(a, "Tester"))
+            })
+            .collect()
+    };
+    let none = (Vec::new(), false);
+
+    // The one right-clicked is Accepted already: the other must get it all the same.
+    let ctx = h.ctx.clone();
+    let accepted =
+        pdfcraft_engine::Edit::SetAnnotationStatus { page: 0, index: 0, state: pdfcraft_engine::ReviewState::Accepted, author: "Tester".into() };
+    assert!(h.state_mut().apply_edit(&ctx, accepted));
+    h.run_steps(2);
+    select_two(&mut h);
+    let records = comments(&h).len();
+    right_click_pt(&mut h, (20.0, 40.0));
+    h.get_by_label("Set status").click();
+    h.run_steps(2);
+    h.get_by_label("Accepted").click();
+    h.run_steps(3);
+    let accepted = (vec!["Accepted".to_owned()], false);
+    assert_eq!(reviews(&h), [accepted.clone(), accepted.clone(), none.clone()], "page menu: both selected, not the third");
+    assert_eq!(comments(&h).len(), records + 1, "the one already Accepted gets no second record");
+
+    // The lead card's menu, in the panel.
+    h.set_option("panel", "comments").unwrap();
+    h.run_steps(3);
+    select_two(&mut h);
+    h.get_by_label("More").click();
+    h.run_steps(2);
+    h.get_by_label("Set status").click();
+    h.run_steps(2);
+    h.get_by_label("Completed").click();
+    h.run_steps(3);
+    let done = (vec!["Completed".to_owned()], false);
+    assert_eq!(reviews(&h), [done.clone(), done.clone(), none.clone()], "card menu: both selected");
+    let id = h.state().views[0].id;
+    assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Set status"));
+    assert_eq!(h.state().views[0].session.comments.selection().len(), 2, "the selection stays");
+    undo(&mut h);
+    h.run_steps(3);
+    assert_eq!(reviews(&h), [accepted.clone(), accepted, none.clone()], "one undo takes back both");
+
+    select_two(&mut h);
+    h.get_by_label("More").click();
+    h.run_steps(2);
+    // The lead card also has a checkbox of the same name; the menu's row is the later one.
+    h.query_all_by_label("Mark with checkmark").last().expect("the menu's row").click();
+    h.run_steps(3);
+    assert_eq!(reviews(&h).iter().map(|r| r.1).collect::<Vec<_>>(), [true, true, false]);
+    undo(&mut h);
+    h.run_steps(3);
+    assert_eq!(reviews(&h).iter().map(|r| r.1).collect::<Vec<_>>(), [false, false, false], "one undo takes back both");
+}

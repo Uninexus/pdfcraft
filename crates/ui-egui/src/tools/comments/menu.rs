@@ -12,6 +12,7 @@ use craft::ui::runtime::env::Env;
 use craft::ui::runtime::requests::ColorRequest;
 
 // PLAN: `mod colours;` is declared in `tools/comments.rs` (pdf-comments-w7).
+use super::bridge::{Review, review_edit};
 use super::colours::{self, RecentColours, fill_choice, palette, to_srgba};
 use super::state::{Composer, ComposerKind};
 use super::{Annotation, CommentPrefs, CommentTool, DocInfo, DocView, Edit, ReviewState, Rgb, defaultable};
@@ -144,8 +145,8 @@ pub(crate) fn context_rows(ui: &mut egui::Ui, cx: CommentMenuCx<'_>) -> Option<C
             Menu::submenu_row_enabled(ui, tl!("Set status"), allowed, |ui, _| {
                 for s in [ReviewState::None, ReviewState::Accepted, ReviewState::Cancelled, ReviewState::Completed, ReviewState::Rejected] {
                     if row(ui, tl!(s.name()), true) {
-                        action =
-                            Some(CanvasAction::Edit(Box::new(Edit::SetAnnotationStatus { page, index, state: s, author: prefs.author.clone() })));
+                        action = review_edit(&view.session.comments, info, (page, index), Review::Status(s), &prefs.author)
+                            .map(|e| CanvasAction::Edit(Box::new(e)));
                     }
                 }
             });
@@ -167,7 +168,8 @@ pub(crate) fn context_rows(ui: &mut egui::Ui, cx: CommentMenuCx<'_>) -> Option<C
             // (ISO 32000-2 Table 174: "The annotation has been marked by the user").
             let marked = pdfcraft_render::ReviewStates::new(&info.annotations).marked_by(a, &prefs.author);
             if row(ui, tl!(if marked { "Remove checkmark" } else { "Mark with checkmark" }), allowed) {
-                action = Some(CanvasAction::Edit(Box::new(Edit::MarkAnnotation { page, index, marked: !marked, author: prefs.author.clone() })));
+                action = review_edit(&view.session.comments, info, (page, index), Review::Mark(!marked), &prefs.author)
+                    .map(|e| CanvasAction::Edit(Box::new(e)));
             }
             if row(ui, tl!("Copy text"), true) {
                 action = Some(CanvasAction::CopyText(a.contents.clone().unwrap_or_default()));

@@ -13,6 +13,9 @@ use craft::review::annotate::{marker_rect, pick_at};
 use craft::review::ui::AnnotateTool;
 use craft::review::{Annotation as Marked, AnnotationEdit, AnnotationId, AnnotationKind, HandleRule, Placement, ThreadId};
 
+use pdfcraft_engine::ReviewState;
+use pdfcraft_render::ReviewStates;
+
 use super::geometry::{CARET_SIZE, frame, on_text, reshapable, resizable};
 use super::popups::has_popup;
 use super::state::{CommentView, Composer, ComposerKind, PageCx};
@@ -580,6 +583,47 @@ fn delete_edit(raw: Vec<(usize, usize)>, info: &DocInfo) -> Option<Edit> {
             label: tl!("Delete comments").to_owned(),
             edits: keys.into_iter().map(|(page, index)| Edit::DeleteAnnotation { page, index }).collect(),
         }),
+    }
+}
+
+/// What a reviewer records on a comment.
+#[derive(Clone, Copy)]
+pub(crate) enum Review {
+    Status(ReviewState),
+    Mark(bool),
+}
+
+/// The edit recording `review` by `author` on the comment at `key`, or, when it is one of several
+/// selected, on each of them as one undo step. Of several, one that already has it gets no second
+/// record. A locked comment takes it, as one alone does.
+pub(crate) fn review_edit(cv: &CommentView, info: &DocInfo, key: (usize, usize), review: Review, author: &str) -> Option<Edit> {
+    let edit = |(page, index): (usize, usize)| match review {
+        Review::Status(state) => Edit::SetAnnotationStatus { page, index, state, author: author.to_owned() },
+        Review::Mark(marked) => Edit::MarkAnnotation { page, index, marked, author: author.to_owned() },
+    };
+    let selected = cv.selection();
+    if selected.len() <= 1 || !selected.contains(&key) {
+        return Some(edit(key));
+    }
+    let states = ReviewStates::new(&info.annotations);
+    let has = |a: &Annotation| match review {
+        Review::Status(state) => {
+            let mine = states.statuses(a).into_iter().find(|(who, _)| who.trim() == author.trim());
+            mine.map_or(ReviewState::None.name(), |(_, name)| name) == state.name()
+        }
+        Review::Mark(marked) => states.marked_by(a, author) == marked,
+    };
+    let mut edits: Vec<Edit> =
+        selected.into_iter().filter(|(page, index)| engine(info, *page, *index).is_some_and(|a| a.is_comment() && !has(a))).map(edit).collect();
+    let label = match review {
+        Review::Status(_) => tl!("Set status"),
+        Review::Mark(true) => tl!("Mark with checkmark"),
+        Review::Mark(false) => tl!("Remove checkmark"),
+    };
+    match edits.len() {
+        0 => None,
+        1 => edits.pop(),
+        _ => Some(Edit::Batch { label: label.to_owned(), edits }),
     }
 }
 
