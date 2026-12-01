@@ -299,8 +299,8 @@ fn comment_props_dialog<'b>(
     let general = PropertiesTab::new(
         tl!("General"),
         vec![
-            PropertyRow::field(Param::new("author", tl!("Author"), ParamKind::text(""))),
-            PropertyRow::field(Param::new("subject", tl!("Subject"), ParamKind::text(""))),
+            PropertyRow::field(Param::new("author", tl!("Author"), ParamKind::text("")).max_chars(usize::MAX)),
+            PropertyRow::field(Param::new("subject", tl!("Subject"), ParamKind::text("")).max_chars(usize::MAX)),
             PropertyRow::field(Param::read_only_text("modified", tl!("Modified"), modified)),
         ],
     );

@@ -86,6 +86,7 @@ mod layout_table;
 mod legacy_settings;
 mod link_object_actions;
 mod links;
+mod long_pastes;
 mod make_accessible;
 mod marks;
 mod media_actions_ui;

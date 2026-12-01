@@ -360,7 +360,10 @@ fn pages_section(d: &PrintDraft, count: usize, units: Unit, has_area: bool) -> P
         vec![
             radio("which", lbl(tl!("Pages to Print")), options(&WHICH, which), id_of(&WHICH, d.which)),
             // Typed text, not a from-to range: it reads page labels ("iii", "1-4").
-            Param::new("range", lbl(tl!("Pages")), ParamKind::text(d.range.clone())).hint(lbl(format!("1-{count}"))).enabled_when("which", "range"),
+            Param::new("range", lbl(tl!("Pages")), ParamKind::text(d.range.clone()))
+                .max_chars(usize::MAX)
+                .hint(lbl(format!("1-{count}")))
+                .enabled_when("which", "range"),
             choice("subset", row_label(tl!("More options:")), subset, id_of(&SUBSET, d.subset)),
             check("reverse", lbl(tl!("Reverse pages")), d.reverse),
         ],

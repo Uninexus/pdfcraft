@@ -112,7 +112,7 @@ fn open_attach(app: &mut PdfCraftApp, ctx: &egui::Context, path: &std::path::Pat
             vec![
                 Param::read_only_text("file", tl!("File"), name.clone()),
                 relationship_param(DEFAULT_RELATIONSHIP),
-                Param::new("description", tl!("Description"), ParamKind::text(String::new())),
+                Param::new("description", tl!("Description"), ParamKind::text(String::new())).max_chars(usize::MAX),
             ],
         )
         .values(Bind::bound(fields))

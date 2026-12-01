@@ -97,7 +97,7 @@ fn value(label: &str, text: String) -> PropertyRow {
 }
 
 fn text_row(key: &str, label: &str, lines: Option<usize>) -> PropertyRow {
-    let param = Param::new(key, tl!(label).to_string(), ParamKind::text(""));
+    let param = Param::new(key, tl!(label).to_string(), ParamKind::text("")).max_chars(usize::MAX);
     PropertyRow::field(match lines {
         Some(lines) => param.multiline(lines),
         None => param,
@@ -168,7 +168,7 @@ fn custom_row(file_listed: usize, editable: bool, listed: Vec<(String, String)>)
                 TextField::new(tl!("Name:").to_string(), Bind::bound(&mut name)).enabled(editable).show(ui);
             });
             Field::new(tl!("Value:").to_string()).show(ui, |ui, _| {
-                TextField::new(tl!("Value:").to_string(), Bind::bound(&mut text)).enabled(editable).show(ui);
+                TextField::new(tl!("Value:").to_string(), Bind::bound(&mut text)).limit(None).enabled(editable).show(ui);
             });
             // Untrimmed: a file's `/Project#20` is not `/Project`, and a typed space is refused.
             let value = text.trim().to_owned();
@@ -421,7 +421,9 @@ impl PdfCraftApp {
             Param::new("language", tl!("Language").to_string(), ParamKind::text("")).hint(tl!("e.g. en-US").to_string()),
         )));
         rows.push(reading(PropertyRow::field(
-            Param::new("base_url", tl!("Base URL").to_string(), ParamKind::text("")).hint(tl!("e.g. https://example.com/docs/").to_string()),
+            Param::new("base_url", tl!("Base URL").to_string(), ParamKind::text(""))
+                .max_chars(usize::MAX)
+                .hint(tl!("e.g. https://example.com/docs/").to_string()),
         )));
         rows.extend(print_preset_rows(doc, editable));
         // What was repaired while reading a damaged file (fidelity: never silent).
@@ -463,7 +465,8 @@ fn print_preset_rows(doc: &Document, editable: bool) -> Vec<PropertyRow> {
     } else {
         tl!("e.g. 1-3, 7 (empty: all pages)")
     };
-    let ranges = Param::new("print_ranges", tl!("Page ranges to print").to_string(), ParamKind::text("")).hint(ranges_hint.to_string());
+    let ranges =
+        Param::new("print_ranges", tl!("Page ranges to print").to_string(), ParamKind::text("")).max_chars(usize::MAX).hint(ranges_hint.to_string());
     let mut rows = vec![PropertyRow::heading(tl!("Print Dialog Presets").to_string())];
     if blocked {
         rows.push(PropertyRow::value(

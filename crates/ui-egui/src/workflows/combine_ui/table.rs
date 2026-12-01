@@ -230,7 +230,7 @@ pub(super) fn table(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> Option<RowActio
             let Some(row) = rows.get(at) else { return ListRow::new("") };
             let mut list = ListRow::new(row.name.clone()).cells(icx.cells()).striped(icx.row.striped);
             // Keep every draft, including invalid ranges, so the row can show its validation error as the user types.
-            let field = TextField::new(tl!("Pages"), Bind::given(row.range.clone())).placeholder(tl!("All pages")).enabled(row.editable);
+            let field = TextField::new(tl!("Pages"), Bind::given(row.range.clone())).placeholder(tl!("All pages")).limit(None).enabled(row.editable);
             let edits = &edits;
             list = list.cell_field(PAGES, field, move |output| {
                 edits.borrow_mut().extend(output.events.into_iter().map(|event| (at, event)));
