@@ -1,13 +1,21 @@
 //! Link Properties' article, menu item and file actions: chosen in the dialog, one undo step each,
-//! read back when the dialog opens again, and offered only for a link that exists.
+//! read back when the dialog opens again, and offered only for a link that exists. The file to
+//! open can also be chosen with Browse….
 
 use crate::support::AppHarness as _;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use craft::host::{AppInfo, Host, Picked, ScriptedFiles, Wake};
+use craft::platform::clipboard::{Clipboard, EventClipboard};
+use craft::platform::open::FileIntake;
+use craft::platform::watch::FileWatch;
 use egui::Pos2;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable};
 use pdfcraft_engine::LinkAction;
-use pdfcraft_ui_egui::PdfCraftApp;
+use pdfcraft_ui_egui::{AppServices, PdfCraftApp};
 
 /// Two threads (the first has two beads, the second one) and a page with a web link in its lower
 /// left corner (object 9, `/Rect [10 10 50 50]`) on a 200 pt square page.
@@ -296,4 +304,89 @@ fn the_dialog_shows_the_attached_file_action_a_link_already_has() {
     assert!(read.is_goto_embedded, "OK alone keeps the action as it is");
     assert_eq!(read.destination_page, Some(2));
     assert_eq!(h.state().dialogs.open_dialogs().len(), 0);
+}
+
+/// The linked document opened as if from `path`, on a host whose file picks the test answers.
+fn picking_harness(path: Option<PathBuf>) -> (Harness<'static, PdfCraftApp>, Arc<ScriptedFiles>) {
+    let files = Arc::new(ScriptedFiles::held());
+    let host = Arc::new(Host::builder(AppInfo { id: "pdfcraft", name: "PdfCraft", version: "0" }).files(files.clone()).build());
+    let (intake, _sender) = FileIntake::new(Wake::none());
+    let clipboard = Clipboard::new(EventClipboard::new(|| 0, |_| Ok(0)));
+    let services = AppServices::new(Wake::none(), clipboard, None, None, intake, FileWatch::new(Wake::none()).inline());
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).with_step_dt(1.0 / 60.0).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = PdfCraftApp::with_host(host, services);
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        let path = path.map(|p| p.to_string_lossy().into_owned());
+        app.open_bytes(&egui::Context::default(), "linked.pdf", path, linked_pdf()).unwrap();
+        app.set_option(&egui::Context::default(), "zoom", "150").unwrap();
+        app
+    });
+    h.run_steps(6);
+    (h, files)
+}
+
+/// Chooses Open a PDF file and presses Browse… from the keyboard.
+fn press_browse(h: &mut Harness<'static, PdfCraftApp>) {
+    h.get_by_label("Open a PDF file").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Browse…").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Browse…").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Space);
+    h.run_steps(3);
+}
+
+fn answer(h: &mut Harness<'static, PdfCraftApp>, files: &ScriptedFiles, picked: Picked) {
+    assert!(files.answer(picked).is_some(), "a pick was open to answer");
+    h.run_steps(4);
+}
+
+#[test]
+fn browse_fills_in_the_path_from_the_documents_folder_and_only_ok_sets_it() {
+    // The paths need not exist: nothing is read from the chosen file.
+    let folder = std::env::temp_dir().join("matter");
+    let (mut h, files) = picking_harness(Some(folder.join("linked.pdf")));
+    open_properties(&mut h);
+    press_browse(&mut h);
+    // Cancelling the picker leaves the dialog and the document as they were.
+    answer(&mut h, &files, Picked::Cancelled);
+    h.get_by_role_and_label(Role::Dialog, "Link Properties");
+    h.get_by_role_and_label(Role::Button, "Browse…").click();
+    h.run_steps(3);
+    // A file outside the folder is refused with the reason, and OK stays unable to set it.
+    answer(&mut h, &files, Picked::Paths(vec![std::env::temp_dir().join("elsewhere.pdf")]));
+    h.get_by_label_contains("Choose a PDF file in this document's folder");
+    ok(&mut h);
+    assert_eq!(link(&h).action, LinkAction::Uri("http://x.test".into()));
+    h.get_by_role_and_label(Role::Button, "Browse…").click();
+    h.run_steps(3);
+    answer(&mut h, &files, Picked::Paths(vec![folder.join("exhibits").join("Exhibit A.pdf")]));
+    assert!(!with_doc(&h, |d, o| d.link_launch_action(o)).is_launch, "choosing a file changes nothing yet");
+    ok(&mut h);
+    assert_eq!(with_doc(&h, |d, o| d.link_launch_action(o)).file.as_deref(), Some("exhibits/Exhibit A.pdf"));
+}
+
+#[test]
+fn browse_in_a_document_without_a_folder_says_to_save_it_first() {
+    let (mut h, files) = picking_harness(None);
+    open_properties(&mut h);
+    press_browse(&mut h);
+    h.get_by_label_contains("Save this document first");
+    assert!(files.answer(Picked::Cancelled).is_none(), "no file was asked for");
+}
+
+#[test]
+fn a_file_chosen_after_the_dialog_was_closed_changes_nothing() {
+    let folder = std::env::temp_dir().join("matter");
+    let (mut h, files) = picking_harness(Some(folder.join("linked.pdf")));
+    open_properties(&mut h);
+    press_browse(&mut h);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().dialogs.open_dialogs().is_empty(), "Escape closed the dialog");
+    answer(&mut h, &files, Picked::Paths(vec![folder.join("late.pdf")]));
+    assert!(h.state().dialogs.open_dialogs().is_empty());
+    assert_eq!(link(&h).action, LinkAction::Uri("http://x.test".into()));
 }
