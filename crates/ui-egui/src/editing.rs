@@ -300,7 +300,22 @@ impl PdfCraftApp {
                         }
                         pdfcraft_engine::EditNotice::RedactionWholePictures { pages } => crate::redact_ui::whole_pictures_note(pages),
                         pdfcraft_engine::EditNotice::SubstituteFont { fonts, missing } => substitute_font_message(fonts, missing),
+                        pdfcraft_engine::EditNotice::ImportLeftOut(l) => import_left_out_message(l),
                     });
+                }
+                // A partial import is said even when another notice (text drawn as `?`) came first.
+                let later: Vec<String> = self.session.get(id).map_or_else(Vec::new, |d| {
+                    d.edit_notices
+                        .iter()
+                        .skip(1)
+                        .filter_map(|n| match n {
+                            pdfcraft_engine::EditNotice::ImportLeftOut(l) => Some(import_left_out_message(l)),
+                            _ => None,
+                        })
+                        .collect()
+                });
+                for message in later {
+                    self.notify(message);
                 }
                 let out = self.session.take_js_output(id);
                 self.handle_js(ctx, id, out);
@@ -1591,6 +1606,27 @@ pub(crate) fn substitute_font_message(fonts: &[String], missing: &[char]) -> Str
     )
 }
 
+/// After an import that took only part of its file: what was left out. Never left silent.
+fn import_left_out_message(l: &pdfcraft_engine::ImportLeftOut) -> String {
+    let mut parts = Vec::new();
+    for (names, text) in [(&l.refused, tl!("values the form refused ({n}): {names}")), (&l.unmatched, tl!("fields not in this form ({n}): {names}"))]
+    {
+        if names.count > 0 {
+            parts.push(crate::i18n::fmt(text, &[("n", &names.count.to_string()), ("names", &names.to_string())]));
+        }
+    }
+    for (count, text) in [
+        (l.extra_rows, tl!("rows after the first, as a form holds one row ({n})")),
+        (l.off_page, tl!("comments for pages this document doesn't have ({n})")),
+        (l.appearances, tl!("comment appearances that couldn't be read ({n})")),
+    ] {
+        if count > 0 {
+            parts.push(crate::i18n::fmt(text, &[("n", &count.to_string())]));
+        }
+    }
+    crate::i18n::fmt(tl!("{name} was imported only in part. Left out: {list}."), &[("name", &l.file), ("list", &parts.join("; "))])
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -1642,6 +1678,24 @@ mod revert_draft_tests {
     /// The text of the notices posted since the last call.
     fn posted(app: &mut PdfCraftApp) -> String {
         crate::notices::texts(app, &egui::Context::default()).join("; ")
+    }
+
+    /// An import that takes only part of its file says what it left out; a whole one doesn't.
+    #[test]
+    fn a_partial_form_data_import_says_what_it_left_out() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let field = app.session.get(app.views[0].id).unwrap().form[0].name.clone();
+        let import = |app: &mut PdfCraftApp, data: String| {
+            app.apply_edit(&ctx, pdfcraft_engine::Edit::ImportData { name: "data.csv".into(), bytes: std::sync::Arc::new(data.into_bytes()) })
+        };
+        assert!(import(&mut app, format!("{field}\nAnn\n")));
+        assert!(!posted(&mut app).contains("only in part"));
+        assert!(import(&mut app, format!("{field},Matter number\nBob,17-204\nCy,17-205\n")));
+        let said = posted(&mut app);
+        assert!(said.contains("data.csv was imported only in part"), "{said}");
+        assert!(said.contains("fields not in this form (1): \"Matter number\""), "{said}");
+        assert!(said.contains("rows after the first, as a form holds one row (1)"), "{said}");
     }
 
     fn queue_draft(app: &mut PdfCraftApp, index: usize, text: &str) {

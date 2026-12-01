@@ -733,7 +733,13 @@ pub(crate) fn apply_values(doc: &mut Document, values: &[(String, Vec<String>)],
         by_name.entry(f.name.as_str()).or_insert(i);
     }
     for (name, vals) in values {
-        let Some(f) = by_name.get(name.as_str()).and_then(|&i| all.get(i)) else { continue };
+        let Some(f) = by_name.get(name.as_str()).and_then(|&i| all.get(i)) else {
+            // An empty value for a field the form lacks loses nothing.
+            if vals.iter().any(|v| !v.is_empty()) {
+                report.unmatched.push(name.clone());
+            }
+            continue;
+        };
         let first = vals.first().cloned().unwrap_or_default();
         let v = match f.kind {
             FieldKind::Text => FieldValue::Text(first),
@@ -1174,7 +1180,10 @@ pub(crate) fn import_xfdf_with(
             let tag = node.local().to_ascii_lowercase();
             let Some((subtype, _)) = SUBTYPES.iter().find(|(_, t)| *t == tag) else { continue };
             let own_page = node.attr("page").and_then(|p| p.parse::<usize>().ok());
-            let Some(page) = target_page.or(own_page).and_then(|p| pages.get(p).copied()) else { continue };
+            let Some(page) = target_page.or(own_page).and_then(|p| pages.get(p).copied()) else {
+                report.off_page += 1;
+                continue;
+            };
             let Some(mut d) = annot_from_xml(node, &annot_ns, subtype, page) else { continue };
             // The appearance the file carries (XFDF 3.0 "appearance"), when it can be read.
             // A redaction mark is always drawn by PdfCraft (see `place`): its appearance is not read.

@@ -555,6 +555,7 @@ impl Session {
             notices.push(EditNotice::RedactionIdentification(cx.redaction_identification));
         }
         notices.extend(substitute_notice(&cx));
+        notices.extend(std::mem::take(&mut cx.import_left_out).into_iter().map(EditNotice::ImportLeftOut));
         let previous = std::mem::replace(&mut editor.cos, next);
         let keys = keys_after(&edit).unwrap_or_else(|| editor.keys.clone());
         let previous_keys = std::mem::replace(&mut editor.keys, keys);

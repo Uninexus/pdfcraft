@@ -8312,6 +8312,11 @@ fn form_data_import_response_names_the_fields_the_form_refused() {
     assert!(repairs.len() == 1 && repairs[0].as_str().unwrap().contains("\"Choice\"") && !repairs[0].as_str().unwrap().contains("Notes"), "{r}");
     let e = err(&mut a, "doc_import_data", json!({ "doc": doc, "path": "refused.xml" }));
     assert!(e.to_string().contains("nothing was imported") && e.to_string().contains("\"Choice\""), "{e}");
+    // A name no field has and a table's second row are not taken, and the result says so.
+    std::fs::write(dir.join("rows.csv"), "Notes,Matter\nfirst,17-204\nsecond,17-205\n").unwrap();
+    let r = ok(&mut a, "doc_import_data", json!({ "doc": doc, "path": "rows.csv" }));
+    let repairs = r["import_repairs"].to_string();
+    assert!(repairs.contains("Matter") && repairs.contains("rows after the first"), "{r}");
 }
 
 #[test]
