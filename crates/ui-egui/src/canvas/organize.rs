@@ -122,8 +122,8 @@ fn commit_reorder(view: &mut DocView, mut pages: Vec<usize>, to: usize, copy: bo
     view.selected = Selection::new((to..to + count).collect(), Some(to), Some(to));
 }
 
-/// The page menu's rows: Extract, Split, Replace, a rule, Cut, Copy, Paste after.
-fn page_menu(ui: &mut egui::Ui, view: &mut DocView, editable: bool) {
+/// The page menu's rows: Extract, Split, Replace, Print, a rule, Cut, Copy, Paste after.
+fn page_menu(ui: &mut egui::Ui, view: &mut DocView, editable: bool, can_print: bool) {
     if MenuItem::new(tl!("Extract pages")).show(ui).ran {
         view.pending_action = Some(ViewAction::Extract);
     }
@@ -132,6 +132,10 @@ fn page_menu(ui: &mut egui::Ui, view: &mut DocView, editable: bool) {
     }
     if MenuItem::new(tl!("Replace pages…")).enabled(editable).show(ui).ran {
         view.pending_action = Some(ViewAction::ReplacePages);
+    }
+    // The right click picked its page, so the targets are what was clicked.
+    if MenuItem::new(tl!("Print pages…")).enabled(can_print).show(ui).ran {
+        view.pending_action = Some(ViewAction::PrintPages(view.target_pages()));
     }
     Divider::horizontal().show(ui);
     if MenuItem::new(tl!("Cut")).enabled(editable).show(ui).ran {
@@ -156,6 +160,7 @@ fn page_menu(ui: &mut egui::Ui, view: &mut DocView, editable: bool) {
 pub(super) fn organize_grid(view: &mut DocView, doc: &pdfcraft_engine::Document, cx: &mut GridCx<'_>) {
     let info = &doc.info;
     let editable = doc.allows_assembly();
+    let can_print = doc.allows_printing();
     let dirty = doc.dirty;
     let n = info.pages.len();
     let targets = view.target_pages();
@@ -296,7 +301,7 @@ pub(super) fn organize_grid(view: &mut DocView, doc: &pdfcraft_engine::Document,
         Menu::context(tl!("Page"), &out.response)
             .anchor(Anchor::Point(at))
             .open(Bind::bound(&mut open))
-            .show(cx.ui, |ui, _| page_menu(ui, view, editable));
+            .show(cx.ui, |ui, _| page_menu(ui, view, editable, can_print));
         if !open {
             cx.ui.data_mut(|d| d.insert_temp::<Option<Pos2>>(menu_id, None));
         }

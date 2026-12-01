@@ -8793,8 +8793,8 @@ milestone = "M10"
 status = "shipped"
 commands = ["print.dialog"]
 tools = []
-evidence = ["crates/ui-egui/tests/it/editing.rs::print_shortcut_offers_the_pages_picked_in_the_pages_panel", "crates/ui-egui/tests/it/editing.rs::pages_panel_command_click_picks_pages_without_moving_the_document", "crates/ui-egui/tests/it/editing.rs::pages_panel_shift_click_picks_a_range_and_a_plain_click_starts_over", "crates/ui-egui/tests/it/print.rs::print_dialog_prints_the_selected_pages", "crates/print/src/tests.rs::page_selection"]
-notes = "Ctrl/⌘-click and ⇧-click pick thumbnails in the Pages panel (and the Organize grid); Print opens on \"Selected pages\" and prints them in page order. Missing: the thumbnails' own context-menu Print command, picking by dragging a marquee, arrow-key selection, and a printer on Windows (Save as PDF only there, see print.printer-selection)."
+evidence = ["crates/ui-egui/tests/it/editing.rs::print_shortcut_offers_the_pages_picked_in_the_pages_panel", "crates/ui-egui/tests/it/editing.rs::pages_panel_command_click_picks_pages_without_moving_the_document", "crates/ui-egui/tests/it/editing.rs::pages_panel_shift_click_picks_a_range_and_a_plain_click_starts_over", "crates/ui-egui/tests/it/print.rs::print_dialog_prints_the_selected_pages", "crates/print/src/tests.rs::page_selection", "crates/ui-egui/tests/it/editing.rs::pages_panel_menu_prints_the_picked_pages_or_the_one_clicked", "crates/ui-egui/tests/it/editing.rs::pages_panel_menu_opened_from_the_keyboard_offers_print_pages", "crates/ui-egui/tests/it/editing.rs::organize_menu_prints_the_page_clicked", "crates/ui-egui/tests/it/print.rs::print_restricted_documents_say_so_before_the_dialog"]
+notes = "Ctrl/⌘-click and ⇧-click pick thumbnails in the Pages panel (and the Organize grid); Print opens on \"Selected pages\" and prints them in page order. Their context menu's Print pages… does the same for the picked pages, or the page clicked, and is disabled when the document forbids printing. Missing: picking by dragging a marquee, arrow-key selection, and a printer on Windows (Save as PDF only there, see print.printer-selection)."
 
 [[feature]]
 id = "print.postscript-output"

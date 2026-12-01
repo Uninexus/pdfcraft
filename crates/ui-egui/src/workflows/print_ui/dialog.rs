@@ -59,6 +59,14 @@ struct DocumentPresets {
 impl PdfCraftApp {
     /// Open the Print dialog, preselecting the default printer and reading papers in the background.
     pub fn open_print(&mut self) {
+        let Some((i, _)) = self.active_ids() else { return };
+        let selected = self.views[i].selected.items.to_vec();
+        self.open_print_pages(selected);
+    }
+
+    /// [`Self::open_print`] with `selected` as the picked pages (none: the whole document), leaving the view's own
+    /// selection as it is.
+    pub(crate) fn open_print_pages(&mut self, selected: Vec<usize>) {
         let Some((i, id)) = self.active_ids() else { return };
         #[cfg(not(target_arch = "wasm32"))]
         let (printers, listening) = if self.printer_source.is_some() {
@@ -72,7 +80,6 @@ impl PdfCraftApp {
         let printers = self.sync_listed();
 
         let current = self.views[i].current();
-        let selected: Vec<usize> = self.views[i].selected.items.to_vec();
         let mut keep = std::mem::take(&mut self.print_draft);
         // Leaving Label gives back the paper it replaced (#3564), before the layout resets below.
         if keep.handling == Handling::Label {

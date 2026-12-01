@@ -6466,6 +6466,57 @@ fn print_shortcut_offers_the_pages_picked_in_the_pages_panel() {
     h.get_by_label("Sheet 1 of 2");
 }
 
+/// Right-click the thumbnail labelled `label` and pick Print pages… from its menu.
+fn print_from_thumbnail_menu(h: &mut Harness<'static, PdfCraftApp>, label: &str) {
+    h.get_by_label(label).click_button(egui::PointerButton::Secondary);
+    h.run_steps(2);
+    h.get_by_label("Print pages…").click();
+    h.run_steps(3);
+    assert_eq!(h.state().print_draft.which, pdfcraft_ui_egui::PrintWhich::Selected);
+}
+
+#[test]
+fn pages_panel_menu_prints_the_picked_pages_or_the_one_clicked() {
+    let mut h = pages_panel(5);
+    h.get_by_label("Page 2").click_modifiers(Modifiers::NONE);
+    h.run_steps(2);
+    h.get_by_label("Page 4").click_modifiers(Modifiers::COMMAND);
+    h.run_steps(2);
+    // On a picked thumbnail: all that are picked.
+    print_from_thumbnail_menu(&mut h, "Page 4");
+    assert_eq!(h.state().print_draft.selected, [1, 3]);
+    h.get_by_label("Sheet 1 of 2");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Sheet 1 of 2").is_none(), "Escape closes the Print dialog");
+    assert_eq!(picked(&h), [1, 3]);
+    // On a thumbnail that is not picked: that page alone.
+    print_from_thumbnail_menu(&mut h, "Page 3");
+    assert_eq!(h.state().print_draft.selected, [2]);
+    h.get_by_label("Selected pages (1)");
+}
+
+#[test]
+fn pages_panel_menu_opened_from_the_keyboard_offers_print_pages() {
+    let mut h = pages_panel(3);
+    h.get_by_label("Page 2").click();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    h.run_steps(2);
+    h.get_by_label("Print pages…");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(h.query_by_label("Print pages…").is_none(), "Escape closes the menu");
+}
+
+#[test]
+fn organize_menu_prints_the_page_clicked() {
+    let mut h = organize(4);
+    print_from_thumbnail_menu(&mut h, "Page 3");
+    assert_eq!(h.state().print_draft.selected, [2]);
+    h.get_by_label("Sheet 1 of 1");
+}
+
 #[test]
 fn dragging_pages_panel_thumbnails_reorders_pages() {
     let mut h = pages_panel(4);

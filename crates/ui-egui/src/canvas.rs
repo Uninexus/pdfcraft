@@ -546,6 +546,8 @@ pub enum ViewAction {
     },
     /// Paste copied pages after the selection.
     PastePages,
+    /// The thumbnail menu's Print pages…: the Print dialog on these pages (0-based, in page order).
+    PrintPages(Vec<usize>),
     /// Enhance ▸ Camera image: straighten what the corners enclose.
     EnhanceCamera,
     /// Leave Enhance ▸ Camera image (Cancel before Enhance page, Done after it).

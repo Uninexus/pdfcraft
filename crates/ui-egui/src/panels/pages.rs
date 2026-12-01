@@ -19,8 +19,8 @@ pub(super) fn tools_menu(_app: &PdfCraftApp) -> Vec<PanelRow> {
 }
 
 /// The page thumbnails. A click goes to the page; ⌘/Ctrl-click and ⇧-click pick several pages (the selection page
-/// commands and Print act on) without moving the document. The context menu offers Extract, Cut, Copy and Paste on
-/// the picked pages; dragging moves them to the gap they are dropped on.
+/// commands and Print act on) without moving the document. The context menu offers Extract, Print, Cut, Copy and Paste
+/// on the picked pages; dragging moves them to the gap they are dropped on.
 pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let mut result = PanelResult::default();
     let Some((index, id)) = app.active_ids() else { return result };
@@ -28,6 +28,7 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let Some(doc) = app.session.get(id) else { return result };
     let editable = doc.allows_assembly() && doc.read_only_reason.is_none() && !modal;
     let count = doc.info.pages.len();
+    let can_print = doc.allows_printing();
     let Some(view) = app.views.get_mut(index) else { return result };
 
     if view.selected.items.len() > 1 {
@@ -110,6 +111,12 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
             }
             if MenuItem::new(tl!("Replace pages…")).enabled(editable).show(ui).ran {
                 view.pending_action = Some(crate::canvas::ViewAction::ReplacePages);
+            }
+            if MenuItem::new(tl!("Print pages…")).enabled(can_print && !modal).show(ui).ran {
+                // The picked pages when the thumbnail clicked is one of them, else that page alone.
+                let picked = view.target_pages();
+                let pages = if picked.contains(&page) { picked } else { vec![page] };
+                view.pending_action = Some(crate::canvas::ViewAction::PrintPages(pages));
             }
             if MenuItem::new(tl!("Cut")).enabled(editable).show(ui).ran {
                 view.pending_action = Some(crate::canvas::ViewAction::CopyPages { cut: true });
