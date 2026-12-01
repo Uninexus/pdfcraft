@@ -4086,18 +4086,21 @@ fn click_page(h: &mut Harness<'static, PdfCraftApp>, x: f32, y: f32) {
     h.run_steps(4);
 }
 
+/// Optional visual evidence in the directory `PDFCRAFT_LIVE_SHOTS` names. Without it, nothing renders: a
+/// render makes a wgpu device, and these tests do not hold [`gpu`].
 fn save_live_shot(h: &mut Harness<'static, PdfCraftApp>, name: &str) {
+    let Ok(dir) = std::env::var("PDFCRAFT_LIVE_SHOTS") else {
+        return;
+    };
     for _ in 0..40 {
         h.run_steps(2);
         if !h.state().render_pending() {
             break;
         }
     }
-    let dir = std::path::Path::new("/tmp/pdfcraft-visual");
-    let _ = std::fs::create_dir_all(dir);
-    if let Ok(image) = h.render() {
-        let _ = image.save(dir.join(name));
-    }
+    let dir = std::path::Path::new(&dir);
+    std::fs::create_dir_all(dir).unwrap();
+    h.render().unwrap().save(dir.join(name)).unwrap();
 }
 
 /// Live editor: a repeated step with no TL opens as one paragraph, and adding a row
