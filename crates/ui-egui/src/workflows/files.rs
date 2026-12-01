@@ -506,8 +506,17 @@ impl PdfCraftApp {
                     self.notify_fmt("{name} is too large for a word list (at most 1 MB).", &[("name", &name)]);
                     return;
                 }
-                self.redact_search.words = pdfcraft_engine::redact_word_list(&pdfcraft_engine::decode_text(&bytes)).join("\n");
-                self.redact_search.mode = crate::redact_ui::SearchMode::Words;
+                // A list over the limits is not taken in part.
+                match pdfcraft_engine::redact_word_list(&pdfcraft_engine::decode_text(&bytes)) {
+                    Ok(words) => {
+                        self.redact_search.words = words.join("\n");
+                        self.redact_search.mode = crate::redact_ui::SearchMode::Words;
+                    }
+                    Err(e) => {
+                        let reason = crate::redact_ui::word_list_problem(e);
+                        self.notify_fmt("{name} was not imported; the list is unchanged. {reason}", &[("name", &name), ("reason", &reason)]);
+                    }
+                }
             }
             // Picked by the signing tools with their own requests.
             FilePurpose::DigitalId | FilePurpose::SignGraphic | FilePurpose::SignedCopy => {}

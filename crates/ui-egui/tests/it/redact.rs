@@ -736,6 +736,49 @@ fn redacting_an_imported_word_list() {
     assert_eq!(h.state().redact_search.words, "Ada\nprivate\nabsent", "an oversized list changes nothing");
 }
 
+/// A word list over the limits marks nothing and says why, and Import list does not take part of
+/// one: a shortened list would leave names readable while the dialog reported success.
+#[test]
+fn a_word_list_over_the_limits_marks_nothing() {
+    let memo = pdfcraft_engine::Session::new().create_from_text("memo", "Call Ada today").unwrap().to_vec();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app.open_bytes(&egui::Context::default(), "memo.pdf", None, memo.clone()).unwrap();
+        app
+    });
+    h.run_steps(4);
+    h.execute("redact.search");
+    h.run_steps(2);
+    // The name that is in the document comes after the first thousand, or before an entry too long.
+    let many: String = (0..1000).map(|i| format!("w{i}\n")).collect::<String>() + "Ada";
+    let long = format!("Ada\n{}", "x".repeat(257));
+    for (list, count, reason) in [
+        (many.as_str(), "1001 word(s) or phrase(s)", "The list has 1001 different words or phrases"),
+        (long.as_str(), "2 word(s) or phrase(s)", "The first is on line 2, with 257 characters"),
+    ] {
+        h.state_mut().redact_search.words = "Bob".into();
+        h.state_mut().redact_search.mode = pdfcraft_ui_egui::RedactSearchMode::Words;
+        let ctx = h.ctx.clone();
+        h.state_mut().use_files(&ctx, pdfcraft_ui_egui::FilePurpose::RedactWords, vec![("names.txt".into(), list.as_bytes().to_vec())]);
+        h.run_steps(2);
+        assert_eq!(h.state().redact_search.words, "Bob", "nothing of the file is taken");
+        let said = latest_notice(&h);
+        assert!(said.contains("names.txt was not imported") && said.contains(reason), "{said}");
+
+        // The same list typed or pasted into the box.
+        h.state_mut().redact_search.words = list.into();
+        h.run_steps(2);
+        h.get_by_label(count);
+        h.get_by_label("Mark all").click();
+        h.run_steps(3);
+        assert_eq!((marks(&h), h.state().redact_search.found), (0, None), "{reason}");
+        assert!(h.query_all_by_label_contains("Nothing can be marked").next().is_some(), "{reason}");
+        assert!(h.query_by_label("No matches.").is_none());
+    }
+}
+
 /// Export list saves the typed word list as a text file Import list reads back, by pointer or
 /// keyboard, without marking anything; a cancelled save writes nothing.
 #[test]

@@ -3,8 +3,9 @@
 
 use pdfcraft_engine::redact_keep::{KEEP_MAX, cover_match, picture_areas};
 use pdfcraft_engine::{
-    CustomRedactionCodeSet, Edit, HIDDEN, Hidden, NewAnnotation, REDACT_MAX_WORDS, REDACT_VALIDATORS, REDACTION_CODE_SETS, RedactPattern,
-    RedactRegex, RedactValidator, RedactionCodeSet, Shape, Style, find_pattern, rect_quad, redact_word_list, redacted_file_name,
+    CustomRedactionCodeSet, Edit, HIDDEN, Hidden, NewAnnotation, REDACT_MAX_WORD_CHARS, REDACT_MAX_WORDS, REDACT_VALIDATORS, REDACTION_CODE_SETS,
+    RedactPattern, RedactRegex, RedactValidator, RedactWordListError, RedactionCodeSet, Shape, Style, find_pattern, rect_quad, redact_word_list,
+    redacted_file_name,
 };
 use serde_json::{Value, json};
 
@@ -44,6 +45,26 @@ pub(crate) fn keep_args(a: &Args) -> Result<(usize, usize)> {
         return Err(ToolError::InvalidArgs("keep_first and keep_last apply only to pattern or regex".into()));
     }
     Ok((first, last))
+}
+
+/// The `words` argument as the list to search for, for `redact_mark` and `redact_folder`. A list
+/// or entry over the limits fails the call: searching for only part of it would leave the rest
+/// readable in a result reported as done.
+pub(crate) fn word_args(raw: &[&str]) -> Result<Vec<String>> {
+    if raw.len() > REDACT_MAX_WORDS {
+        return Err(ToolError::InvalidArgs(format!("words has {} entries; at most {REDACT_MAX_WORDS} are allowed", raw.len())));
+    }
+    // Entry by entry first, so the refusal names the entry as the caller numbered it.
+    for (i, entry) in raw.iter().enumerate() {
+        if let Err(RedactWordListError::TooLong { chars, .. }) = redact_word_list(entry) {
+            return Err(ToolError::InvalidArgs(format!(
+                "words entry {} has {chars} characters; at most {REDACT_MAX_WORD_CHARS} are allowed",
+                i.saturating_add(1)
+            )));
+        }
+    }
+    // Together: an entry with line breaks is several words, which count towards the limit.
+    redact_word_list(&raw.join("\n")).map_err(|e| ToolError::InvalidArgs(e.to_string()))
 }
 
 impl Automation {
@@ -200,11 +221,7 @@ impl Automation {
             let needles: Vec<String> = match (a.opt_str("find")?, a.get("words")) {
                 (Some(f), _) => vec![f.to_owned()],
                 (None, Some(_)) => {
-                    let raw = a.strs("words")?;
-                    if raw.len() > REDACT_MAX_WORDS {
-                        return Err(ToolError::InvalidArgs(format!("words has {} entries; at most {REDACT_MAX_WORDS} are allowed", raw.len())));
-                    }
-                    let list = redact_word_list(&raw.join("\n"));
+                    let list = word_args(&a.strs("words")?)?;
                     if list.is_empty() {
                         return Err(ToolError::InvalidArgs("words must hold at least one non-empty word or phrase".into()));
                     }
