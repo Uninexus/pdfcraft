@@ -14463,6 +14463,44 @@ fn importing_a_pdf_copies_its_comments() {
     assert_eq!(contents(&s), [Some("from the data file".to_string())]);
 }
 
+/// Comments of another PDF for pages this document doesn't have are left out, with the replies to
+/// them, and the import says how many: a reviewer's copy with an added page must not look wholly
+/// imported. The document is not marked as repaired for it.
+#[test]
+fn importing_a_pdf_with_comments_past_the_last_page_says_what_it_left_out() {
+    let mut s = Session::new();
+    let id = s.open("doc.pdf", None, Arc::new(pdf_with_annots(&[])), None).unwrap();
+    // Two pages. The second page's note, and the first page's reply to it, have nowhere to go.
+    let review = pdf_from_objects(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 300] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [5 0 R 6 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [7 0 R 7 0 R 8 0 R] >>",
+        b"<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (on page 1) >>",
+        b"<< /Type /Annot /Subtype /Text /Rect [10 40 30 60] /IRT 7 0 R /Contents (a reply to page 2) >>",
+        b"<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (on page 2) >>",
+        b"<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /A << /S /URI /URI (https://example.com/) >> >>",
+    ]);
+    s.apply(id, Edit::ImportData { name: "review.pdf".into(), bytes: Arc::new(review) }).unwrap();
+    let doc = s.get(id).unwrap();
+    assert_eq!(doc.info.annotations.len(), 1);
+    let left: Vec<(&str, usize)> = doc
+        .edit_notices
+        .iter()
+        .filter_map(|n| match n {
+            EditNotice::ImportLeftOut(l) => Some((l.file.as_str(), l.off_page)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(left, [("review.pdf", 2)], "the note listed twice once, the reply, not the link");
+    assert!(doc.repair_log().is_empty(), "{:?}", doc.repair_log());
+
+    // A copy whose comments all have a page says nothing.
+    let whole = pdf_with_annots(&[b"<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (all here) >>"]);
+    s.apply(id, Edit::ImportData { name: "whole.pdf".into(), bytes: Arc::new(whole) }).unwrap();
+    assert!(!s.get(id).unwrap().edit_notices.iter().any(|n| matches!(n, EditNotice::ImportLeftOut(_))));
+}
+
 /// An XFA form imports the comments of a PDF with binary bytes before its header, instead of
 /// refusing it as a data file in an unknown encoding.
 #[test]
@@ -14485,6 +14523,11 @@ fn pdf_with_annots(annots: &[&[u8]]) -> Vec<u8> {
     let mut objs: Vec<&[u8]> =
         vec![b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 300] >>", page.as_bytes()];
     objs.extend_from_slice(annots);
+    pdf_from_objects(&objs)
+}
+
+/// A PDF of `objs` as objects 1, 2, …, the first the catalog.
+fn pdf_from_objects(objs: &[&[u8]]) -> Vec<u8> {
     let mut bytes = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
     for (i, o) in objs.iter().enumerate() {

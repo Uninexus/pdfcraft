@@ -290,6 +290,14 @@ fn left_out(file: &str, report: &pdfcraft_xfdf::Report) -> Option<crate::ImportL
     (notice != crate::ImportLeftOut { file, ..Default::default() }).then_some(notice)
 }
 
+/// Import the comments of another PDF, `file`, noting those left without a page for the caller's
+/// [`EditNotice::ImportLeftOut`](crate::EditNotice). Not in the repair log: nothing was repaired.
+fn import_comments_of_pdf(doc: &mut pdfcraft_cos::Document, src: &pdfcraft_cos::Document, file: &str, cx: &mut EditCtx) -> Result<(), EditError> {
+    let off_page = import_pdf_comments(doc, src)?;
+    cx.import_left_out.extend(left_out(file, &pdfcraft_xfdf::Report { off_page, ..Default::default() }));
+    Ok(())
+}
+
 /// At most this many characters of one skipped comment's description in the repair log.
 const SKIPPED_CHARS: usize = 200;
 
@@ -1273,7 +1281,7 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
         }
         Edit::ImportData { name, bytes } if bytes.starts_with(b"%PDF-") => {
             let src = comment_source(bytes).map_err(|p| EditError::Source(format!("{name}: {p}")))?;
-            import_pdf_comments(doc, &src)?;
+            import_comments_of_pdf(doc, &src, name, cx)?;
         }
         Edit::ImportData { name, bytes } => {
             // An XFA form takes XFA data files (XDP, datasets, or a data document) as its data;
@@ -1310,7 +1318,7 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
                             *doc = data;
                         }
                         Err(e) if bytes[..bytes.len().min(1024)].windows(5).any(|w| w == b"%PDF-") => match comment_source(bytes) {
-                            Ok(src) => import_pdf_comments(doc, &src)?,
+                            Ok(src) => import_comments_of_pdf(doc, &src, name, cx)?,
                             Err(SourceProblem::Unreadable(_)) => return Err(e.into()),
                             Err(p) => return Err(EditError::Source(format!("{name}: {p}"))),
                         },

@@ -8319,6 +8319,25 @@ fn form_data_import_response_names_the_fields_the_form_refused() {
     assert!(repairs.contains("Matter") && repairs.contains("rows after the first"), "{r}");
 }
 
+/// Importing the comments of a longer PDF says in its own response how many had no page here.
+#[test]
+fn pdf_comment_import_response_says_what_had_no_page() {
+    let dir = workdir("import-past-end");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    let pages = ok(&mut a, "doc_info", json!({ "doc": doc }))["pages"].as_array().unwrap().len() as u64;
+    // The reviewer's copy: one page longer, with a note on the added page.
+    let review = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    ok(&mut a, "page_insert_blank", json!({ "doc": review, "at": pages + 1 }));
+    ok(&mut a, "comment_add", json!({ "doc": review, "page": 1, "type": "note", "at": [20, 20], "contents": "kept" }));
+    ok(&mut a, "comment_add", json!({ "doc": review, "page": pages + 1, "type": "note", "at": [20, 20], "contents": "added page" }));
+    ok(&mut a, "doc_save", json!({ "doc": review, "path": "review.pdf" }));
+    let r = ok(&mut a, "doc_import_data", json!({ "doc": doc, "path": "review.pdf" }));
+    assert_eq!(r["comments"], json!(1), "{r}");
+    let repairs = r["import_repairs"].to_string();
+    assert!(repairs.contains("comments for pages this document doesn't have (1)"), "{r}");
+}
+
 #[test]
 fn comments_and_form_data_travel_as_xfdf_fdf_and_text() {
     let dir = workdir("xfdf");

@@ -56,7 +56,7 @@ pub use associated::{
 };
 pub use attachments::{add_attachment, attachment_keys, delete_attachment, mime_for_name, set_attachment_description};
 pub use boxes::{BoxSpec, PageBox, PageBoxReport, page_box_report, page_boxes, set_page_box};
-pub use comments::import_comments;
+pub use comments::{comments_past, import_comments};
 pub use dedupe::dedupe_resources;
 pub use dparts::{
     DPM_ENTRY_COST, DocumentPart, DocumentPartList, MAX_DPART_DEPTH, MAX_DPART_NODES, MAX_DPM_BYTES, MAX_DPM_CHARS, MAX_DPM_ENTRIES,

@@ -1,5 +1,6 @@
 # Where PdfCraft falls short of Acrobat Pro
 
+> **Last reviewed:** 2026-12-01 | **Last updated:** 2026-12-01 | **Change:** patch (importing another PDF's comments says how many had no page; estimates unchanged)
 > **Last reviewed:** 2026-12-01 | **Last updated:** 2026-12-01 | **Change:** patch (a partial form data import says what it left out; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (Link Properties has Browse… for the PDF a link opens; estimates unchanged)
 > **Last reviewed:** 2026-11-30 | **Last updated:** 2026-11-30 | **Change:** patch (Include comments and Include bookmarks find a phrase over 1,024 characters; estimates unchanged)
@@ -640,6 +641,7 @@ update the numbers.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-01 | patch | Import comments from another PDF: comments on pages past the last page (and replies to them) were left out without a word in the app or in doc_import_data. The app now says how many, and `import_repairs` lists them. Estimates unchanged. |
 | 2026-11-30 | patch | Link Properties: Open a PDF file has Browse… (desktop), which names the chosen file from the document's folder or says why it can't. Estimates unchanged. |
 | 2026-11-30 | patch | Find: for a query over 1,024 characters, Include comments and Include bookmarks (find bar, Advanced search, all open documents) listed nothing without saying why. Comments and bookmark titles now use page search's matcher: any length, the same case and whole-word rules, and `^` as an ordinary character. Estimates unchanged. |
 | 2026-11-30 | patch | Long pastes: the find bar, Replace with and renaming a bookmark kept only the first 1,024 characters, and a long replacement was written into the document cut. The craft-libs pin move fixes all three; tests in `long_pastes.rs`. Include comments and Include bookmarks still found nothing for a query over 1,024 characters (fixed in the row above). Estimates unchanged. |
