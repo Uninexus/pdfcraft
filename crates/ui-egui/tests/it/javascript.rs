@@ -61,6 +61,7 @@ fn value(h: &Harness<'static, PdfCraftApp>, name: &str) -> Vec<String> {
 
 #[test]
 fn console_runs_scripts_against_the_document() {
+    let _scripts = crate::scripts();
     let mut h = harness();
     assert!(h.execute("tools.js_console"));
     h.run_steps(2);
@@ -85,6 +86,7 @@ fn console_runs_scripts_against_the_document() {
 /// A button's script fills a field and its message takes the toast.
 #[test]
 fn button_scripts_run_and_alert() {
+    let _scripts = crate::scripts();
     let mut h = harness();
     let id = h.state().active_ids().unwrap().1;
     h.run_button_script(id, "hello", "getField('greeting').value = 'Hello from JavaScript'; app.alert('Filled in');");
@@ -95,6 +97,7 @@ fn button_scripts_run_and_alert() {
 
 #[test]
 fn text_widget_mouse_up_runs_its_menu_and_keeps_the_result() {
+    let _scripts = crate::scripts();
     let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|cc| {
 crate::support::install_runtime(&cc.egui_ctx);
 {
@@ -168,6 +171,7 @@ fn dismiss_all(h: &mut Harness<'static, PdfCraftApp>) {
 /// been shown, and a count the card limit dropped is said again.
 #[test]
 fn every_message_a_script_shows_takes_the_toast_in_turn() {
+    let _scripts = crate::scripts();
     let mut h = harness();
     dismiss_all(&mut h);
     let id = h.state().active_ids().unwrap().1;
@@ -222,6 +226,7 @@ fn every_message_a_script_shows_takes_the_toast_in_turn() {
 
 #[test]
 fn document_scripts_and_preferences() {
+    let _scripts = crate::scripts();
     let mut h = harness();
     assert!(h.execute("tools.document_js"));
     h.run_steps(2);
@@ -257,6 +262,7 @@ fn document_scripts_and_preferences() {
 
 #[test]
 fn merge_data_files_into_a_spreadsheet() {
+    let _scripts = crate::scripts();
     let dir = std::env::temp_dir().join(format!("pdfcraft-merge-ui-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("report.csv");
@@ -284,6 +290,7 @@ fn merge_data_files_into_a_spreadsheet() {
 
 #[test]
 fn prepare_a_form_detects_fields_on_a_paper_form() {
+    let _scripts = crate::scripts();
     let paper = pdfcraft_engine::Session::new().create_from_text("t", "Name: ____________________\n\nPhone: ____________________").unwrap().to_vec();
     let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
         crate::support::install_runtime(&cc.egui_ctx);
@@ -346,6 +353,7 @@ fn wait_value(h: &mut Harness<'static, PdfCraftApp>, name: &str, expected: &str)
 #[test]
 /// Every native script prompt identifies its document, even with misleading or empty titles.
 fn native_script_prompts_show_an_app_owned_caption() {
+    let _scripts = crate::scripts();
     for (script, body, title) in [
         ("app.response({cQuestion:'Type a value',cTitle:'PdfCraft security',bPassword:true});", "Type a value", Some("PdfCraft security")),
         ("app.response({cQuestion:'Empty title prompt',cTitle:''});", "Empty title prompt", None),
@@ -374,6 +382,7 @@ fn native_script_prompts_show_an_app_owned_caption() {
 
 #[test]
 fn native_script_prompt_uses_the_german_catalog_when_available() {
+    let _scripts = crate::scripts();
     use pdfcraft_ui_egui::i18n::{Lang, tr};
 
     let Some(german) = Lang::from_code("de") else { return };
@@ -399,6 +408,7 @@ fn native_script_prompt_uses_the_german_catalog_when_available() {
 #[test]
 /// A real UI menu followed by input resumes once and does not leak the menu click into the next modal.
 fn native_button_popup_and_response_resume_without_replaying_the_script() {
+    let _scripts = crate::scripts();
     for typed in [false, true] {
         let mut h = harness();
         let id = h.state().active_ids().unwrap().1;
@@ -429,6 +439,7 @@ fn native_button_popup_and_response_resume_without_replaying_the_script() {
 #[test]
 /// Cancelling a native menu returns null to the same invocation without duplicating preceding work.
 fn native_popup_cancellation_returns_null_and_preserves_the_single_invocation() {
+    let _scripts = crate::scripts();
     let mut h = harness();
     let id = h.state().active_ids().unwrap().1;
     let script = "var calls=typeof calls==='number'?calls:0;calls++;var choice=app.popUpMenuEx({cName:'Choose',cReturn:'yes'});getField('greeting').value=String(choice)+'/'+calls;";
@@ -445,6 +456,7 @@ fn native_popup_cancellation_returns_null_and_preserves_the_single_invocation() 
 /// A nested menu exposes only enabled leaves as valid replies to the waiting script.
 #[test]
 fn native_popup_submenu_keeps_disabled_items_unselectable() {
+    let _scripts = crate::scripts();
     let mut h = harness();
     let id = h.state().active_ids().unwrap().1;
     let script = "var calls=typeof calls==='number'?calls:0; calls++; \
@@ -464,6 +476,7 @@ fn native_popup_submenu_keeps_disabled_items_unselectable() {
 #[test]
 /// An intervening document edit prevents an older pending script result from replacing current values.
 fn native_popup_completion_is_discarded_after_the_document_is_edited() {
+    let _scripts = crate::scripts();
     let mut h = harness();
     let id = h.state().active_ids().unwrap().1;
     h.run_button_script(id, "hello", "app.popUpMenuEx({cName:'Wait',cReturn:'yes'});getField('greeting').value='stale';");
@@ -490,6 +503,7 @@ fn native_popup_completion_is_discarded_after_the_document_is_edited() {
 /// Native Mouse Up must expose the same willCommit flag as the headless button path.
 #[test]
 fn native_button_events_match_headless_will_commit() {
+    let _scripts = crate::scripts();
     let mut h = harness();
     let id = h.state().active_ids().unwrap().1;
     let headless = h.state_mut().session.run_javascript(id, "String(event.willCommit);", Some("hello")).unwrap();
@@ -501,6 +515,7 @@ fn native_button_events_match_headless_will_commit() {
 /// A real pointer click must retain the second same-named button through native completion.
 #[test]
 fn clicking_duplicate_named_buttons_targets_the_clicked_object() {
+    let _scripts = crate::scripts();
     let _gpu = crate::gpu();
     use pdfcraft_cos::{Dict, ObjRef, Object, PdfString};
     use std::sync::Arc;
@@ -628,6 +643,7 @@ fn clicking_duplicate_named_buttons_targets_the_clicked_object() {
 /// The real image-button click and picker callback must preserve the second duplicate's identity.
 #[test]
 fn clicking_duplicate_image_buttons_imports_only_into_the_clicked_field() {
+    let _scripts = crate::scripts();
     let _gpu = crate::gpu();
     let mut session = pdfcraft_engine::Session::new();
     let bytes = session.create_blank(300.0, 300.0, 1).unwrap();

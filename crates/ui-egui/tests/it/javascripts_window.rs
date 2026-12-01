@@ -141,6 +141,7 @@ fn type_into_editor(h: &mut Harness<'static, PdfCraftApp>, text: &str) {
 
 #[test]
 fn the_window_lists_every_script_with_its_kind_and_place() {
+    let _scripts = crate::scripts();
     let (mut h, c) = harness(fixture(Some("app.beep();")));
     assert_eq!(state(&mut h, &c)["open"], false);
     open_window(&mut h, &c);
@@ -161,6 +162,7 @@ fn the_window_lists_every_script_with_its_kind_and_place() {
 
 #[test]
 fn selecting_editing_and_applying_changes_only_that_script_and_undo_and_redo_follow() {
+    let _scripts = crate::scripts();
     let (mut h, c) = harness(fixture(None));
     open_window(&mut h, &c);
     // A click on a row selects it, as the control channel does.
@@ -207,6 +209,7 @@ fn selecting_editing_and_applying_changes_only_that_script_and_undo_and_redo_fol
 
 #[test]
 fn the_text_and_kind_filters_narrow_the_list() {
+    let _scripts = crate::scripts();
     let (mut h, c) = harness(fixture(Some("app.beep();")));
     open_window(&mut h, &c);
     ok(&mut h, &c, "ui.set", json!({"key":"javascripts-filter","value":"WILLSAVE"}));
@@ -229,6 +232,7 @@ fn the_text_and_kind_filters_narrow_the_list() {
 
 #[test]
 fn delete_asks_first_removes_one_script_and_undo_brings_it_back() {
+    let _scripts = crate::scripts();
     let (mut h, c) = harness(fixture(None));
     open_window(&mut h, &c);
     select(&mut h, &c, "Will Save");
@@ -256,6 +260,7 @@ fn delete_asks_first_removes_one_script_and_undo_brings_it_back() {
 
 #[test]
 fn a_script_changed_behind_the_windows_back_is_read_again_not_overwritten() {
+    let _scripts = crate::scripts();
     let (mut h, c) = harness(fixture(None));
     open_window(&mut h, &c);
     select(&mut h, &c, "Mouse Up");
@@ -280,6 +285,7 @@ fn a_script_changed_behind_the_windows_back_is_read_again_not_overwritten() {
 
 #[test]
 fn a_document_that_forbids_changes_is_shown_read_only_with_the_reason() {
+    let _scripts = crate::scripts();
     let (mut h, c) = harness(locked(fixture(None)));
     open_window(&mut h, &c);
     let s = state(&mut h, &c);
@@ -300,6 +306,7 @@ fn a_document_that_forbids_changes_is_shown_read_only_with_the_reason() {
 
 #[test]
 fn a_script_too_long_to_edit_is_cut_cannot_be_applied_and_can_still_be_deleted() {
+    let _scripts = crate::scripts();
     // Past the editor's limit but within what is listed, and past what is listed.
     for (size, listing_cut) in [(100 * 1024, false), (2 << 20, true)] {
         let (mut h, c) = harness(fixture(Some(&"x".repeat(size))));
@@ -331,6 +338,7 @@ fn a_script_too_long_to_edit_is_cut_cannot_be_applied_and_can_still_be_deleted()
 
 #[test]
 fn an_unreadable_open_action_is_listed_and_can_be_given_code() {
+    let _scripts = crate::scripts();
     let bytes = pdf_of(&[
         "<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript >> >>".into(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 300] >>".into(),
@@ -353,6 +361,7 @@ fn an_unreadable_open_action_is_listed_and_can_be_given_code() {
 
 #[test]
 fn the_command_is_in_the_edit_menu_and_needs_a_document() {
+    let _scripts = crate::scripts();
     let spec = pdfcraft_engine::commands::command("tools.javascripts").unwrap();
     assert_eq!(spec.menu, Some("Edit"));
     let ctx = egui::Context::default();
@@ -367,6 +376,7 @@ fn the_command_is_in_the_edit_menu_and_needs_a_document() {
 
 #[test]
 fn the_window_closes_and_forgets_the_list() {
+    let _scripts = crate::scripts();
     let (mut h, c) = harness(fixture(None));
     open_window(&mut h, &c);
     select(&mut h, &c, "Mouse Up");
@@ -377,6 +387,7 @@ fn the_window_closes_and_forgets_the_list() {
 
 #[test]
 fn unsaved_typing_is_never_thrown_away_without_asking() {
+    let _scripts = crate::scripts();
     let (mut h, c) = harness(fixture(None));
     open_window(&mut h, &c);
     select(&mut h, &c, "Mouse Up");
@@ -408,6 +419,7 @@ fn unsaved_typing_is_never_thrown_away_without_asking() {
 
 #[test]
 fn names_from_the_file_are_cut_everywhere_they_are_shown() {
+    let _scripts = crate::scripts();
     let long = "n".repeat(400);
     let bytes = pdf_of(&[
         format!("<< /Type /Catalog /Pages 2 0 R /Names << /JavaScript << /Names [({long}) << /S /JavaScript /JS (var a;) >>] >> >> >>"),

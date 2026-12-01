@@ -17,6 +17,15 @@ fn gpu() -> std::sync::MutexGuard<'static, ()> {
     GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// A process runs at most 16 document script workers, and every test here shares that process, so the JavaScript
+/// tests take turns: past the limit a script never starts and its test times out. Declared before the harness, so
+/// it's released after the document's worker is gone.
+static SCRIPTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn scripts() -> std::sync::MutexGuard<'static, ()> {
+    SCRIPTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 mod accessibility;
 mod actions;
 mod ai;
