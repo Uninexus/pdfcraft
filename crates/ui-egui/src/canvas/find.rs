@@ -2,7 +2,7 @@
 use craft::behavior::kurbo::Point;
 use craft::behavior::overlay::Align;
 use craft::pages::ui::TextMark;
-use craft::text::find::{FindMatches, FindOptions, FindPattern};
+use craft::text::find::{FindMatches, FindOptions};
 use craft::text::ui::find::{FindBar, FindBarState, FindRequest};
 use craft::ui::canvas_controls::TaskBar;
 use craft::ui::choice::Checkbox;
@@ -12,6 +12,7 @@ use craft::ui::layout_components::Row;
 
 use std::collections::HashMap;
 
+use pdfcraft_render::text::TextQuery;
 use pdfcraft_render::{DestView, OutlineItem};
 
 use super::{DocView, Rect, ViewAction};
@@ -372,13 +373,20 @@ impl DocView {
     }
 }
 
-/// The comments whose text, or a reply's, holds `query` under the find `options` (the find bar's own matcher, so match case
-/// and whole words apply), in page order. Nothing while comments are hidden; a comment of a hidden type is skipped.
+/// The matcher for comments and bookmark titles: page search's rules ([`TextQuery`]), so match case and whole words
+/// apply and a phrase of any length is searched for whole. The craft-libs `FindPattern` is not used: it refuses a long
+/// phrase and reads `^` as a code, which page search does not.
+fn listed_query(query: &str, options: &FindOptions) -> TextQuery {
+    TextQuery::new(query, options.match_case, options.whole_word)
+}
+
+/// The comments whose text, or a reply's, holds `query` under the find `options` ([`listed_query`]), in page order.
+/// Nothing while comments are hidden; a comment of a hidden type is skipped.
 fn find_comment_hits(doc: &pdfcraft_engine::Document, query: &str, options: &FindOptions) -> Vec<CommentHit> {
     if doc.comments_hidden() {
         return Vec::new();
     }
-    let Ok(pattern) = FindPattern::compile(query, options) else { return Vec::new() };
+    let pattern = listed_query(query, options);
     let info = &doc.info;
     let hidden = doc.hidden_comment_types();
     // Each thread's text: the comment's and its replies' (not status changes).
@@ -400,11 +408,11 @@ fn find_comment_hits(doc: &pdfcraft_engine::Document, query: &str, options: &Fin
         .filter(|a| a.is_comment() && !a.is_group_member() && !hidden.contains(&a.subtype))
         .filter_map(|a| {
             let text = texts.get(&(a.page, a.index))?;
-            if pattern.find_all(text, 1).is_empty() {
+            if pattern.find_in(text, 1).is_empty() {
                 return None;
             }
             // A match across two lines has no single line to show: the thread's first stands for it.
-            let line = text.lines().find(|line| !pattern.find_all(line, 1).is_empty()).or_else(|| text.lines().next());
+            let line = text.lines().find(|line| !pattern.find_in(line, 1).is_empty()).or_else(|| text.lines().next());
             let rect = a.shown_rect(info.pages.get(a.page).map_or(0, |p| p.rotation));
             Some(CommentHit { key: (a.page, a.index), rect, excerpt: shortened(line.unwrap_or_default()) })
         })
@@ -426,7 +434,7 @@ fn shortened(text: &str) -> String {
 /// The bookmarks whose title holds `query` under the find `options`, in outline order. A bookmark that goes to no
 /// page of this document (a web address, another file) is left out: finding it must not run it.
 fn find_bookmark_hits(outline: &[OutlineItem], query: &str, options: &FindOptions) -> Vec<BookmarkHit> {
-    fn walk(items: &[OutlineItem], depth: usize, pattern: &FindPattern, out: &mut Vec<BookmarkHit>) {
+    fn walk(items: &[OutlineItem], depth: usize, pattern: &TextQuery, out: &mut Vec<BookmarkHit>) {
         if depth >= MAX_BOOKMARK_DEPTH {
             return;
         }
@@ -435,7 +443,7 @@ fn find_bookmark_hits(outline: &[OutlineItem], query: &str, options: &FindOption
                 return;
             }
             if let Some(page) = item.page
-                && !pattern.find_all(&item.title, 1).is_empty()
+                && !pattern.find_in(&item.title, 1).is_empty()
             {
                 out.push(BookmarkHit { title: item.title.clone(), page, view: item.view });
             }
@@ -443,9 +451,7 @@ fn find_bookmark_hits(outline: &[OutlineItem], query: &str, options: &FindOption
         }
     }
     let mut hits = Vec::new();
-    if let Ok(pattern) = FindPattern::compile(query, options) {
-        walk(outline, 0, &pattern, &mut hits);
-    }
+    walk(outline, 0, &listed_query(query, options), &mut hits);
     hits
 }
 

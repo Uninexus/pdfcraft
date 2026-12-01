@@ -41,7 +41,7 @@ pub(super) fn find(page: &PageText, query: &str, sensitive: bool, whole_words: b
     if limit == 0 {
         return Vec::new();
     }
-    let fold = |s: &str| if sensitive { ligature_letters(s.to_owned()) } else { fold_case(&ligature_letters(s.to_owned())) };
+    let fold = |s: &str| fold_text(s, sensitive);
     let query: String = fold(query).chars().filter(|&c| !is_invisible(c)).collect();
     let needle: Vec<char> = query.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
     if needle.is_empty() {
@@ -83,42 +83,58 @@ pub(super) fn find(page: &PageText, query: &str, sensitive: bool, whole_words: b
     kept
 }
 
-/// [`super::find_in_text`]: the same search over a string (find and replace matches a paragraph's
-/// text with it), as the byte ranges of the characters each hit covers. Hyphenated line ends do
-/// not arise in a string, so there is the one reading.
-pub(super) fn find_in_text(text: &str, query: &str, sensitive: bool, whole_words: bool, limit: usize) -> Vec<Range<usize>> {
-    if limit == 0 {
-        return Vec::new();
+/// The same search over strings (find and replace matches a paragraph's text with it, and the find
+/// bar comments and bookmark titles), with the query read once to look in many of them. Hyphenated
+/// line ends do not arise in a string, so there is the one reading. A query of any length is
+/// searched for whole.
+pub struct TextQuery {
+    needle: Vec<char>,
+    prefix: Vec<usize>,
+    case_sensitive: bool,
+    whole_words: bool,
+}
+
+impl TextQuery {
+    pub fn new(query: &str, case_sensitive: bool, whole_words: bool) -> Self {
+        let query: String = fold_text(query, case_sensitive).chars().filter(|&c| !is_invisible(c)).collect();
+        let needle: Vec<char> = query.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
+        Self { prefix: prefix_table(&needle), needle, case_sensitive, whole_words }
     }
-    let fold = |s: &str| if sensitive { ligature_letters(s.to_owned()) } else { fold_case(&ligature_letters(s.to_owned())) };
-    let query: String = fold(query).chars().filter(|&c| !is_invisible(c)).collect();
-    let needle: Vec<char> = query.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
-    if needle.is_empty() {
-        return Vec::new();
-    }
-    // Each character is owned by its index in the string, turned back into bytes at the end.
-    let mut chars: Vec<(char, usize)> = Vec::new();
-    let mut zero_width_space: Vec<bool> = Vec::new();
-    let mut pending_zero_width_space = false;
-    for (index, (_, c)) in text.char_indices().enumerate() {
-        for c in fold(c.encode_utf8(&mut [0; 4])).chars() {
-            if is_invisible(c) {
-                pending_zero_width_space |= c == '\u{200B}';
-                continue;
-            }
-            let c = if c.is_whitespace() { ' ' } else { c };
-            if c != ' ' || chars.last().is_none_or(|last| last.0 != ' ') {
-                chars.push((c, index));
-                zero_width_space.push(pending_zero_width_space && c != ' ');
-                pending_zero_width_space = false;
+
+    /// The byte ranges of the characters each hit in `text` covers, at most `limit`.
+    pub fn find_in(&self, text: &str, limit: usize) -> Vec<Range<usize>> {
+        if limit == 0 || self.needle.is_empty() {
+            return Vec::new();
+        }
+        // Each character is owned by its index in the string, turned back into bytes at the end.
+        let mut chars: Vec<(char, usize)> = Vec::new();
+        let mut zero_width_space: Vec<bool> = Vec::new();
+        let mut pending_zero_width_space = false;
+        for (index, (_, c)) in text.char_indices().enumerate() {
+            for c in fold_text(c.encode_utf8(&mut [0; 4]), self.case_sensitive).chars() {
+                if is_invisible(c) {
+                    pending_zero_width_space |= c == '\u{200B}';
+                    continue;
+                }
+                let c = if c.is_whitespace() { ' ' } else { c };
+                if c != ' ' || chars.last().is_none_or(|last| last.0 != ' ') {
+                    chars.push((c, index));
+                    zero_width_space.push(pending_zero_width_space && c != ' ');
+                    pending_zero_width_space = false;
+                }
             }
         }
+        let starts: Vec<usize> = text.char_indices().map(|(at, _)| at).chain(std::iter::once(text.len())).collect();
+        search(&chars, &zero_width_space, &self.needle, &self.prefix, self.whole_words, limit)
+            .into_iter()
+            .filter_map(|hit| Some(*starts.get(hit.start)?..*starts.get(hit.end)?))
+            .collect()
     }
-    let starts: Vec<usize> = text.char_indices().map(|(at, _)| at).chain(std::iter::once(text.len())).collect();
-    search(&chars, &zero_width_space, &needle, &prefix_table(&needle), whole_words, limit)
-        .into_iter()
-        .filter_map(|hit| Some(*starts.get(hit.start)?..*starts.get(hit.end)?))
-        .collect()
+}
+
+/// `s` as it is compared: ligatures read as their letters, and case folded unless `sensitive`.
+fn fold_text(s: &str, sensitive: bool) -> String {
+    if sensitive { ligature_letters(s.to_owned()) } else { fold_case(&ligature_letters(s.to_owned())) }
 }
 
 /// KMP reuses a matched prefix instead of comparing a long query again at every position. The

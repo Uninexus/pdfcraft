@@ -199,3 +199,68 @@ fn find_choices_are_kept_for_the_next_search_document_and_run() {
     next.run_steps(3);
     assert_eq!(chosen(&next, 0), (true, false, true, false), "the next run");
 }
+
+/// A page without the words, and a note and a bookmark that both hold `text`.
+fn note_and_bookmark(text: &str) -> Vec<u8> {
+    format!(
+        "%PDF-1.7
+1 0 obj << /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [6 0 R] >> endobj
+4 0 obj << /Type /Outlines /First 5 0 R /Last 5 0 R /Count 1 >> endobj
+5 0 obj << /Title ({text}) /Parent 4 0 R /Dest [3 0 R /Fit] >> endobj
+6 0 obj << /Type /Annot /Subtype /Text /Rect [20 100 40 120] /NM (n1) /T (Alice) /Contents ({text}) >> endobj
+trailer << /Root 1 0 R >>
+%%EOF"
+    )
+    .into_bytes()
+}
+
+/// A phrase longer than the 1,024 characters the craft-libs matcher takes is searched for in comments and bookmark
+/// titles as it is in page text: whole, under match case and whole words, and with `^` as an ordinary character.
+#[test]
+fn a_long_phrase_is_searched_for_whole_in_comments_and_bookmarks() {
+    let held = format!("{}m^2 Zebra Ending", "word ".repeat(360));
+    let bytes = note_and_bookmark(&held);
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 1400.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        {
+            let mut app = crate::control::new_app();
+            app.set_option(&egui::Context::default(), "language", "en").unwrap();
+            app.open_bytes(&egui::Context::default(), "long.pdf", None, bytes).expect("opens");
+            app.set_option(&egui::Context::default(), "left", "closed").unwrap();
+            app
+        }
+    });
+    h.run_steps(4);
+    assert!(h.execute("edit.advanced_search"));
+    h.run_steps(2);
+    {
+        let find = h.state_mut().views[0].find.as_mut().expect("searching");
+        (find.include_comments, find.include_bookmarks) = (true, true);
+    }
+    // How many of the note and the bookmark are found for `query` under match case and whole words.
+    let mut found = |query: &str, match_case: bool, whole_word: bool| {
+        let find = h.state_mut().views[0].find.as_mut().expect("searching");
+        find.query = query.to_owned();
+        (find.options.match_case, find.options.whole_word) = (match_case, whole_word);
+        find.case_query.clear();
+        h.run_steps(3);
+        support::settle(&mut h);
+        h.run_steps(3);
+        matches_found(&h)
+    };
+
+    // All but the last word's end, so that the query stops inside a word.
+    let cut = held.strip_suffix("ing").expect("ends so");
+    assert!(cut.chars().count() > 1024);
+    assert_eq!(found(&held, false, false), 2, "the whole phrase");
+    assert_eq!(found(&held.to_uppercase(), false, false), 2, "case is ignored");
+    assert_eq!(found(&held.to_uppercase(), true, false), 0, "unless asked to match it");
+    assert_eq!(found(&held, true, true), 2);
+    assert_eq!(found(cut, false, false), 2);
+    assert_eq!(found(cut, false, true), 0, "not a whole word");
+    // The last characters count: the phrase is not shortened.
+    assert_eq!(found(&format!("{cut}ed"), false, false), 0);
+    assert_eq!(found("m^2", false, false), 2, "a caret stands for itself, as in page text");
+}
