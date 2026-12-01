@@ -1181,7 +1181,17 @@ impl Automation {
         let doc = self.doc(a)?;
         // What this import added to the repair log (values the form refused, comments taken
         // without their appearance): the log is otherwise only in `doc_info`.
-        out["import_repairs"] = json!(doc.repair_log().into_iter().skip(repairs_before).collect::<Vec<_>>());
+        let mut repairs: Vec<String> = doc.repair_log().into_iter().skip(repairs_before).collect();
+        // Another PDF's comments repair nothing, so those left without a page are not in that log
+        // (a data file's are).
+        const NO_PAGE: &str = "comments for pages this document doesn't have";
+        if !repairs.iter().any(|r| r.contains(NO_PAGE)) {
+            repairs.extend(doc.edit_notices.iter().filter_map(|n| match n {
+                pdfcraft_engine::EditNotice::ImportLeftOut(l) if l.off_page > 0 => Some(format!("the import left out {NO_PAGE} ({})", l.off_page)),
+                _ => None,
+            }));
+        }
+        out["import_repairs"] = json!(repairs);
         out["comments"] = json!(doc.info.annotations.len() as i64 - before.0 as i64);
         out["filled_fields"] = json!(doc.form.iter().filter(|f| !f.value.is_empty()).count());
         Ok(out)

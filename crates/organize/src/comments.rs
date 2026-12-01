@@ -126,6 +126,50 @@ pub fn import_comments(dst: &mut Document, src: &Document) -> Result<usize, Orga
     Ok(planned.len())
 }
 
+/// How many comments of `src` [`import_comments`] has no page for in a document of `pages` pages:
+/// those on later pages, and the replies on earlier ones whose thread leads to one of them. The
+/// caller says so, as the import itself returns only what it copied.
+pub fn comments_past(src: &Document, pages: usize) -> Result<usize, OrganizeError> {
+    let from = walk(src)?;
+    let (mut past, mut count) = (HashSet::new(), 0);
+    for (page, _) in from.iter().skip(pages) {
+        for c in page_comments(src, *page) {
+            // The same comment listed twice counts once, as it would be copied once.
+            if c.entry.as_ref().is_none_or(|r| past.insert(r)) {
+                count += 1;
+            }
+        }
+    }
+    if count == 0 {
+        return Ok(0);
+    }
+    let earlier: Vec<Incoming> = from.iter().take(pages).flat_map(|(page, _)| page_comments(src, *page)).collect();
+    let parents: HashMap<ObjRef, ObjRef> = earlier.iter().filter_map(|c| Some((c.entry.as_ref()?, irt_parent(src, &c.dict)??))).collect();
+    // Whether each comment's thread leads past the end; each is visited once, loops included.
+    let mut known: HashMap<ObjRef, bool> = HashMap::new();
+    for &start in parents.keys() {
+        let (mut path, mut at) = (Vec::new(), start);
+        let leads = loop {
+            if past.contains(&at) {
+                break true;
+            }
+            if let Some(&k) = known.get(&at) {
+                break k;
+            }
+            known.insert(at, false);
+            path.push(at);
+            match parents.get(&at) {
+                Some(parent) => at = *parent,
+                None => break false,
+            }
+        };
+        for r in path {
+            known.insert(r, leads);
+        }
+    }
+    Ok(count + known.iter().filter(|(r, leads)| **leads && !past.contains(r)).count())
+}
+
 /// Choose the object a comment is copied into: the comment of `annots` with its name, or a new
 /// object. Returns it with the dictionary to copy.
 fn reserve(dst: &mut Document, src: &Document, annots: &mut PageAnnots, mut dict: Dict) -> (ObjRef, Dict) {

@@ -101,12 +101,14 @@ pub(crate) fn open_source_into(name: &str, bytes: &Arc<Vec<u8>>, dest: &pdfcraft
     source_document_if(bytes, None, permitted).map_err(|p| EditError::Source(format!("{name}: {p}")))
 }
 
-/// Import the comments of `src` onto the pages of `doc` with the same numbers.
-pub(crate) fn import_pdf_comments(doc: &mut pdfcraft_cos::Document, src: &pdfcraft_cos::Document) -> Result<(), EditError> {
+/// Import the comments of `src` onto the pages of `doc` with the same numbers. Returns how many
+/// had no page to go on.
+pub(crate) fn import_pdf_comments(doc: &mut pdfcraft_cos::Document, src: &pdfcraft_cos::Document) -> Result<usize, EditError> {
+    let past = pdfcraft_organize::comments_past(src, pdfcraft_model::pages(doc).len())?;
     if pdfcraft_organize::import_comments(doc, src)? == 0 {
         return Err(pdfcraft_xfdf::DataError::NothingImported.into());
     }
-    Ok(())
+    Ok(past)
 }
 
 /// Parse another PDF to import comments from, whatever its permissions allow.
