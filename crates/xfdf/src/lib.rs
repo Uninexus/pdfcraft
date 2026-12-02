@@ -107,6 +107,9 @@ pub struct Report {
     pub off_page: usize,
     /// Rows of a CSV or tab-delimited table after the one imported (a form holds one row).
     pub extra_rows: usize,
+    /// Comments whose action (/A or /AA) was not imported: an action can run code or open a file,
+    /// so none is carried in. The comment itself is imported; each entry is its name.
+    pub actions_dropped: Vec<String>,
 }
 
 /// The names of the fields that [`export_data`], [`export_xfdf`] and [`export_fdf`] leave out of
