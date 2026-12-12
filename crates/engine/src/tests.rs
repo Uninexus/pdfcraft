@@ -17611,6 +17611,30 @@ fn a_dropped_comment_action_is_said_in_its_own_repair_log_line() {
     assert!(!log.iter().any(|l| l.contains("without the appearance")), "{log:?}");
 }
 
+/// Comments imported from another PDF arrive without its actions, on the comment or on its pop-up,
+/// and the drop is in the repair log.
+#[test]
+fn comments_imported_from_a_pdf_bring_no_actions() {
+    let review = pdf_with_annots(&[
+        b"<< /Type /Annot /Subtype /Text /NM (t1) /Rect [10 10 30 30] /Contents (launches) /A << /S /Launch /F (calc.exe) >> /P 3 0 R >>",
+        b"<< /Type /Annot /Subtype /Square /NM (s1) /Rect [50 50 90 90] /AA << /PO << /S /JavaScript /JS (app.alert\\('page opened'\\)) >> >> /P 3 0 R >>",
+        b"<< /Type /Annot /Subtype /Text /NM (p1) /Rect [100 10 120 30] /Contents (has a pop-up inside) /P 3 0 R /Popup << /Type /Annot /Subtype /Popup /Rect [0 0 50 50] /AA << /E << /S /JavaScript /JS (app.beep\\(\\)) >> >> >> >>",
+        // A pop-up of its own object (the fifth after the page's).
+        b"<< /Type /Annot /Subtype /Text /NM (p2) /Rect [100 50 120 70] /Contents (has a pop-up) /P 3 0 R /Popup 8 0 R >>",
+        b"<< /Type /Annot /Subtype /Popup /Rect [0 60 50 90] /Parent 7 0 R /AA << /E << /S /JavaScript /JS (app.launchURL\\(1\\)) >> >> /P 3 0 R >>",
+    ]);
+    let mut s = Session::new();
+    let id = s.open("doc.pdf", None, Arc::new(pdf_with_annots(&[])), None).unwrap();
+    s.apply(id, Edit::ImportData { name: "review.pdf".into(), bytes: Arc::new(review) }).unwrap();
+    let log = s.get(id).unwrap().repair_log().to_vec();
+    assert!(log.iter().any(|l| l.contains("actions of") && l.contains("t1") && l.contains("s1")), "{log:?}");
+    let saved = s.save_bytes(id).unwrap();
+    for gone in ["/Launch", "calc.exe", "page opened", "app.beep", "app.launchURL", "/AA"] {
+        assert!(!saved.windows(gone.len()).any(|w| w == gone.as_bytes()), "{gone} was carried in");
+    }
+    assert_eq!(s.get(id).unwrap().info.annotations.iter().filter(|a| a.contents.is_some()).count(), 3);
+}
+
 /// Six comments without their appearances: one line naming five and counting the sixth, a name
 /// holding a line break stays on that line, and a long name is cut short.
 #[test]

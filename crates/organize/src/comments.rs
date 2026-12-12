@@ -48,8 +48,8 @@ struct Incoming {
 /// A comment named (`/NM`) like one already on its page replaces that one, which keeps its object
 /// so replies to it stay attached. A locked comment, or an annotation of that name that is no
 /// comment (a link, a redaction mark, a form widget), is not replaced: the copy is added beside it
-/// without the name. Returns the number of comments copied.
-pub fn import_comments(dst: &mut Document, src: &Document) -> Result<usize, OrganizeError> {
+/// without the name. No action comes with a copy (see [`Imported::actions_dropped`]).
+pub fn import_comments(dst: &mut Document, src: &Document) -> Result<Imported, OrganizeError> {
     let from = walk(src)?;
     let to = walk(dst)?;
     let pages: Vec<(ObjRef, ObjRef)> = from.iter().zip(&to).map(|((s, _), (d, _))| (*s, *d)).collect();
@@ -67,16 +67,21 @@ pub fn import_comments(dst: &mut Document, src: &Document) -> Result<usize, Orga
     // through `/IRT` is copied into the object chosen for it by name.
     let mut lists: Vec<Option<PageAnnots>> = Vec::new();
     let mut planned: Vec<(usize, ObjRef, Dict)> = Vec::new();
+    let mut actions_dropped = Vec::new();
     for (i, ((_, page), list)) in pages.iter().zip(incoming).enumerate() {
         if list.is_empty() {
             lists.push(None);
             continue;
         }
         let mut annots = PageAnnots::read(dst, *page);
-        for Incoming { entry, dict } in list {
+        for Incoming { entry, mut dict } in list {
             // The same comment listed twice on a page is copied once.
             if entry.as_ref().is_some_and(|r| copier.map.contains_key(&r)) {
                 continue;
+            }
+            // Removed before the copy, so what the action reaches is not copied either.
+            if drop_actions(&mut dict) {
+                actions_dropped.push(comment_name(src, &dict));
             }
             let (target, dict) = reserve(dst, src, &mut annots, dict);
             if let Some(r) = entry.as_ref() {
@@ -121,9 +126,47 @@ pub fn import_comments(dst: &mut Document, src: &Document) -> Result<usize, Orga
             dst.update_dict(*page, |p| p.set(b"Annots".to_vec(), Object::Array(annots.into_list())))?;
         }
     }
+    // A pop-up is copied from its comment's reference, with whatever it carries.
+    for r in annot_pages.keys() {
+        let Some(mut dict) = dst.get(*r).as_dict().cloned() else { continue };
+        if drop_actions(&mut dict) {
+            actions_dropped.push(comment_name(dst, &dict));
+            dst.set(*r, Object::Dict(dict));
+        }
+    }
     copier.fix_annotations(dst, &annot_pages)?;
     register_layers(dst, src, &copier.ocgs)?;
-    Ok(planned.len())
+    Ok(Imported { comments: planned.len(), actions_dropped })
+}
+
+/// What [`import_comments`] did.
+#[derive(Debug, Default)]
+pub struct Imported {
+    /// How many comments were copied.
+    pub comments: usize,
+    /// The annotations whose action (`/A` or `/AA`) was not copied, by name: an action can run code
+    /// or open a file, so none is carried in from another document.
+    pub actions_dropped: Vec<String>,
+}
+
+/// Remove an annotation's actions, and those of a pop-up written inside it; whether it had any.
+fn drop_actions(dict: &mut Dict) -> bool {
+    let mut dropped = dict.remove(b"A").is_some();
+    dropped |= dict.remove(b"AA").is_some();
+    if let Some(Object::Dict(popup)) = dict.get(b"Popup") {
+        let mut popup = popup.clone();
+        let mut inner = popup.remove(b"A").is_some();
+        inner |= popup.remove(b"AA").is_some();
+        if inner {
+            dict.set(b"Popup".to_vec(), Object::Dict(popup));
+        }
+        dropped |= inner;
+    }
+    dropped
+}
+
+fn comment_name(doc: &Document, dict: &Dict) -> String {
+    dict.get(b"NM").and_then(|n| doc.resolve(n).as_string().map(|s| s.to_text())).unwrap_or_else(|| "comment".to_string())
 }
 
 /// How many comments of `src` [`import_comments`] has no page for in a document of `pages` pages:
@@ -464,7 +507,7 @@ mod tests {
     fn comments_of_another_pdf_land_on_the_pages_with_the_same_numbers() {
         let mut doc = original();
         let src = reviewed();
-        assert_eq!(import_comments(&mut doc, &src).unwrap(), 5, "four comments on page 1 and the highlight on page 2");
+        assert_eq!(import_comments(&mut doc, &src).unwrap().comments, 5, "four comments on page 1 and the highlight on page 2");
         let pages: Vec<ObjRef> = walk(&doc).unwrap().into_iter().map(|(p, _)| p).collect();
         let one = page_annots(&doc, 0);
         for (_, d) in &one {
@@ -528,7 +571,7 @@ mod tests {
             "<< /Type /Annot /Subtype /Text /NM <FEFF006E006F00740065002D0032> /Contents (older text) /Rect [10 10 30 30] /P 4 0 R >>",
             "<< /Type /Annot /Subtype /Popup /Rect [40 40 200 120] /Parent 5 0 R /P 4 0 R >>",
         ]);
-        assert_eq!(import_comments(&mut doc, &src).unwrap(), 2);
+        assert_eq!(import_comments(&mut doc, &src).unwrap().comments, 2);
         let two = page_annots(&doc, 1);
         assert_eq!(two.len(), 2, "the note replaces the document's own, whose pop-up goes, and its own pop-up comes");
         assert_eq!((two[0].0, text(&two[0].1, b"Contents").as_deref()), (ObjRef::new(5, 0), Some("from the reviewer")));
@@ -609,7 +652,7 @@ mod tests {
         let src = build(&bodies.iter().map(String::as_str).collect::<Vec<_>>());
         let mut doc = original();
         let started = std::time::Instant::now();
-        assert_eq!(import_comments(&mut doc, &src).unwrap(), 2, "only the two replies that answer each other");
+        assert_eq!(import_comments(&mut doc, &src).unwrap().comments, 2, "only the two replies that answer each other");
         assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
         let one = page_annots(&doc, 0);
         let (one_ref, one_dict) = by_contents(&one, "one");
@@ -638,7 +681,7 @@ mod tests {
             "<< /Type /Annot /Subtype 7 0 R /NM (note-3) /Contents (older text) /Rect [70 70 90 90] /P 3 0 R >>",
             "/Text",
         ]);
-        assert_eq!(import_comments(&mut doc, &src).unwrap(), 3);
+        assert_eq!(import_comments(&mut doc, &src).unwrap().comments, 3);
         let one = page_annots(&doc, 0);
         assert_eq!(one.len(), 5, "the link and the screen annotation stay, two comments are added and one replaced");
         let (note, d) = by_contents(&one, "newer text");
@@ -666,7 +709,7 @@ mod tests {
             "<< /Type /Page /Parent 2 0 R /Annots [4 0 R] >>",
             "<< /Type /Annot /Subtype /Text /NM (twin) /Contents (older text) /Rect [10 10 30 30] /P 3 0 R >>",
         ]);
-        assert_eq!(import_comments(&mut doc, &src).unwrap(), 2);
+        assert_eq!(import_comments(&mut doc, &src).unwrap().comments, 2);
         let one = page_annots(&doc, 0);
         assert_eq!(one.len(), 2, "one comment replaced and one added");
         let (first, d) = by_contents(&one, "first");
@@ -688,7 +731,7 @@ mod tests {
             "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 300 400] >>",
             "<< /Type /Page /Parent 2 0 R >>",
         ]);
-        assert_eq!(import_comments(&mut doc, &src).unwrap(), 2);
+        assert_eq!(import_comments(&mut doc, &src).unwrap().comments, 2);
         let one = page_annots(&doc, 0);
         assert_eq!(one.len(), 2);
         assert_eq!(text(&by_contents(&one, "first").1, b"NM").as_deref(), Some("twin"));
@@ -708,7 +751,7 @@ mod tests {
             "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 300 400] >>",
             "<< /Type /Page /Parent 2 0 R /Annots [<< /Type /Annot /Subtype /Text /NM (inline) /Contents (older text) /Rect [10 10 30 30] >>] >>",
         ]);
-        assert_eq!(import_comments(&mut doc, &src).unwrap(), 1);
+        assert_eq!(import_comments(&mut doc, &src).unwrap().comments, 1);
         let one = page_annots(&doc, 0);
         assert_eq!(one.len(), 1, "the inline comment is replaced, not kept beside the copy");
         assert_eq!(text(&by_contents(&one, "newer text").1, b"NM").as_deref(), Some("inline"));
@@ -724,7 +767,7 @@ mod tests {
             "<< /Type /Page /Parent 2 0 R /Annots [4 0 R] >>",
             "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /P 3 0 R >>",
         ]);
-        assert_eq!(import_comments(&mut doc, &src).unwrap(), 0);
+        assert_eq!(import_comments(&mut doc, &src).unwrap().comments, 0);
         assert_eq!(page_annots(&doc, 0).len(), before);
     }
 
@@ -758,7 +801,7 @@ mod tests {
             "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 300 400] >>",
             "<< /Type /Page /Parent 2 0 R >>",
         ]);
-        assert_eq!(import_comments(&mut dst, &src).unwrap(), 5);
+        assert_eq!(import_comments(&mut dst, &src).unwrap().comments, 5);
         let annots = page_annots(&dst, 0);
         assert_eq!(annots.len(), 6, "two root comments, reply via indirect IRT, two cycling replies, and the popup");
         let (root_ref, _) = by_contents(&annots, "root comment");
