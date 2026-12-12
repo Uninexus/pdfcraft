@@ -20,6 +20,8 @@ pub(crate) fn run(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     if app.signature_pad_for_signing && app.sign_draft.is_none() {
         app.dialogs.cancel::<SignaturePadDialog>(&ctx);
     }
+    // Before the host draws: an open Space Audit must not paint the figures of a document no longer in front.
+    crate::optimize_ui::follow_space_audit(app);
     app.dialogs.run(ui);
     // Opened after the host ran, so the pad shows from the next pass and sees none of the input that asked for it.
     if draw_signature {

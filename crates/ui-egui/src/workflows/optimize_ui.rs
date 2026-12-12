@@ -565,6 +565,24 @@ pub(crate) fn open_space_audit(app: &mut PdfCraftApp, ctx: &egui::Context, from_
     }
 }
 
+/// An open audit shows the active document's figures. When another document comes forward under it (a file opened from outside
+/// the window), or the document changes, measure that one. Runs before the dialogs draw, so no frame shows the other's figures.
+pub(crate) fn follow_space_audit(app: &mut PdfCraftApp) {
+    let audits = [dialog_id((OPTIMIZER_AUDIT_KEY, AUDIT_INSTANCE)), dialog_id(SPACE_AUDIT_KEY)];
+    if !audits.into_iter().any(|id| app.dialogs.get_mut_by_id::<HostedParamDialog>(id).is_some()) {
+        return;
+    }
+    let Some(key) = app.active_ids().and_then(|(_, id)| app.session.get(id).map(|doc| (id, doc.edit_generation()))) else {
+        // No document is in front: the measure empties the audit.
+        app.measure_space_audit();
+        return;
+    };
+    // Rows held for another key are replaced at once; with none held, a measure already queued for this one is enough.
+    if app.space_audit_of != Some(key) && (app.space_audit_of.is_some() || !app.space_audit_jobs.contains(&key)) {
+        app.measure_space_audit();
+    }
+}
+
 /// The dialogs' side of a frame: applies the Optimizer's rules to its edits, opens the audit it asks for, runs the optimization it
 /// answers with, and takes in the measure's result.
 pub(crate) fn pass(app: &mut PdfCraftApp, ctx: &egui::Context) {

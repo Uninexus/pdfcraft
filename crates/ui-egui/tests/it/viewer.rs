@@ -1704,6 +1704,8 @@ fn the_space_audit_measures_again_when_an_edit_lands_before_the_first_measure_fi
         crate::support::step_until(&mut h, |h| h.query_by_role_and_label(egui::accesskit::Role::ListItem, "Content Streams").is_some()),
         "the audit of the edited document arrives"
     );
+    // The result is taken after the dialog drew, so the next frame is the one that shows it.
+    h.run_steps(1);
     assert!(h.query_by_label("Measuring…").is_none());
 }
 
@@ -1714,8 +1716,11 @@ fn the_space_audit_never_shows_another_documents_figures() {
     assert!(h.execute("optimize.audit"));
     assert!(crate::support::step_until(&mut h, |h| !rows(h).is_empty()), "the first document's audit");
     let first = rows(&h);
+    // Draw the filled table first: it moves OK down, and a click aimed at the old place leaves the dialog open.
+    h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::Dialog, "Space Audit").get_by_label("OK").click();
     h.run_steps(2);
+    assert!(h.state().dialogs.open_dialogs().is_empty(), "OK closes it");
     // The other document, which has fewer pages.
     let other = 1 - h.state().active.unwrap();
     h.state_mut().active = Some(other);
@@ -1728,7 +1733,27 @@ fn the_space_audit_never_shows_another_documents_figures() {
     }
     assert!(crate::support::step_until(&mut h, |h| !rows(h).is_empty()), "the other document's audit");
     assert_ne!(rows(&h), first, "the audit is the active document's");
+    h.run_steps(1);
     assert!(h.query_by_label("Measuring…").is_none());
+}
+
+#[test]
+fn an_open_space_audit_follows_a_document_opened_under_it() {
+    // A file opened from outside the window comes forward while the audit is up: the figures shown were the previous
+    // document's and stayed until the dialog was closed.
+    let rows = |h: &Harness<'static, PdfCraftApp>| h.state().space_audit.read().map(|r| r.clone()).unwrap_or_default();
+    let mut h = harness();
+    assert!(h.execute("optimize.audit"));
+    assert!(crate::support::step_until(&mut h, |h| !rows(h).is_empty()), "the first document's audit");
+    let first = rows(&h);
+    let bytes = h.state_mut().session.create_blank(100.0, 100.0, 7).unwrap().as_ref().clone();
+    h.state_mut().open_bytes(&egui::Context::default(), "late.pdf", None, bytes).unwrap();
+    // One frame, not `run_steps`: the first frame drawn over the new document must not hold the old figures.
+    h.step();
+    assert_ne!(rows(&h), first, "the previous document's figures are gone from the first frame");
+    assert!(crate::support::step_until(&mut h, |h| !rows(h).is_empty()), "the new document's audit");
+    assert_ne!(rows(&h), first, "the audit is the new document's");
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, "Space Audit");
 }
 
 #[test]
