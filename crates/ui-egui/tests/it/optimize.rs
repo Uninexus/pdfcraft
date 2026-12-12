@@ -100,3 +100,31 @@ fn the_optimizers_last_image_row_scrolls_into_view_in_a_short_window() {
     let ok = h.get_by_label("OK").rect();
     assert!(last.bottom() <= ok.top(), "the last row {last:?} is not above the buttons {ok:?}");
 }
+
+/// Every number box of the Images tab is painted whole: a box that shared its line with the
+/// downsampling check box was cut down the middle.
+#[test]
+fn no_number_box_of_the_optimizer_is_cut_off() {
+    let mut h = Harness::builder().with_size(egui::vec2(1366.0, 1000.0)).build_eframe(|cc| {
+        support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
+        let bytes = app.session.create_blank(200.0, 300.0, 1).unwrap();
+        app.open_bytes(&egui::Context::default(), "short.pdf", None, bytes.as_ref().clone()).unwrap();
+        app
+    });
+    h.run_steps(4);
+    assert!(h.execute("optimize.advanced"));
+    h.run_steps(6);
+    let boxes: Vec<egui::Rect> = h.query_all_by_role(egui::accesskit::Role::SpinButton).map(|n| n.rect()).collect();
+    let mut painted = 0;
+    for shape in &h.output().shapes {
+        let frame = shape.shape.visual_bounding_rect();
+        let is_box = boxes.iter().any(|b| (b.min - frame.min).length() < 1.0 && (b.max - frame.max).length() < 1.0);
+        if is_box {
+            painted += 1;
+            // Only the sides: the scrolling body cuts the rows below the fold at the bottom.
+            assert!(shape.clip_rect.right() + 1.0 >= frame.right(), "the box {frame:?} is cut to {:?}", shape.clip_rect);
+        }
+    }
+    assert!(painted >= 6, "only {painted} number boxes were found in the painting");
+}
