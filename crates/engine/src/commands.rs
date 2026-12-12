@@ -448,7 +448,6 @@ const ALL_COMMANDS: &[CommandSpec] = &[
     c("edit.remove_links", "Remove all links", None, None, Modification, "trash-2"),
     c("edit.bates", "Add Bates numbering…", None, None, Modification, "hash"),
     c("edit.bates_files", "Add Bates numbering to files…", None, None, Nothing, "files"),
-    c("edit.bates_multi", "Bates numbering on several files…", EDIT, None, Nothing, "hash"),
     c("arrange.align_left", "Align objects left", None, None, Modification, "layout_grid"),
     c("arrange.align_center", "Align horizontal centers of objects", None, None, Modification, "layout_grid"),
     c("arrange.align_right", "Align objects right", None, None, Modification, "layout_grid"),

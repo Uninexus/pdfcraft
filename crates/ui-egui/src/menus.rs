@@ -160,7 +160,7 @@ const EDIT: &[&str] = &[
     "edit.attach",
     "form.clear",
     "tools.javascripts",
-    "edit.bates_multi",
+    "edit.bates_files",
     SEP,
     "app.preferences",
 ];

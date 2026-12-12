@@ -230,7 +230,6 @@ use tools::stamps_ui;
 use tools::tags_ui;
 use workflows::a11y_ui;
 use workflows::actions_ui;
-use workflows::bates_multi_ui;
 use workflows::combine_grid;
 use workflows::combine_ui;
 use workflows::compare_ui;
@@ -893,10 +892,6 @@ pub struct PdfCraftApp {
     pub white_margins_draft: white_margins_ui::WhiteMarginsDraft,
     pub white_margins_run: Option<white_margins_ui::WhiteMarginsRun>,
     pub(crate) white_margins_jobs: Queue<DocId, Result<pdfcraft_engine::white_margins::WhiteMargins, pdfcraft_engine::EditError>>,
-    /// Edit ▸ Search all PDFs in a folder: the Search panel's Folder scope and its running search.
-    /// Edit ▸ Bates numbering on several files: the running job.
-    pub bates_multi_run: Option<bates_multi_ui::BatesRun>,
-    pub(crate) bates_multi_jobs: Queue<(), bates_multi_ui::BatesOutcome>,
     /// File ▸ Optimize multiple files: the running job.
     pub optimize_batch_run: Option<optimize_batch_ui::OptimizeBatchRun>,
     /// Redact ▸ Redact files in a folder: the running job.

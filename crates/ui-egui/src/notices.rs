@@ -42,7 +42,6 @@ pub enum ProgressKey {
     /// Edit ▸ Search all PDFs in a folder.
     FolderSearch,
     /// Bates numbering on several files.
-    BatesMulti,
     /// Optimize multiple files.
     OptimizeBatch,
     /// Redact files in a folder.
@@ -83,7 +82,6 @@ pub fn title(key: ProgressKey) -> String {
         ProgressKey::Ocr => tl!("Recognizing text").to_owned(),
         ProgressKey::WhiteMargins => tl!("Removing white margins").to_owned(),
         ProgressKey::FolderSearch => tl!("Searching a folder").to_owned(),
-        ProgressKey::BatesMulti => tl!("Numbering files").to_owned(),
         ProgressKey::OptimizeBatch => tl!("Optimizing files").to_owned(),
         ProgressKey::RedactFolder => tl!("Redacting files").to_owned(),
         ProgressKey::Office => tl!("Converting to PDF").to_owned(),
@@ -238,7 +236,6 @@ fn route(app: &mut PdfCraftApp, end: &NoticeEnd) {
         ProgressKey::Flatten => app.cancel_flatten_transparency(),
         ProgressKey::WhiteMargins => app.cancel_white_margins(),
         ProgressKey::FolderSearch => app.cancel_folder_search(),
-        ProgressKey::BatesMulti => app.cancel_bates_multi(),
         ProgressKey::OptimizeBatch => app.cancel_optimize_batch(),
         ProgressKey::RedactFolder => app.cancel_redact_folder(),
         ProgressKey::Office => app.cancel_office(),

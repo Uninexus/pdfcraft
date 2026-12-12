@@ -1,5 +1,5 @@
-//! Bates numbering over several files: the rules the batch tool (`doc_bates_multi`) and the Bates numbering on several
-//! files dialog share. The numbers run on from one file to the next, in the order the files are given.
+//! Bates numbering over several files: the rules of the batch tool (`doc_bates_multi`). The numbers run on from one
+//! file to the next, in the order the files are given.
 
 /// Longest prefix or suffix, in characters.
 pub const MAX_AFFIX_CHARS: usize = 128;
