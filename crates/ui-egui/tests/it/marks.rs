@@ -94,7 +94,7 @@ fn harness_with_files(pdf: Vec<u8>, files: Arc<craft::host::ScriptedFiles>) -> R
     let jobs = Arc::new(ManualJobs::new());
     let uploads = Uploads::default();
     let on = jobs.clone();
-    let h = Harness::builder().with_size(egui::vec2(1400.0, 1500.0)).renderer(uploads.clone()).build_eframe(move |cc| {
+    let h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).renderer(uploads.clone()).build_eframe(move |cc| {
         crate::support::install_runtime(&cc.egui_ctx);
         {
             let mut app = support::test_app(support::host_with(on.clone(), files.clone()));
