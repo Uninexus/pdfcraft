@@ -4,21 +4,24 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::support::AppHarness as _;
-use craft::host::{Picked, ScriptedFiles};
+use craft::host::{ManualJobs, Picked, ScriptedFiles};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use pdfcraft_render::{PageRenderer, RenderRequest, RequestKind};
 use pdfcraft_ui_egui::PdfCraftApp;
 
-fn harness(files: Arc<ScriptedFiles>) -> Harness<'static, PdfCraftApp> {
-    let host = crate::support::host_with_files(files);
-    Harness::builder().with_size(egui::vec2(1200.0, 900.0)).build_eframe(move |cc| {
+/// The app over `files`, with its jobs waiting in the returned queue until the test runs them.
+fn harness(files: Arc<ScriptedFiles>) -> (Harness<'static, PdfCraftApp>, Arc<ManualJobs>) {
+    let jobs = Arc::new(ManualJobs::new());
+    let host = crate::support::host_with(jobs.clone(), files);
+    let h = Harness::builder().with_size(egui::vec2(1200.0, 900.0)).build_eframe(move |cc| {
         crate::support::install_runtime(&cc.egui_ctx);
         let mut app = crate::support::test_app(host);
         app.set_option(&egui::Context::default(), "language", "en").unwrap();
         app
-    })
+    });
+    (h, jobs)
 }
 
 /// The Bates number on each page of `pdf`: the run of digits in the page's text after "CASE-".
@@ -34,8 +37,19 @@ fn numbers(pdf: Vec<u8>) -> Vec<u64> {
         .collect()
 }
 
+/// [`start`], then runs the numbering job to its end.
+fn number(h: &mut Harness<'static, PdfCraftApp>, jobs: &ManualJobs) {
+    start(h);
+    finish(h, jobs);
+}
+
+fn finish(h: &mut Harness<'static, PdfCraftApp>, jobs: &ManualJobs) {
+    jobs.run_all();
+    h.run_steps(4);
+}
+
 /// Opens the dialog, fills its list with `sources` through Browse, types the prefix and presses Number.
-fn number(h: &mut Harness<'static, PdfCraftApp>) {
+fn start(h: &mut Harness<'static, PdfCraftApp>) {
     assert!(h.execute("edit.bates_files"));
     h.run_steps(3);
     let dialog = h.get_by_role_and_label(Role::Dialog, "Add Bates Numbering to Files");
@@ -57,8 +71,8 @@ fn each_copy_continues_the_numbers_of_the_one_before_and_the_originals_stay() {
     let (b_bytes, a_bytes) = (crate::support::fixtures::pdf_pages(2), crate::support::fixtures::pdf_pages(3));
     let files =
         Arc::new(ScriptedFiles::answering([Picked::Paths(vec![b.clone(), a.clone()])]).with_file(&b, b_bytes.clone()).with_file(&a, a_bytes.clone()));
-    let mut h = harness(files.clone());
-    number(&mut h);
+    let (mut h, jobs) = harness(files.clone());
+    number(&mut h, &jobs);
     let first = numbers(files.file(&Path::new("case").join("b_Bates.pdf")).expect("the first file's copy"));
     let second = numbers(files.file(&Path::new("case").join("a_Bates.pdf")).expect("the second file's copy"));
     assert_eq!(first.len(), 2);
@@ -81,8 +95,8 @@ fn a_copy_that_exists_already_means_nothing_is_written() {
             .with_file(&a, crate::support::fixtures::pdf_pages(1))
             .with_file(&taken, b"keep".to_vec()),
     );
-    let mut h = harness(files.clone());
-    number(&mut h);
+    let (mut h, jobs) = harness(files.clone());
+    number(&mut h, &jobs);
     assert!(files.written().is_empty(), "no copy is written when one can't be: {:?}", files.written());
     assert_eq!(files.file(&taken).as_deref(), Some(&b"keep"[..]), "the file there is kept");
     let notice = crate::support::shown_notice(&h).unwrap_or_default();
@@ -98,9 +112,33 @@ fn two_copies_that_would_share_a_name_mean_nothing_is_written() {
             .with_file(&lower, crate::support::fixtures::pdf_pages(1))
             .with_file(&upper, crate::support::fixtures::pdf_pages(1)),
     );
-    let mut h = harness(files.clone());
-    number(&mut h);
+    let (mut h, jobs) = harness(files.clone());
+    number(&mut h, &jobs);
     assert!(files.written().is_empty(), "neither copy is written: {:?}", files.written());
     let notice = crate::support::shown_notice(&h).unwrap_or_default();
     assert!(notice.contains("_Bates.pdf"), "the notice names the shared copy name: {notice}");
+}
+
+/// Numbering runs as a job: the window stays in use, a card shows how far it is, and Cancel on the
+/// card stops the run with nothing written.
+#[test]
+fn a_run_shows_progress_and_cancel_stops_it_with_nothing_written() {
+    let (b, a) = paths();
+    let files = Arc::new(
+        ScriptedFiles::answering([Picked::Paths(vec![b.clone(), a.clone()])])
+            .with_file(&b, crate::support::fixtures::pdf_pages(2))
+            .with_file(&a, crate::support::fixtures::pdf_pages(1)),
+    );
+    let (mut h, jobs) = harness(files.clone());
+    start(&mut h);
+    assert!(h.state().bates_files_run.is_some(), "numbering waits on the job queue");
+    assert!(files.written().is_empty());
+    h.get_by_label_contains("Numbering files… step 1 of 6");
+    h.get_by_label("Cancel").click();
+    h.run_steps(4);
+    finish(&mut h, &jobs);
+    assert!(h.state().bates_files_run.is_none());
+    assert!(files.written().is_empty(), "{:?}", files.written());
+    let notice = crate::support::shown_notice(&h).unwrap_or_default();
+    assert!(notice.contains("cancelled"), "{notice}");
 }

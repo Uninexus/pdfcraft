@@ -279,6 +279,7 @@ impl PdfCraftApp {
             redact_folder_jobs: queue(&host, &wake, "pdfcraft-redact-folder"),
             office_jobs: queue(&host, &wake, "pdfcraft-office"),
             folder_search_jobs: queue(&host, &wake, "pdfcraft-folder-search"),
+            bates_files_jobs: queue(&host, &wake, "pdfcraft-bates-files"),
             export_jobs: queue(&host, &wake, "pdfcraft-export"),
             font_scan: queue(&host, &wake, "pdfcraft-font-scan"),
             print_tasks: print_ui::PrintTasks::new(host.jobs_shared().clone(), wake.clone()),
@@ -490,6 +491,7 @@ impl PdfCraftApp {
             panic_next: None,
             custom_actions: Vec::new(),
             action_run: None,
+            bates_files_run: None,
             pdfa: Default::default(),
             compare_old: None,
             compare_pages: String::new(),
@@ -997,6 +999,7 @@ impl PdfCraftApp {
         self.poll_flatten_transparency();
         self.poll_white_margins(ctx);
         self.poll_folder_search();
+        self.poll_bates_files();
         self.poll_optimize_batch();
         self.poll_redact_folder();
         self.poll_office();
