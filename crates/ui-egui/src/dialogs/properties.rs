@@ -205,7 +205,7 @@ fn custom_row(file_listed: usize, editable: bool, listed: Vec<(String, String)>)
             // from the typed name each pass, so it differs from it only in the pass of the pick.
             let before = props.iter().position(|(key, _)| *key == name);
             let mut selection = before.map_or_else(Selection::default, Selection::single);
-            List::new(tl!("Custom properties").to_string()).select(SelectMode::Single).selection(Bind::bound(&mut selection)).show_items(
+            List::new(tl!("Custom properties").to_string()).select(SelectMode::Single).selection(Bind::bound(&mut selection)).max_rows(8).show_items(
                 ui,
                 &PropRows(props.len()),
                 &mut |&at, icx| {
@@ -264,7 +264,10 @@ impl PdfCraftApp {
         let fields = values.to_fields();
         self.props_session = Some(EditSession::new(values, context));
         let dialog = HostedParamDialog::new(ctx, PROPERTIES_KEY, fields, move |fields| {
-            PropertiesDialog::new(PROPERTIES_KEY, tl!("Document Properties").to_string(), tabs.clone(), Bind::bound(fields)).into_param_dialog()
+            PropertiesDialog::new(PROPERTIES_KEY, tl!("Document Properties").to_string(), tabs.clone(), Bind::bound(fields))
+                .into_param_dialog()
+                // The tabs hold plain rows: the dialog scrolls them above its buttons.
+                .collection_body(false)
         })
         .tab(tab.index())
         .held_ok();
