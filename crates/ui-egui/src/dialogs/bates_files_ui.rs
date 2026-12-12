@@ -293,7 +293,7 @@ impl Run<'_> {
                     cancelled_before_writing()
                 } else {
                     crate::i18n::fmt(
-                        tl!("Bates numbering was cancelled after {n} files. Those are written; the rest were not."),
+                        tl!("Bates numbering was cancelled. Copies already written: {n}. The rest were not written."),
                         &[("n", &done.to_string())],
                     )
                 };
@@ -466,6 +466,26 @@ mod tests {
         let path = Path::new("not-on-disk").join("big.pdf");
         let reason = refusal_for(&app(ScriptedFiles::new().with_file(&path, [0u8; 64])), &path, 63);
         assert!(reason.contains("more than") && reason.contains("big.pdf"), "{reason}");
+    }
+
+    #[test]
+    fn cancel_during_writing_keeps_the_copies_made_and_writes_no_more() {
+        let sources: Vec<PathBuf> = ["a.pdf", "b.pdf", "c.pdf"].iter().map(|n| Path::new("case").join(n)).collect();
+        let page = b"%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF";
+        let files = Arc::new(sources.iter().fold(ScriptedFiles::new(), |files, path| files.with_file(path, page.to_vec())));
+        let count = Arc::new(JobCount::default());
+        // Cancel arrives as the second copy's step starts, after the first copy is on disk.
+        let second_write = sources.len() * 2 + 1;
+        let cancel = count.clone();
+        let wake = Wake::new(move || {
+            if cancel.read().0 == second_write {
+                cancel.cancel();
+            }
+        });
+        let run = Run { files: files.as_ref(), count: &count, wake: &wake, total: sources.len() };
+        let message = run.number_files(&request(sources.clone()), None);
+        assert_eq!(files.written(), vec![Path::new("case").join("a_Bates.pdf")], "{message}");
+        assert!(message.contains("cancelled") && message.contains("already written: 1."), "{message}");
     }
 
     #[test]
