@@ -221,7 +221,9 @@ impl PdfCraftApp {
             grid_offset_y: grid.map(|g| g.offset_y),
             grid_unit: Some(self.grid_unit),
             blank_paper: Some(self.blank_paper.token().to_string()),
+            show_page_boxes: Some(self.show_page_boxes),
             always_default_view: Some(self.always_default_view),
+            show_form_field_reminder: Some(self.show_form_field_reminder),
             highlight_fields: Some(self.highlight_fields),
             identity_email: Some(self.identity_email.clone()),
             login_name: Some(self.session.identity().login_name.clone()),
@@ -242,6 +244,7 @@ impl PdfCraftApp {
             fill_text_size: Some(self.fill_text_size),
             fill_text_color: Some(self.fill_text_color),
             show_page_edge_shadows: Some(self.show_page_edge_shadows),
+            show_rulers: Some(self.show_rulers),
             fill_text_border: Some(self.fill_text_default.width),
             fill_text_border_shape: Some(self.fill_text_default.shape.name().to_string()),
             // Absent is "the text's colour": TOML has no null.
@@ -286,6 +289,7 @@ impl PdfCraftApp {
             self.comment_prefs.font_sizes().map(|(t, size)| serde_json::json!({ "tool": t.command(), "font_size": size })).collect();
         let comment = settings::Comment { comment_styles: json_text(&styles), comment_font_sizes: json_text(&font_sizes) };
         let signature = settings::Signature {
+            pad_coordinates: Some(true),
             signatures: Some({
                 let mut slots = craft::review::ui::signature::SignatureSettings::default();
                 slots.signature = self.signature.clone();
@@ -307,7 +311,8 @@ impl PdfCraftApp {
             javascript: Some(self.session.javascript()),
         };
         // PLAN: assumed app fields `dock`, `rail_side`, `recent_view`, `recent_sort` (chrome-w13, chrome-w16)
-        let dock = settings::Dock { dock: json_text(&*self.dock), rail_side: name_of(&self.rail_side) };
+        let dock =
+            settings::Dock { dock: json_text(&*self.dock), rail_side: name_of(&self.rail_side), rail_controls_top: Some(self.rail_controls_top) };
         let recent = settings::Recent {
             recent: json_text(&self.recent.iter().take(self.recent_limit).collect::<Vec<_>>()),
             recent_limit: u32::try_from(self.recent_limit).ok(),
@@ -353,6 +358,9 @@ impl PdfCraftApp {
         if let Some(mut workspace) = parsed(&s.dock).and_then(|v| serde_json::from_value(v).ok()) {
             crate::panels::side_panels::fit_saved(&mut workspace, self.rail_side);
             std::sync::Arc::make_mut(&mut self.dock).replace(workspace);
+        }
+        if let Some(top) = s.rail_controls_top {
+            self.rail_controls_top = top;
         }
     }
 
@@ -598,6 +606,7 @@ impl PdfCraftApp {
     }
 
     /// Switches for reopening, window chrome and file watching.
+    #[allow(clippy::cognitive_complexity)]
     fn apply_behavior(&mut self, b: &settings::Behavior) {
         if let Some(show) = b.default_page_gaps {
             self.view_defaults.page_gaps = show;
@@ -613,8 +622,14 @@ impl PdfCraftApp {
         if let Some(paper) = b.blank_paper.as_deref().and_then(crate::paper::Paper::from_token) {
             self.blank_paper = paper;
         }
+        if let Some(on) = b.show_page_boxes {
+            self.show_page_boxes = on;
+        }
         if let Some(on) = b.always_default_view {
             self.always_default_view = on;
+        }
+        if let Some(show) = b.show_form_field_reminder {
+            self.show_form_field_reminder = show;
         }
         if let Some(on) = b.highlight_fields {
             self.highlight_fields = on;
@@ -673,6 +688,9 @@ impl PdfCraftApp {
         }
         if let Some(show) = b.show_page_edge_shadows {
             self.show_page_edge_shadows = show;
+        }
+        if let Some(show) = b.show_rulers {
+            self.show_rulers = show;
         }
         if let Some(width) = b.fill_text_border.and_then(fill_sign::valid_text_border) {
             self.fill_text_default.width = width;
@@ -807,9 +825,9 @@ impl PdfCraftApp {
 
     /// Saved signatures, stamps, actions and trusted certificates.
     fn apply_signature(&mut self, s: &settings::Signature) {
-        if let Some(slots) = &s.signatures {
-            self.signature = slots.signature.clone();
-            self.initials = slots.initials.clone();
+        if let Some(slots) = s.restored_slots() {
+            self.signature = slots.signature;
+            self.initials = slots.initials;
         }
         // An unreadable choice (a damaged image) falls back to the name.
         self.sign_graphic = s.sign_graphic.clone().unwrap_or_default();

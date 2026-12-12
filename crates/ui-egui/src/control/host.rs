@@ -80,7 +80,7 @@ impl crate::PdfCraftApp {
                 "page_gaps": v.view.page_gaps,
                 "show_guides": v.show_guides,
                 "show_grid": v.show_grid,
-                "show_rulers": v.show_rulers,
+                "show_rulers": self.show_rulers,
                 "guides": self.session.guides(v.id, None).map(|g| g.len()).unwrap_or(0),
                 "organize": v.organize,
                 "grid_zoom": self.organize_zoom,
@@ -98,6 +98,7 @@ impl crate::PdfCraftApp {
                 }),
                 "viewport": [v.viewport_rect().min.x, v.viewport_rect().min.y, v.viewport_rect().max.x, v.viewport_rect().max.y],
                 "find_open": v.find.is_some(),
+                "rulers": self.show_rulers,
                 "page_errors": v.page_errors().iter().map(|(p, e)| json!({ "page": p + 1, "error": e })).collect::<Vec<_>>(),
                 // Pages cut at the renderer's limits (#623), 1-based.
                 "cut_pages": v.cut_pages().iter().map(|p| p + 1).collect::<Vec<_>>(),
@@ -145,6 +146,7 @@ impl crate::PdfCraftApp {
             "home": self.active.is_none(),
             "mode": format!("{:?}", self.mode),
             "default_mode": self.default_mode,
+            "show_form_field_reminder": self.show_form_field_reminder,
             "hotbar": { "tools": self.hotbar.tools },
             "comment_tool_pinned": self.comment_prefs.pinned,
             // Home's pinned folders, in order, and whether each is folded down to its heading.
@@ -152,6 +154,7 @@ impl crate::PdfCraftApp {
             "left_panel": if self.left_open() { json!(format!("{:?}", self.left)) } else { Value::Null },
             "tools_side": dock["tools_side"].clone(),
             "rail_side": dock["rail_side"].clone(),
+            "rail_controls": dock["rail_controls"].clone(),
             "right_panel": self.right().map(|r| format!("{r:?}")),
             "hidden_interface": self.hidden_interface().to_json(),
             // The top host dialog's key, else the inline window that is open.
@@ -186,11 +189,13 @@ impl crate::PdfCraftApp {
             "blank_paper": self.blank_paper.token(),
             "compare_ignore": json!({ "case": self.compare_ignore_case, "punctuation": self.compare_ignore_punctuation }),
             "print_readiness": json!({ "ink_limit": self.readiness_options.ink_limit, "min_bleed_mm": self.readiness_options.min_bleed_mm, "min_ppi": self.readiness_options.min_ppi }),
+            "rulers": self.show_rulers,
             "language": self.language,
             "notice": notice,
             "progress": progress,
             "password_prompt": self.password_prompt.is_some(),
             "close_prompt": self.close_guard.is_some(),
+            "agents": self.agents_ui_state(),
         })
     }
 

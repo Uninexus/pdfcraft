@@ -14,6 +14,7 @@ fn listing(name: &str, page: usize, rect: [f64; 4]) -> SignatureInfo {
         field: name.into(),
         changes_checked: false,
         signed: false,
+        read_only: false,
         page: Some(page),
         rect: Some(rect),
         visible: true,

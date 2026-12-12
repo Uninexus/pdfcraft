@@ -162,7 +162,11 @@ const ALL_GROUPS: &[ToolGroup] = &[
                             "arrange.center_page_vertical",
                         ],
                     ),
-                    menu_item("Bates numbering", "hash", &["edit.bates", "edit.bates_multi", "edit.bates_remove", "edit.bates_remove_pages"]),
+                    menu_item(
+                        "Bates numbering",
+                        "hash",
+                        &["edit.bates", "edit.bates_files", "edit.bates_multi", "edit.bates_remove", "edit.bates_remove_pages"],
+                    ),
                     menu_item("Background", "palette", &["edit.background", "edit.background.update", "edit.background.remove"]),
                     item("Attach file", "paperclip", "edit.attach", Ready),
                 ],
@@ -248,6 +252,7 @@ const ALL_GROUPS: &[ToolGroup] = &[
                     item("Strikethrough", "text_strikethrough", "comment.strikeout", Ready),
                     item("Squiggly underline", "spline", "comment.squiggly", Ready),
                     item("Text box", "type", "comment.freetext", Ready),
+                    item("Attach file", "paperclip", "comment.attach", Ready),
                 ],
             },
             ToolSection {

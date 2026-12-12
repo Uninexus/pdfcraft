@@ -88,6 +88,7 @@ const TITLES: &[&str] = &[
     "Page navigation",
     "Page display",
     "Guides",
+    "Show/Hide",
     "Side panels",
     "Display theme",
     "Tools",
@@ -177,11 +178,20 @@ const DISPLAY: &[&str] = &[
     "view.fit_one_page",
 ];
 const GUIDES: &[&str] = &["view.show_guides", "view.clear_guides"];
-const GRID: &[&str] = &["view.show_rulers", "view.show_grid"];
+const GRID: &[&str] = &["view.show_grid"];
 const THEMES: &[&str] = &["view.theme.system", "view.theme.light", "view.theme.dark"];
+const SHOW_HIDE: &[&str] = &["view.rulers"];
 const PANES: &[&str] = &["view.side_panel", "view.tools_pane", "view.split"];
 const PANE_COMMANDS: &[&str] = &["comment.list", "form.fields", "ui.dock.reset"];
-const MODES: &[&str] = &["view.full_screen", "view.read_mode", "view.caret_browsing", crate::viewer_prefs::TOGGLE, SEP, "view.model3d"];
+const MODES: &[&str] = &[
+    "view.full_screen",
+    "view.full_screen_with_menu_bar",
+    "view.read_mode",
+    "view.caret_browsing",
+    crate::viewer_prefs::TOGGLE,
+    SEP,
+    "view.model3d",
+];
 const PAGES: &[&str] = &[
     "page.organize",
     SEP,
@@ -424,6 +434,7 @@ impl PdfCraftApp {
             Node::submenu(tl!("Page navigation"), list(NAVIGATION, &mut used)),
             Node::submenu(tl!("Page display"), list(DISPLAY, &mut used)),
             Node::submenu(tl!("Guides"), list(GUIDES, &mut used)),
+            Node::submenu(tl!("Show/Hide"), list(SHOW_HIDE, &mut used)),
         ];
         view.extend(list(GRID, &mut used));
         view.push(Node::Separator);

@@ -38,7 +38,7 @@ use fdf::{MAX_FDF_BYTES, MAX_FDF_OBJECTS};
 pub use fdf::{export_fdf, export_fdf_comments};
 #[cfg(test)]
 use xfdf::{LOCKED, find_by_name};
-pub use xfdf::{Outline, comment_count, comment_outlines, comments_bounds, export_xfdf, export_xfdf_comments, import_comments};
+pub use xfdf::{Outline, comment_count, comment_outlines, comment_pages, comments_bounds, export_xfdf, export_xfdf_comments, import_comments};
 use xfdf::{apply_values, import_xfdf};
 
 #[cfg(test)]
@@ -219,7 +219,14 @@ pub fn data_values(bytes: &[u8]) -> Result<Vec<(String, Vec<String>)>, DataError
 /// that starts with `=`, `+`, `-` or `@` (after any leading whitespace) as a formula. Such a cell
 /// is written with a leading `'`, which keeps it text; a plain number such as `-12.5` is not.
 pub fn merge_csv(files: &[Vec<(String, Vec<String>)>]) -> String {
-    merge_csv_table(&merge_columns(files), files)
+    merge_csv_with_columns(files).0
+}
+
+/// Merge to CSV and report the number of distinct fields used to write the header. It has no size
+/// cap: see [`merge_csv_limited`] for files that may be hostile.
+pub fn merge_csv_with_columns(files: &[Vec<(String, Vec<String>)>]) -> (String, usize) {
+    let columns = merge_columns(files);
+    (merge_csv_table(&columns, files), columns.len())
 }
 
 /// The most cells (columns times rows, empty ones included) Merge Data Files writes. Every file

@@ -204,6 +204,107 @@ impl ChangeKinds {
     }
 }
 
+/// Merge word boxes into rectangles, keeping each rectangle on a single page. Rectangles are
+/// never merged across a page boundary, so a change that spans pages keeps one rectangle per
+/// page instead of attaching later-page rectangles to the first page.
+fn rects_for_words(words: &[pdfcraft_compare::Word]) -> (Vec<[f64; 4]>, Vec<usize>) {
+    let mut out: Vec<[f64; 4]> = Vec::new();
+    let mut pages: Vec<usize> = Vec::new();
+    for w in words {
+        let r = w.rect;
+        if let Some(last) = out.last_mut() {
+            let last_page = pages.last().copied().unwrap_or(w.page);
+            if last_page == w.page
+                && (last[1] - r[1]).abs() < (r[3] - r[1]).max(1.0) * 0.5
+                && r[0] - last[2] < (r[3] - r[1]).max(4.0) * 2.0
+                && r[0] >= last[0] - 1.0
+            {
+                last[0] = last[0].min(r[0]);
+                last[1] = last[1].min(r[1]);
+                last[2] = last[2].max(r[2]);
+                last[3] = last[3].max(r[3]);
+                continue;
+            }
+        }
+        out.push(r);
+        pages.push(w.page);
+    }
+    (out, pages)
+}
+
+fn rects_overlap(a: [f64; 4], b: [f64; 4]) -> bool {
+    a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
+}
+
+/// The first run of `text`'s words at or after `from` that reads as `text` and, for a change
+/// with a position, sits where the change was found: on its page and inside its rectangles (or
+/// its anchor). `None` when the document holds no such run.
+fn find_run(words: &[pdfcraft_compare::Word], text: &str, from: usize, page: usize, rects: &[[f64; 4]], near: Option<[f64; 4]>) -> Option<usize> {
+    let wanted: Vec<&str> = text.split_whitespace().collect();
+    let count = wanted.len();
+    if count == 0 || count > words.len() || from > words.len() - count {
+        return None;
+    }
+    let positional = !rects.is_empty() || near.is_some();
+    (from..=words.len() - count).find(|&start| {
+        let run = &words[start..start + count];
+        run.iter().zip(&wanted).all(|(word, text)| word.text == *text)
+            && run[0].page == page
+            && (!positional
+                || if rects.is_empty() {
+                    near.is_some_and(|anchor| rects_overlap(run[0].rect, anchor))
+                } else {
+                    run.iter().all(|word| rects.iter().any(|rect| rects_overlap(word.rect, *rect)))
+                })
+    })
+}
+
+/// The words of `doc` a comparison of the pages `sel` (0-based; empty: every page) reads: its
+/// own text on those pages and what was recognized on its scanned ones.
+fn compared_words(doc: &crate::Document, sel: &[usize], found: &[crate::ocr::OcrPage]) -> Vec<pdfcraft_compare::Word> {
+    let mut words = with_scan_words(doc.words_on_pages(sel), found);
+    if !sel.is_empty() {
+        words.retain(|w| sel.contains(&w.page));
+    }
+    words
+}
+
+/// The visual differences of each (old page, new page) pair, rendered at `dpi`.
+fn visual_of_pairs(a: &crate::Document, b: &crate::Document, dpi: f32, pairs: impl Iterator<Item = (usize, usize)>) -> Vec<VisualPair> {
+    let renderer = |d: &crate::Document| {
+        pdfcraft_render::PageRenderer::new(
+            d.bytes.clone(),
+            pdfcraft_render::RenderConfig { password: d.password.as_deref().map(Arc::from), ..Default::default() },
+        )
+    };
+    let (mut ra, mut rb) = (renderer(a), renderer(b));
+    let scale = dpi.clamp(18.0, 150.0) / 72.0;
+    let mut out = Vec::new();
+    for (old_page, page) in pairs {
+        let (Some(info), Some(old_info)) = (b.info.pages.get(page), a.info.pages.get(old_page)) else { continue };
+        let x = ra.render(pdfcraft_render::RenderRequest { page: old_page, scale, ..Default::default() });
+        let y = rb.render(pdfcraft_render::RenderRequest { page, scale, ..Default::default() });
+        if x.error.is_some() || y.error.is_some() {
+            continue;
+        }
+        let s = y.width as f32 / info.width.max(1e-3);
+        let old_s = x.width as f32 / old_info.width.max(1e-3);
+        // The older rendering was sampled at the same relative position.
+        let (kx, ky) = (x.width as f32 / y.width.max(1) as f32, x.height as f32 / y.height.max(1) as f32);
+        let user = |page: &pdfcraft_render::PageInfo, s: f32, [x0, y0, x1, y1]: [f32; 4]| {
+            let p = page.view_to_user(x0 / s, y0 / s);
+            let q = page.view_to_user(x1 / s, y1 / s);
+            [p[0].min(q[0]) as f64, p[1].min(q[1]) as f64, p[0].max(q[0]) as f64, p[1].max(q[1]) as f64]
+        };
+        for r in pdfcraft_compare::visual_regions((&y.rgba, y.width, y.height), (&x.rgba, x.width, x.height), 24) {
+            let r = r.map(|v| v as f32);
+            let on_old = [r[0] * kx, r[1] * ky, r[2] * kx, r[3] * ky];
+            out.push((old_page, page, user(info, s, r), user(old_info, old_s, on_old)));
+        }
+    }
+    out
+}
+
 impl crate::Document {
     /// Standards ▸ Verify PDF/A: the rules the document breaks for `level`.
     pub fn pdfa_verify(&self, level: pdfcraft_preflight::Level) -> Vec<pdfcraft_preflight::Issue> {
@@ -236,10 +337,19 @@ impl crate::Document {
 
     /// Every word of the document in reading order, with page and box.
     pub fn words(&self) -> Vec<pdfcraft_compare::Word> {
+        self.words_on_pages(&[])
+    }
+
+    /// [`Self::words`] of the 0-based `pages` only (every page when empty): pages not
+    /// selected are skipped before any text is extracted from them.
+    pub fn words_on_pages(&self, pages: &[usize]) -> Vec<pdfcraft_compare::Word> {
         let config = pdfcraft_render::RenderConfig { password: self.password.as_deref().map(Arc::from), ..Default::default() };
         let mut r = pdfcraft_render::PageRenderer::new(self.bytes.clone(), config);
         let mut out = Vec::new();
         for (page, info) in self.info.pages.iter().enumerate() {
+            if !pages.is_empty() && !pages.contains(&page) {
+                continue;
+            }
             let res = r.render(pdfcraft_render::RenderRequest { page, kind: pdfcraft_render::RequestKind::Text, scale: 1.0, ..Default::default() });
             if let Some(t) = res.text {
                 out.extend(crate::js::page_words(&t, info).into_iter().map(|(text, rect)| pdfcraft_compare::Word { text, page, rect }));
@@ -253,7 +363,13 @@ impl Session {
     /// Compare files: the text differences from document `old` to document `new`. The result
     /// carries both documents' text, so both must allow copying it.
     pub fn compare(&self, old: DocId, new: DocId) -> Result<Comparison, EditError> {
-        self.compare_in(old, new, None, None)
+        self.compare_pages(old, new, &[])
+    }
+
+    /// [`Session::compare`], restricted to the 0-based `pages` (every page when empty):
+    /// words on other pages take no part in the diff.
+    pub fn compare_pages(&self, old: DocId, new: DocId, pages: &[usize]) -> Result<Comparison, EditError> {
+        self.compare_selected(old, new, (pages, pages), WordOptions::default(), &ScanText::default())
     }
 
     /// [`Session::compare`] of only the pages in `old_range` of `old` and `new_range` of `new`
@@ -300,47 +416,92 @@ impl Session {
         options: WordOptions,
         scans: &ScanText,
     ) -> Result<Comparison, EditError> {
+        let (old_pages, new_pages) = self.range_pages(old, new, old_range, new_range)?;
+        self.compare_selected(old, new, (&old_pages, &new_pages), options, scans)
+    }
+
+    /// The 0-based pages each range names (empty, meaning every page, without a range).
+    fn range_pages(
+        &self,
+        old: DocId,
+        new: DocId,
+        old_range: Option<PageRange>,
+        new_range: Option<PageRange>,
+    ) -> Result<(Vec<usize>, Vec<usize>), EditError> {
         let a = self.get(old).ok_or(EditError::NoDocument)?;
         let b = self.get(new).ok_or(EditError::NoDocument)?;
-        let old_pages = old_range.map(|r| r.resolve(a.info.pages.len())).transpose()?;
-        let new_pages = new_range.map(|r| r.resolve(b.info.pages.len())).transpose()?;
+        let list = |range: Option<PageRange>, count: usize| -> Result<Vec<usize>, EditError> {
+            Ok(range.map(|r| r.resolve(count)).transpose()?.map(Iterator::collect).unwrap_or_default())
+        };
+        Ok((list(old_range, a.info.pages.len())?, list(new_range, b.info.pages.len())?))
+    }
+
+    /// The text comparison of the selected pages of each document (0-based; empty: every page).
+    fn compare_selected(
+        &self,
+        old: DocId,
+        new: DocId,
+        (old_sel, new_sel): (&[usize], &[usize]),
+        options: WordOptions,
+        scans: &ScanText,
+    ) -> Result<Comparison, EditError> {
+        let a = self.get(old).ok_or(EditError::NoDocument)?;
+        let b = self.get(new).ok_or(EditError::NoDocument)?;
         a.check_copying()?;
         b.check_copying()?;
-        let within = |mut words: Vec<pdfcraft_compare::Word>, pages: Option<std::ops::Range<usize>>| {
-            if let Some(p) = pages {
-                words.retain(|w| p.contains(&w.page));
-            }
-            words
-        };
-        let (old_words, new_words) = (with_scan_words(a.words(), &scans.old), with_scan_words(b.words(), &scans.new));
-        let (old_words, new_words) = (within(old_words, old_pages.clone()), within(new_words, new_pages.clone()));
+        let (old_words, new_words) = (compared_words(a, old_sel, &scans.old), compared_words(b, new_sel, &scans.new));
         let mut c = pdfcraft_compare::compare_options(&old_words, &new_words, options);
-        // A range without words has no neighbour to place a change by: put it on the range's
-        // first page rather than page 1.
-        for (words, pages, side) in [(&old_words, &old_pages, 0), (&new_words, &new_pages, 1)] {
-            if let (true, Some(p)) = (words.is_empty(), pages) {
+        // A selection without words has no neighbour to place a change by: put it on the
+        // selection's first page rather than page 1.
+        for (words, sel, side) in [(&old_words, old_sel, 0), (&new_words, new_sel, 1)] {
+            if let (true, Some(&first)) = (words.is_empty(), sel.first()) {
                 for ch in &mut c.changes {
                     let s = if side == 0 { &mut ch.old } else { &mut ch.new };
-                    (s.page, s.last_page) = (p.start, p.start);
+                    (s.page, s.last_page) = (first, first);
+                }
+            }
+        }
+        // With different pages selected in each file, a page number of one says nothing about the
+        // other: the changes keep the anchors the comparison gave them.
+        let new_pages = b.info.pages.len();
+        for ch in c.changes.iter_mut().filter(|_| old_sel == new_sel) {
+            // A deletion keeps the newer document's own anchor when it has one. Otherwise it goes
+            // on the old page when the newer document has that page, or else on the newer
+            // document's last page, at its top left.
+            if ch.new.rects.is_empty() && ch.new.near.is_none() {
+                let wanted = if new_words.is_empty() && !new_sel.is_empty() { ch.new.page } else { ch.old.page };
+                let page = wanted.min(new_pages.saturating_sub(1));
+                ch.new.page = page;
+                ch.new.near = if ch.old.page == page { ch.old.rects.first().copied() } else { None };
+                if ch.new.near.is_none() {
+                    ch.new.near = b.info.pages.get(page).map(|info| info.crop.map(f64::from));
+                }
+            }
+            if ch.old.rects.is_empty() {
+                ch.old.page = ch.new.page;
+                if ch.old.near.is_none() {
+                    ch.old.near = ch.new.rects.first().copied();
                 }
             }
         }
         Ok(c)
     }
 
-    /// [`Session::compare`], keeping the changes on `pages` of `new` (0-based; empty: every page).
-    pub fn compare_pages(&self, old: DocId, new: DocId, pages: &[usize]) -> Result<Comparison, EditError> {
-        let mut c = self.compare(old, new)?;
-        if !pages.is_empty() {
-            c.changes.retain(|ch| pages.iter().any(|page| (ch.new.page..=ch.new.last_page).contains(page)));
-        }
-        Ok(c)
+    /// Visual compare: regions where page n of `new` looks different from page n of `old`
+    /// (rendered at `dpi`), as (page, user-space box in `new`). Every shared page is
+    /// compared.
+    pub fn compare_visual(&self, old: DocId, new: DocId, dpi: f32) -> Result<Vec<(usize, [f64; 4])>, EditError> {
+        self.compare_visual_on_pages(old, new, dpi, &[])
     }
 
-    /// Visual compare: regions where page n of `new` looks different from page n of `old`
-    /// (rendered at `dpi`), as (page, user-space box in `new`).
-    pub fn compare_visual(&self, old: DocId, new: DocId, dpi: f32) -> Result<Vec<(usize, [f64; 4])>, EditError> {
-        Ok(self.compare_visual_in(old, new, dpi, None, None)?.into_iter().map(|(_, page, rect)| (page, rect)).collect())
+    /// [`Session::compare_visual`] of the 0-based `pages` only (every shared page when
+    /// empty): pages not selected are skipped before any of them is rendered.
+    pub fn compare_visual_on_pages(&self, old: DocId, new: DocId, dpi: f32, pages: &[usize]) -> Result<Vec<(usize, [f64; 4])>, EditError> {
+        let a = self.get(old).ok_or(EditError::NoDocument)?;
+        let b = self.get(new).ok_or(EditError::NoDocument)?;
+        let shared = a.info.pages.len().min(b.info.pages.len());
+        let pairs = (0..shared).filter(|p| pages.is_empty() || pages.contains(p)).map(|p| (p, p));
+        Ok(visual_of_pairs(a, b, dpi, pairs).into_iter().map(|(_, page, rect, _)| (page, rect)).collect())
     }
 
     /// [`Session::compare_visual`] of page ranges: the pages of the ranges are paired by position
@@ -381,38 +542,7 @@ impl Session {
         };
         let old_pages = pages_of(old_range, new_range, a.info.pages.len())?;
         let new_pages = pages_of(new_range, old_range, b.info.pages.len())?;
-        let renderer = |d: &crate::Document| {
-            pdfcraft_render::PageRenderer::new(
-                d.bytes.clone(),
-                pdfcraft_render::RenderConfig { password: d.password.as_deref().map(Arc::from), ..Default::default() },
-            )
-        };
-        let (mut ra, mut rb) = (renderer(a), renderer(b));
-        let scale = dpi.clamp(18.0, 150.0) / 72.0;
-        let mut out = Vec::new();
-        for (old_page, page) in old_pages.zip(new_pages) {
-            let (Some(info), Some(old_info)) = (b.info.pages.get(page), a.info.pages.get(old_page)) else { continue };
-            let x = ra.render(pdfcraft_render::RenderRequest { page: old_page, scale, ..Default::default() });
-            let y = rb.render(pdfcraft_render::RenderRequest { page, scale, ..Default::default() });
-            if x.error.is_some() || y.error.is_some() {
-                continue;
-            }
-            let s = y.width as f32 / info.width.max(1e-3);
-            let old_s = x.width as f32 / old_info.width.max(1e-3);
-            // The older rendering was sampled at the same relative position.
-            let (kx, ky) = (x.width as f32 / y.width.max(1) as f32, x.height as f32 / y.height.max(1) as f32);
-            let user = |page: &pdfcraft_render::PageInfo, s: f32, [x0, y0, x1, y1]: [f32; 4]| {
-                let p = page.view_to_user(x0 / s, y0 / s);
-                let q = page.view_to_user(x1 / s, y1 / s);
-                [p[0].min(q[0]) as f64, p[1].min(q[1]) as f64, p[0].max(q[0]) as f64, p[1].max(q[1]) as f64]
-            };
-            for r in pdfcraft_compare::visual_regions((&y.rgba, y.width, y.height), (&x.rgba, x.width, x.height), 24) {
-                let r = r.map(|v| v as f32);
-                let on_old = [r[0] * kx, r[1] * ky, r[2] * kx, r[3] * ky];
-                out.push((old_page, page, user(info, s, r), user(old_info, old_s, on_old)));
-            }
-        }
-        Ok(out)
+        Ok(visual_of_pairs(a, b, dpi, old_pages.zip(new_pages)))
     }
 
     /// [`Session::compare_visual_in`] telling which regions are comment annotation changes: a
@@ -607,7 +737,7 @@ impl Session {
     /// [`Session::mark_differences`] of the changes on `pages` ([`Session::compare_pages`]).
     pub fn mark_differences_of(&mut self, old: DocId, new: DocId, pages: &[usize]) -> Result<usize, EditError> {
         let c = self.compare_pages(old, new, pages)?;
-        self.mark_comparison(new, &c)
+        self.mark_comparison(old, new, &c, (pages, pages), &ScanText::default())
     }
 
     /// [`Session::mark_differences`] of [`Session::compare_in`]: only the changes between the
@@ -664,11 +794,31 @@ impl Session {
         if kinds.is_empty() {
             return Err(ChangeKinds::empty_error());
         }
-        let c = kinds.filter(self.compare_in_scans(old, new, old_range, new_range, options, scans)?);
-        self.mark_comparison(new, &c)
+        let (old_sel, new_sel) = self.range_pages(old, new, old_range, new_range)?;
+        let c = kinds.filter(self.compare_selected(old, new, (&old_sel, &new_sel), options, scans)?);
+        self.mark_comparison(old, new, &c, (&old_sel, &new_sel), scans)
     }
 
-    fn mark_comparison(&mut self, new: DocId, c: &Comparison) -> Result<usize, EditError> {
+    /// The comments for the changes `c` of the selected pages of each document.
+    fn mark_comparison(
+        &mut self,
+        old: DocId,
+        new: DocId,
+        c: &Comparison,
+        (old_sel, new_sel): (&[usize], &[usize]),
+        scans: &ScanText,
+    ) -> Result<usize, EditError> {
+        let old_words = compared_words(self.get(old).ok_or(EditError::NoDocument)?, old_sel, &scans.old);
+        let new_words = compared_words(self.get(new).ok_or(EditError::NoDocument)?, new_sel, &scans.new);
+        let new_page_crops: Vec<Option<[f64; 4]>> =
+            self.get(new).map(|d| d.info.pages.iter().map(|info| Some(info.crop.map(f64::from))).collect()).unwrap_or_default();
+        let new_pages = new_page_crops.len();
+        // `compare` groups consecutive edits into one `Change`, and a change's new-side
+        // words are a contiguous run of `new_words` with unchanged words between changes.
+        // Track where the next run may start instead of counting only changed words, so
+        // unchanged words before a change are not mistaken for its words.
+        let mut new_search_from = 0usize;
+        let mut old_search_from = 0usize;
         let mut edits = Vec::new();
         for ch in &c.changes {
             let color = colour(ch.kind);
@@ -677,18 +827,121 @@ impl Session {
                 Kind::Inserted => format!("Inserted: \"{}\"", ch.new.text),
                 Kind::Deleted => format!("Deleted: \"{}\"", ch.old.text),
             };
-            let shape = if ch.new.rects.is_empty() {
-                let Some(r) = ch.new.near else { continue };
-                Shape::Note { at: [r[0], r[3]], icon: NoteIcon::Note }
-            } else {
-                Shape::TextMarkup {
-                    kind: Markup::Highlight,
-                    quads: ch.new.rects.iter().map(|r| [r[0], r[3], r[2], r[3], r[0], r[1], r[2], r[1]]).collect(),
+            // `compare` groups consecutive edits into one `Change`, and a change's new-side
+            // words are a contiguous run of `new_words` with unchanged words between changes:
+            // search on from the previous change's end first, then from the start.
+            let new_slice = match find_run(&new_words, &ch.new.text, new_search_from, ch.new.page, &ch.new.rects, ch.new.near)
+                .or_else(|| find_run(&new_words, &ch.new.text, 0, ch.new.page, &ch.new.rects, ch.new.near))
+            {
+                Some(start) => {
+                    let count = ch.new.text.split_whitespace().count();
+                    new_search_from = (start + count).min(new_words.len());
+                    &new_words[start..start + count]
                 }
+                // The change's words aren't in the document as words (spacing, ligatures): the
+                // rectangles the diff found are used as they are.
+                None => &new_words[0..0],
             };
-            let mut style = crate::Style::default_for(&shape);
-            style.color = color;
-            edits.push(Edit::AddAnnotation(NewAnnotation { page: ch.new.page, shape, style, contents, author: "Compare".into() }));
+
+            let old_word_count = ch.old.text.split_whitespace().count();
+            let mut old_slice = None;
+            if old_word_count > 0 && old_word_count <= old_words.len() {
+                let found = find_run(&old_words, &ch.old.text, old_search_from, ch.old.page, &ch.old.rects, ch.old.near)
+                    .or_else(|| find_run(&old_words, &ch.old.text, 0, ch.old.page, &ch.old.rects, ch.old.near));
+                if let Some(start) = found {
+                    old_search_from = (start + old_word_count).min(old_words.len());
+                    if ch.kind == Kind::Deleted {
+                        old_slice = Some(&old_words[start..start + old_word_count]);
+                    }
+                }
+            }
+
+            // With different pages selected in each file, an old page number says nothing about
+            // the newer document: the note goes where the comparison placed the change (below).
+            if ch.kind == Kind::Deleted && old_sel == new_sel {
+                if let Some(slice) = old_slice {
+                    let mut pages_in_order: Vec<usize> = Vec::new();
+                    for w in slice {
+                        if !pages_in_order.contains(&w.page) {
+                            pages_in_order.push(w.page);
+                        }
+                    }
+                    for page in pages_in_order {
+                        let first_rect = slice.iter().filter(|w| w.page == page).map(|w| w.rect).next();
+                        let target_page = if page < new_pages { page } else { new_pages.saturating_sub(1) };
+                        let near = if page == target_page { first_rect } else { None };
+                        let near = near.or_else(|| new_page_crops.get(target_page).copied().flatten());
+                        let Some(r) = near else { continue };
+                        let shape = Shape::Note { at: [r[0], r[3]], icon: NoteIcon::Note };
+                        let mut style = crate::Style::default_for(&shape);
+                        style.color = color;
+                        edits.push(Edit::AddAnnotation(NewAnnotation {
+                            page: target_page,
+                            shape,
+                            style,
+                            contents: contents.clone(),
+                            author: "Compare".into(),
+                        }));
+                    }
+                    continue;
+                }
+
+                let mut pages_in_order: Vec<usize> =
+                    if ch.old.page <= ch.old.last_page { (ch.old.page..=ch.old.last_page).collect() } else { vec![ch.old.page] };
+                pages_in_order.retain(|p| old_sel.is_empty() || old_sel.contains(p));
+                pages_in_order.sort();
+                pages_in_order.dedup();
+                if pages_in_order.is_empty() {
+                    pages_in_order.push(ch.old.page);
+                }
+                for page in pages_in_order {
+                    let target_page = if page < new_pages { page } else { new_pages.saturating_sub(1) };
+                    let first_rect = if page == target_page { new_words.iter().find(|w| w.page == target_page).map(|w| w.rect) } else { None };
+                    let near = first_rect.or_else(|| new_page_crops.get(target_page).copied().flatten());
+                    let Some(r) = near else { continue };
+                    let shape = Shape::Note { at: [r[0], r[3]], icon: NoteIcon::Note };
+                    let mut style = crate::Style::default_for(&shape);
+                    style.color = color;
+                    edits.push(Edit::AddAnnotation(NewAnnotation {
+                        page: target_page,
+                        shape,
+                        style,
+                        contents: contents.clone(),
+                        author: "Compare".into(),
+                    }));
+                }
+                continue;
+            }
+            if ch.new.rects.is_empty() {
+                let Some(r) = ch.new.near else { continue };
+                let shape = Shape::Note { at: [r[0], r[3]], icon: NoteIcon::Note };
+                let mut style = crate::Style::default_for(&shape);
+                style.color = color;
+                edits.push(Edit::AddAnnotation(NewAnnotation { page: ch.new.page, shape, style, contents, author: "Compare".into() }));
+                continue;
+            }
+            // A change can span several pages, and its rectangles keep their own pages. Re-derive
+            // the rectangles from the change's words so later-page rectangles are not attached to
+            // the first page or lost.
+            let (rects, rect_pages) = rects_for_words(new_slice);
+            let (rects, rect_pages) =
+                if rects.is_empty() { (ch.new.rects.clone(), vec![ch.new.page; ch.new.rects.len()]) } else { (rects, rect_pages) };
+            let mut pages_in_order: Vec<usize> = Vec::new();
+            for page in &rect_pages {
+                if !pages_in_order.contains(page) {
+                    pages_in_order.push(*page);
+                }
+            }
+            for page in pages_in_order {
+                let rects: Vec<[f64; 4]> = rects.iter().zip(&rect_pages).filter(|(_, p)| **p == page).map(|(r, _)| *r).collect();
+                let shape = Shape::TextMarkup {
+                    kind: Markup::Highlight,
+                    quads: rects.iter().map(|r| [r[0], r[3], r[2], r[3], r[0], r[1], r[2], r[1]]).collect(),
+                };
+                let mut style = crate::Style::default_for(&shape);
+                style.color = color;
+                edits.push(Edit::AddAnnotation(NewAnnotation { page, shape, style, contents: contents.clone(), author: "Compare".into() }));
+            }
         }
         let n = edits.len();
         if n > 0 {
@@ -928,5 +1181,56 @@ impl crate::Document {
             OfficeFormat::Markdown => pdfcraft_export::markdown(&pages).into_bytes(),
         };
         OfficeExport { bytes, truncated_pages }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mark_differences_marks_each_occurrence() {
+        let build = |second: &str| -> Vec<u8> {
+            let first_text = "Rate 950";
+            let second_text = second;
+            let c1 = format!("BT /F1 12 Tf 100 700 Td ({first_text}) Tj ET");
+            let c2 = format!("BT /F1 12 Tf 100 700 Td ({second_text}) Tj ET");
+            let o1 = "<< /Type /Catalog /Pages 2 0 R >>".to_string();
+            let o2 = "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_string();
+            let o3 = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>".to_string();
+            let o4 = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>".to_string();
+            let o5 = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string();
+            let o6 = format!("<< /Length {} >>\nstream\n{}\nendstream", c1.len(), c1);
+            let o7 = format!("<< /Length {} >>\nstream\n{}\nendstream", c2.len(), c2);
+            let objects = [o1, o2, o3, o4, o5, o6, o7];
+            let mut pdf = String::new();
+            pdf.push_str("%PDF-1.4\n");
+            let mut offsets = Vec::new();
+            for obj in &objects {
+                offsets.push(pdf.len());
+                pdf.push_str(&format!("{} 0 obj\n{}\nendobj\n", offsets.len(), obj));
+            }
+            let xref = pdf.len();
+            pdf.push_str("xref\n0 8\n0000000000 65535 f \n");
+            for off in offsets {
+                pdf.push_str(&format!("{:010} 00000 n \n", off));
+            }
+            pdf.push_str(&format!("trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", xref));
+            pdf.into_bytes()
+        };
+
+        let old_bytes = build("Rate 900");
+        let new_bytes = build("Rate 950");
+
+        let mut session = Session::new();
+        let old = session.open("old.pdf", None, Arc::new(old_bytes), None).unwrap();
+        let new = session.open("new.pdf", None, Arc::new(new_bytes), None).unwrap();
+
+        let marked = session.mark_differences_of(old, new, &[]).unwrap();
+        assert_eq!(marked, 1);
+
+        let doc = session.get(new).unwrap();
+        assert!((0..2).any(|i| doc.comment_props(1, i).is_some()));
+        assert!((0..2).all(|i| doc.comment_props(0, i).is_none()));
     }
 }

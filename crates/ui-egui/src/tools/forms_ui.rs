@@ -85,8 +85,9 @@ pub struct FormView {
     /// Where Auto-Complete's list was dismissed (Escape, or an entry taken): it stays shut in that field until its text
     /// changes, and is forgotten when the focus moves to another field.
     pub(crate) suggest_hidden: Option<SuggestHidden>,
-    /// The draft whose edit is queued (`DocView::pending_edit`): if the field refuses the value,
-    /// the editor reopens with it rather than losing the typing.
+    /// The draft whose edit is queued (`DocView::pending_edit`): if the field's format refuses
+    /// the value, the editor reopens with it rather than losing the typing. A value the field's
+    /// validate action rejects is dropped, and the field keeps its value.
     pub(crate) committed: Option<Focus>,
     /// The editor handed the keys on (Tab, Shift+Tab): the field the session moved to takes the key focus in the
     /// next pass, from its page part, as Tab onto the part would give it.
@@ -214,12 +215,18 @@ fn fillable(f: &FormField) -> bool {
     !f.read_only() && !matches!(f.kind, FormFieldKind::PushButton | FormFieldKind::Signature)
 }
 
-/// The fillable widgets in the order Tab and Shift+Tab visit them.
+/// Whether the field takes the focus, on a click and as a Tab stop: one that can be filled in, or a
+/// push button, as another viewer gives it the focus and a Tab stop too.
+fn takes_focus(f: &FormField) -> bool {
+    fillable(f) || (f.kind == FormFieldKind::PushButton && !f.read_only())
+}
+
+/// The widgets that take the focus, in the order Tab and Shift+Tab visit them.
 pub fn tab_order(form: &[FormField], info: &DocInfo) -> Vec<(usize, usize)> {
     let mut order: Vec<(usize, usize, usize)> = form
         .iter()
         .enumerate()
-        .filter(|(_, field)| fillable(field))
+        .filter(|(_, field)| takes_focus(field))
         .flat_map(|(fi, field)| {
             field
                 .widgets
@@ -557,6 +564,16 @@ pub(crate) fn field_press(
     }
 }
 
+/// Presses the push button `f` (its widget `w`): queues its action, or says it has none.
+fn press_button(session: &mut PageSession, f: &FormField, w: &FormWidget) {
+    match &f.button {
+        Some(a) => session.forms.button = Some((f.name.clone(), pdfcraft_engine::js::field_object_id(f.obj), a.clone())),
+        // Its press already ran its mouse-down action.
+        None if w.mouse_down => {}
+        None => session.forms.notice = Some(FormNotice::NoAction(f.name.clone())),
+    }
+}
+
 /// What a click at `at` on widget `wi` of `f` (field index `field`, widget `w`) does, with `mods` held.
 fn clicked(
     session: &mut PageSession,
@@ -576,12 +593,16 @@ fn clicked(
         _ if f.read_only() || w.read_only => session.forms.notice = Some(FormNotice::ReadOnly(f.name.clone())),
         // Said before anything is typed, not after.
         _ if let Some(by) = signature_locks(doc, f) => session.forms.notice = Some(FormNotice::Locked(f.name.clone(), by)),
-        FormFieldKind::PushButton => match &f.button {
-            Some(a) => session.forms.button = Some((f.name.clone(), pdfcraft_engine::js::field_object_id(f.obj), a.clone())),
-            // Its press already ran its mouse-down action.
-            None if w.mouse_down => {}
-            None => session.forms.notice = Some(FormNotice::NoAction(f.name.clone())),
-        },
+        FormFieldKind::PushButton => {
+            // The button takes the focus, as a check box does: what it leaves commits and blurs first,
+            // and Tab goes on from it.
+            if session.forms.focus.as_ref().is_none_or(|x| !x.is_on(f, wi)) {
+                commit(session, form);
+                session.forms.focus = Some(open_focus(f, wi));
+            }
+            session.forms.refocus = true;
+            press_button(session, f, w);
+        }
         FormFieldKind::Text if let Some(script) = &w.mouse_up_script => {
             // Close the editor so the script can replace its value without a stale draft.
             commit(session, form);
@@ -706,6 +727,13 @@ pub(crate) fn field_key(session: &mut PageSession, info: &DocInfo, form: &[FormF
             None
         }
         Intent::Tab => tab_to_next_field(session, info, form, f, widget, true, geo),
+        // Space or Enter presses the focused push button, as a click's release does.
+        Intent::Activate | Intent::Space if !read_only && f.kind == FormFieldKind::PushButton => {
+            if let Some(w) = f.widgets.get(widget) {
+                press_button(session, f, w);
+            }
+            None
+        }
         Intent::Activate | Intent::Space if !read_only => match f.kind {
             FormFieldKind::Radio => select_edit(f, widget),
             FormFieldKind::CheckBox => toggle_edit(f, widget),

@@ -1,8 +1,10 @@
 //! The UI control channel: lets an agent see and drive the running app.
 //!
-//! **Opt-in only.** Nothing here runs unless the app is started with `--control <file>` (or a
-//! test attaches a [`ControlChannel`]). The transport is the framework's `server::listen`: loopback
-//! only, a random port, and every connection must first present the random token written to `<file>`.
+//! **Opt-in only.** Nothing here runs unless the app is started with `--control <file>`, the
+//! ArtCraft Launcher's AI agents switch lets agents into the window ([`crate::agents`], whose
+//! requests run held to the agent folders), or a test attaches a [`ControlChannel`]. The transport
+//! is the framework's `server::listen`: loopback only, and every connection must first prove it
+//! holds the token.
 //!
 //! The channel, the injected-input queue, the screenshot queue and the access tree belong to the
 //! framework (`craft::automation`). This module is the app's method table over it: the framework's
@@ -35,13 +37,14 @@
 //!   for this session without changing the saved preference. `ui.state.default_mode` reports it.
 //!   `theme=light|dark|system` changes the saved theme preference; `ui.state.theme_preference`
 //!   reports the choice and `ui.state.theme` reports the resolved light/dark colours.
+//!   `form-reminder=on|off` persists ordinary form reminders. `ui.state.show_form_field_reminder` reports the setting.
 //!   `show_page_edge_shadows=true|false` controls page decoration app-wide.
 //!   `guides=on|off` shows or hides the active tab's ruler guides (View > Guides > Show Guides,
 //!   `view.show_guides`); `ui.state.active.show_guides` and `.guides` (how many the document has) report it.
 //!   `grid=on|off` shows or hides the active tab's page grid (View > Show Grid, `view.show_grid`; the grid is
 //!   Preferences > Grid); `ui.state.active.show_grid` reports it.
-//!   `rulers=on|off` shows or hides the active tab's rulers (View > Show Rulers, `view.show_rulers`), the strips
-//!   along the top and left of the document area that guides are dragged out of; `ui.state.active.show_rulers` reports it.
+//!   `rulers=on|off` shows or hides horizontal and vertical canvas rulers (View > Show/Hide > Rulers, `view.rulers`),
+//!   the strips along the top and left of the document area that guides are dragged out of; `ui.state.rulers` reports it.
 //!   `comment-tool-pinned=true|false` remembers the annotation quick bar's pin across restarts.
 //!   `identity-email=<address>` sets Preferences > Identity > Email (the contact information of new
 //!   digital signatures), `form-tooltips=true|false` shows or hides a field's tooltip, and
@@ -99,6 +102,8 @@ impl PdfCraftApp {
     /// Answers the control requests of this frame and finishes the screenshots that are due. Runs in the
     /// logic phase; the runtime and fonts are installed at creation (L-227), so every frame can answer.
     pub(crate) fn control_logic(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::agents::sync(self, ctx);
         let Some(mut channel) = self.control.take() else { return };
         let host = WindowHost::of(ctx);
         let document = Some(self.capture_document());
@@ -106,8 +111,15 @@ impl PdfCraftApp {
         let finished = channel.captures.drain(motion::now(), document);
         channel.finish_captures(finished, &mut |_path, _png| Err("ui.screenshot writes no files; omit path".to_string()));
         channel.poll_input(&host);
+        // The agents link's requests run held to the agent folders; the launch options' as before.
+        let guard = self.agent_guard.clone();
         while let Some(req) = channel.next_request() {
-            let reply = self.answer(ctx, &req);
+            let reply = crate::agent_scope::confine(guard.as_ref(), || self.answer(ctx, &req));
+            if let Some(guard) = &guard
+                && matches!(reply, Reply::AfterInput)
+            {
+                self.hold_agent_input(guard.clone());
+            }
             let settle = settle_ms(ctx.global_style().animation_time);
             channel.settle(req, reply, document, settle);
         }
@@ -168,6 +180,14 @@ impl PdfCraftApp {
     /// The reply to one request: the framework's methods, then the app's.
     fn answer(&mut self, ctx: &egui::Context, req: &ControlRequest) -> Reply {
         let (method, params) = (req.method.as_str(), &req.params);
+        // An agent's request bound to the agent folders it was checked against (`crate::agents`).
+        #[cfg(not(target_arch = "wasm32"))]
+        if method == crate::agents::BOUND_CALL {
+            return match crate::agents::bound_request(self, params) {
+                Ok((method, params)) => self.answer(ctx, &ControlRequest::new(method, params).0),
+                Err(e) => Reply::from_result(Err(e)),
+            };
+        }
         let host = WindowHost::of(ctx);
         if method == "ui.key" && self.text_box_key(ctx, params) {
             ctx.request_repaint();

@@ -165,6 +165,7 @@ impl SplitFacts {
             .full_width(),
         ];
         ParamDialog::new(SPLIT, tl!("Split document"), params)
+            .shaped(|dialog| dialog.roomy(true))
             .ok_label(tl!("Split").into())
             .ok_enabled(files.is_none_or(|f| f > 1) && problem.is_none())
             .footer_note(note)

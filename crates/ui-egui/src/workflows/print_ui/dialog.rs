@@ -106,7 +106,7 @@ impl PdfCraftApp {
         // each time the dialog opens: ISO 32000-2 Table 147 initialises them per document when the print dialog opens
         // (NumCopies, "typically 1"; PrintPageRange). The choices that describe how this computer prints (two-sided,
         // grayscale, collate, sizing, Comments & forms, a booklet's binding) carry over, and are remembered across
-        // restarts (#2001).
+        // restarts (#2001). Reverse pages starts over too, then takes the printer's own choice below.
         let fresh = PrintDraft::default();
         let (no_copying, low_resolution) = self.summary_permissions(id);
         self.print_draft = PrintDraft {
@@ -151,6 +151,10 @@ impl PdfCraftApp {
         };
         if changed {
             self.print_draft.apply_setup();
+        } else {
+            // The pages' order is the printer's (it stacks them face up or down), so it comes
+            // back with the printer even when the other choices are this session's.
+            self.print_draft.apply_setup_reverse();
         }
         self.print_draft.use_document_choices();
         #[cfg(not(target_arch = "wasm32"))]

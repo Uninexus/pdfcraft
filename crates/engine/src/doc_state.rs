@@ -37,7 +37,7 @@ pub fn merge_data_files(files: &[(String, Vec<u8>)]) -> Result<String, String> {
     merge_data_files_counted(files).map(|(csv, _)| csv)
 }
 
-/// [`merge_data_files`] with the number of columns the CSV has. Refuses a table of more than
+/// Merge the files to CSV and report the distinct field count. Refuses a table of more than
 /// `pdfcraft_xfdf::MAX_MERGE_CELLS` cells.
 pub fn merge_data_files_counted(files: &[(String, Vec<u8>)]) -> Result<(String, usize), String> {
     let rows =

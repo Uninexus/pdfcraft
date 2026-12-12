@@ -291,9 +291,25 @@ impl Automation {
                     .and_then(|bytes| run_on(&action, &name, std::sync::Arc::new(bytes), javascript, |_, _| {}));
                 out.push(match result {
                     Ok(r) => {
-                        let target = crate::batch::publish(&child(&folder, &name), &r.bytes)?;
-                        written.record(&target);
-                        json!({ "path": p, "output": target.to_string_lossy(), "log": r.log })
+                        let target = child(&folder, &name);
+                        let target = if target.exists() {
+                            let stem = std::path::Path::new(&name)
+                                .file_stem()
+                                .map(|s| s.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| "document".into());
+                            crate::paths::unused(&folder, &stem)
+                        } else {
+                            Ok(target)
+                        };
+                        match target {
+                            Ok(target) => {
+                                let target = crate::batch::publish(&target, &r.bytes)?;
+                                written.record(&target);
+                                json!({ "path": p, "output": target.to_string_lossy(), "log": r.log })
+                            }
+                            // every numbered name taken is this file's failure, not the whole call's
+                            Err(e) => json!({ "path": p, "error": e.to_string() }),
+                        }
                     }
                     Err(e) => json!({ "path": p, "error": e }),
                 });
@@ -415,9 +431,80 @@ impl Automation {
         Ok(scans)
     }
 
+    /// What `pages` comparisons report instead of reading scanned pages: a warning when there
+    /// is a scanned page that the comparison would otherwise have read.
+    fn compare_scans_unread(&self, a: &Args, old: pdfcraft_engine::DocId, new: pdfcraft_engine::DocId) -> Result<ComparedScans> {
+        let mut scans = ComparedScans::default();
+        if a.opt_bool("recognize_scans")?.unwrap_or(true)
+            && [old, new].into_iter().any(|id| self.session.scan_ocr_job(id, pdfcraft_engine::ocr::OcrSettings::default()).is_some())
+        {
+            scans.warnings.push(
+                "scanned pages are not read by text recognition with pages; use doc_from, doc_to, other_from and other_to to compare their words"
+                    .into(),
+            );
+        }
+        Ok(scans)
+    }
+
+    /// The report and Mark as comments of `pages` take neither page ranges nor `kinds`.
+    fn refuse_with_pages(a: &Args, ranged: bool) -> Result<()> {
+        if ranged || a.get("kinds").is_some() {
+            return Err(ToolError::InvalidArgs("pages cannot be combined with doc_from, doc_to, other_from, other_to or kinds".into()));
+        }
+        Ok(())
+    }
+
+    /// The visual regions of the 0-based `pages` that both documents have. Each run of
+    /// consecutive pages is one comparison, so no other page is rendered.
+    fn compare_visual_of(
+        &self,
+        old: pdfcraft_engine::DocId,
+        new: pdfcraft_engine::DocId,
+        pages: &[usize],
+    ) -> Result<Vec<pdfcraft_engine::compare::VisualRegion>> {
+        let count = |id| self.session.get(id).map_or(0, |d| d.info.pages.len());
+        let shared = count(old).min(count(new));
+        let selected: std::collections::BTreeSet<usize> = pages.iter().copied().filter(|p| *p < shared).collect();
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for p in selected {
+            match runs.last_mut() {
+                Some((_, last)) if *last + 1 == p => *last = p,
+                _ => runs.push((p, p)),
+            }
+        }
+        let mut out = Vec::new();
+        for (first, last) in runs {
+            let range = Some(pdfcraft_engine::compare::PageRange { from: first + 1, to: last + 1 });
+            out.extend(self.session.compare_visual_regions_in(old, new, 72.0, range, range).map_err(failed)?);
+        }
+        Ok(out)
+    }
+
+    /// The optional 1-based `pages` to compare, 0-based; empty when the argument is left out.
+    fn compare_pages_arg(&self, a: &Args) -> Result<Vec<usize>> {
+        let Some(raw) = a.opt_ints("pages")? else { return Ok(Vec::new()) };
+        if raw.is_empty() {
+            return Err(ToolError::InvalidArgs("pages must list at least one page".into()));
+        }
+        let new = self.doc(a)?.id;
+        let other = a.int("other")?;
+        let max_pages = [new, u64::try_from(other).ok().and_then(|o| self.session.get(pdfcraft_engine::DocId(o))).map(|d| d.id).unwrap_or(new)]
+            .iter()
+            .filter_map(|id| self.session.get(*id))
+            .map(|d| d.info.pages.len())
+            .max()
+            .unwrap_or(0);
+        let pages = crate::json::one_based(&raw)?;
+        if let Some(p) = pages.iter().find(|p| **p >= max_pages) {
+            return Err(ToolError::InvalidArgs(format!("page {} is out of range: the document has {max_pages} pages", p + 1)));
+        }
+        Ok(pages)
+    }
+
     pub(crate) fn doc_compare(&self, a: &Args) -> Result<Value> {
         use pdfcraft_engine::compare::Kind;
         let (old, new) = self.compare_ids(a)?;
+        let pages = self.compare_pages_arg(a)?;
         let (old_range, new_range) = (self.compare_range(a, "other", old)?, self.compare_range(a, "doc", new)?);
         let kinds = Self::compare_kinds(a)?;
         let (want_annotation, want_other) = Self::compare_causes(a)?;
@@ -425,8 +512,18 @@ impl Automation {
             ignore_case: a.opt_bool("ignore_case")?.unwrap_or(false),
             ignore_punctuation: a.opt_bool("ignore_punctuation")?.unwrap_or(false),
         };
-        let scans = self.compare_scans(a, old, new)?;
-        let full = self.session.compare_in_scans(old, new, old_range, new_range, options, &scans.text).map_err(failed)?;
+        if !pages.is_empty() && (old_range.is_some() || new_range.is_some() || options != Default::default()) {
+            return Err(ToolError::InvalidArgs(
+                "pages cannot be combined with doc_from, doc_to, other_from, other_to, ignore_case or ignore_punctuation".into(),
+            ));
+        }
+        let (scans, full) = if pages.is_empty() {
+            let scans = self.compare_scans(a, old, new)?;
+            let full = self.session.compare_in_scans(old, new, old_range, new_range, options, &scans.text).map_err(failed)?;
+            (scans, full)
+        } else {
+            (self.compare_scans_unread(a, old, new)?, self.session.compare_pages(old, new, &pages).map_err(failed)?)
+        };
         let hidden = |k: Kind| if kinds.wants(k) { 0 } else { full.count(k) };
         let hidden_counts = json!({ "replaced": hidden(Kind::Replaced), "inserted": hidden(Kind::Inserted), "deleted": hidden(Kind::Deleted) });
         let identical = full.identical();
@@ -445,9 +542,12 @@ impl Automation {
         let visual: Vec<Value> = if a.opt_bool("visual")?.unwrap_or(false) && kinds.visual {
             // Pages of the ranges are paired by position (old from + k with new from + k).
             let ranged = old_range.is_some() || new_range.is_some();
-            self.session
-                .compare_visual_regions_in(old, new, 72.0, old_range, new_range)
-                .map_err(failed)?
+            let regions = if pages.is_empty() {
+                self.session.compare_visual_regions_in(old, new, 72.0, old_range, new_range).map_err(failed)?
+            } else {
+                self.compare_visual_of(old, new, &pages)?
+            };
+            regions
                 .iter()
                 .filter(|v| {
                     let keep = if v.cause.label() == "annotation" { want_annotation } else { want_other };
@@ -493,11 +593,18 @@ impl Automation {
 
     pub(crate) fn doc_compare_report(&self, a: &Args) -> Result<Value> {
         let (old, new) = self.compare_ids(a)?;
+        let pages = self.compare_pages_arg(a)?;
         let (old_range, new_range) = (self.compare_range(a, "other", old)?, self.compare_range(a, "doc", new)?);
         let kinds = Self::compare_kinds(a)?;
-        let scans = self.compare_scans(a, old, new)?;
-        let options = pdfcraft_engine::compare::WordOptions::default();
-        let bytes = self.session.compare_report_in_scans(old, new, (old_range, new_range), kinds, options, &scans.text).map_err(failed)?;
+        let (scans, bytes) = if pages.is_empty() {
+            let scans = self.compare_scans(a, old, new)?;
+            let options = pdfcraft_engine::compare::WordOptions::default();
+            let bytes = self.session.compare_report_in_scans(old, new, (old_range, new_range), kinds, options, &scans.text).map_err(failed)?;
+            (scans, bytes)
+        } else {
+            Self::refuse_with_pages(a, old_range.is_some() || new_range.is_some())?;
+            (self.compare_scans_unread(a, old, new)?, self.session.compare_report_of(old, new, &pages).map_err(failed)?)
+        };
         let path = self.resolve(a.str("path")?, true)?;
         write_atomic(&path, &bytes)?;
         Ok(scans.told(json!({ "path": path.to_string_lossy(), "bytes": bytes.len() })))
@@ -505,14 +612,29 @@ impl Automation {
 
     pub(crate) fn doc_compare_mark(&mut self, a: &Args) -> Result<Value> {
         let (old, new) = self.compare_ids(a)?;
+        let pages = self.compare_pages_arg(a)?;
         let (old_range, new_range) = (self.compare_range(a, "other", old)?, self.compare_range(a, "doc", new)?);
         let kinds = Self::compare_kinds(a)?;
-        let scans = self.compare_scans(a, old, new)?;
-        let options = pdfcraft_engine::compare::WordOptions::default();
-        let (n, out) = self
-            .session
-            .with_own_js_output(new, |s| s.mark_differences_in_scans(old, new, (old_range, new_range), kinds, options, &scans.text))
-            .map_err(failed)?;
-        Ok(with_warnings(scans.told(json!({ "comments": n })), out.errors))
+        if pages.is_empty() {
+            let scans = self.compare_scans(a, old, new)?;
+            let options = pdfcraft_engine::compare::WordOptions::default();
+            let (n, out) = self
+                .session
+                .with_own_js_output(new, |s| s.mark_differences_in_scans(old, new, (old_range, new_range), kinds, options, &scans.text))
+                .map_err(failed)?;
+            return Ok(with_warnings(scans.told(json!({ "comments": n })), out.errors));
+        }
+        Self::refuse_with_pages(a, old_range.is_some() || new_range.is_some())?;
+        let scans = self.compare_scans_unread(a, old, new)?;
+        // Mark one page at a time so words that repeat on an earlier page cannot be
+        // mistaken for the changed words on the page the diff actually touches.
+        let mut total = 0usize;
+        let mut all_errors: Vec<String> = Vec::new();
+        for page in pages {
+            let (n, out) = self.session.with_own_js_output(new, |s| s.mark_differences_of(old, new, &[page])).map_err(failed)?;
+            total += n;
+            all_errors.extend(out.errors);
+        }
+        Ok(with_warnings(scans.told(json!({ "comments": total })), all_errors))
     }
 }

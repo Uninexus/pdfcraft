@@ -21,6 +21,8 @@ pub mod actions;
 pub mod ai_edit;
 pub mod autotag;
 pub mod bates_batch;
+mod bates_files;
+pub use bates_files::{BATES_AFFIX_CHARS, BATES_MAX_BYTES, BATES_MAX_DIGITS, BATES_MAX_FILES, BatesError, BatesFormat, BatesSpan};
 pub mod bookmark_json;
 mod bookmarks;
 pub mod build_info;
@@ -50,11 +52,13 @@ pub mod folder_search;
 pub mod form_entries;
 pub mod guides;
 mod history;
+mod image_alpha;
 pub mod js;
 mod layers;
 pub mod linearization;
 pub mod links;
 mod live_scripts;
+mod mark_picture;
 pub mod model3d;
 mod object_clip;
 pub mod ocr;
@@ -101,6 +105,7 @@ pub use links::{
     MAX_REMOTE_DOCUMENT_BYTES, RemoteDocumentPathError, read_remote_document, remote_document_path_is_absolute, resolve_remote_document_path,
 };
 pub use live_scripts::{MAX_TIMER_RUNS, ScriptRun};
+pub use mark_picture::{MAX_MARK_PICTURE_SIDE, MarkPicture, mark_picture};
 pub use pdfcraft_edit::strip_subset_tag;
 pub use rich_copy::RichCopy;
 pub use signature_image::{ImageSignaturePreview, SignatureImage};
@@ -151,7 +156,7 @@ pub use pdfcraft_organize::view::{InitialView, Layout as InitialLayout, Magnific
 
 pub use pdfcraft_cos::{Algorithm, civil_from_days};
 pub use pdfcraft_create::{
-    CONVERTIBLE, CreateError, IMAGE_EXTENSIONS, ImageResolution, OFFICE_EXTENSIONS, SourceKind, TEXT_EXTENSIONS, decode_text, source_kind,
+    CONVERTIBLE, CreateError, IMAGE_EXTENSIONS, ImagePage, ImageResolution, OFFICE_EXTENSIONS, SourceKind, TEXT_EXTENSIONS, decode_text, source_kind,
 };
 pub use pdfcraft_edit::added::{
     CHAR_SPACING_LIMIT as ADDED_CHAR_SPACING_LIMIT, paste_place as added_paste_place, paste_rect as added_paste_rect, text_rect as added_text_rect,
@@ -161,8 +166,8 @@ pub use pdfcraft_edit::lists;
 pub use pdfcraft_edit::paragraph_align;
 pub use pdfcraft_edit::{
     Added, AddedImage, AddedText, Align as TextAlign, Background, ColourTarget, ColoursConverted, Content as AddedContent, ConvertColours,
-    Family as FontFamily, Hairlines, HairlinesFixed, HeaderFooter, Ink as TextInk, InkAliases, InksAliased, MarkEdge, MarkKind, PrinterMarks,
-    SpotInk, Watermark,
+    Family as FontFamily, Hairlines, HairlinesFixed, HeaderFooter, HeaderFooterMark, Ink as TextInk, InkAliases, InksAliased, MarkEdge, MarkKind,
+    PrinterMarks, SpotInk, Watermark,
 };
 pub use pdfcraft_forms::{
     BorderStyle, CalculatedField, CalculationIssue, CalculationOrder, CheckStyle, Field as FormField, FieldAction, FieldChange, FieldCopy, FieldFont,
@@ -215,7 +220,7 @@ pub use pdfcraft_redact::{Claim as RedactionClaim, Identification as RedactionId
 pub use pdfcraft_sign as sign;
 pub use pdfcraft_sign::{SignOptions, SignatureInfo, Status as SignatureStatus, StatusCaptions, TrustStore};
 pub use pdfcraft_xfdf::Format as DataFormat;
-pub use pdfcraft_xfdf::{Outline as CommentOutline, comment_count, comment_outlines, comments_bounds, is_xfdf_comments};
+pub use pdfcraft_xfdf::{Outline as CommentOutline, comment_count, comment_outlines, comment_pages, comments_bounds, is_xfdf_comments};
 
 use bookmarks::outline_rows;
 pub use bookmarks::{BookmarkPage, BookmarkRow};

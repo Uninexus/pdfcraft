@@ -134,7 +134,7 @@ pub(crate) fn preview(dialogs: &DialogHost, per_point: f64, pages: &[PageInfo], 
 /// Every copy an edit of [`pdfcraft_engine::field_copies::edit_block`] makes.
 fn copies_of(edit: &Edit) -> Vec<&FieldCopy> {
     match edit {
-        Edit::CopyField { copies, .. } => copies.iter().collect(),
+        Edit::CopyFieldTo { copies, .. } => copies.iter().collect(),
         Edit::Batch { edits, .. } => edits.iter().flat_map(copies_of).collect(),
         _ => Vec::new(),
     }

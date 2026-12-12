@@ -109,7 +109,9 @@ pub struct Behavior {
     pub grid_unit: Option<crate::units::Unit>,
     /// The paper Create > Blank page makes: `letter` or `a4`.
     pub blank_paper: Option<String>,
+    pub show_page_boxes: Option<bool>,
     pub always_default_view: Option<bool>,
+    pub show_form_field_reminder: Option<bool>,
     pub highlight_fields: Option<bool>,
     /// Preferences > Identity > Email, the contact information of new digital signatures.
     pub identity_email: Option<String>,
@@ -139,6 +141,7 @@ pub struct Behavior {
     pub fill_text_size: Option<f64>,
     pub fill_text_color: Option<[f64; 3]>,
     pub show_page_edge_shadows: Option<bool>,
+    pub show_rulers: Option<bool>,
     pub fill_text_border: Option<f64>,
     pub fill_text_border_shape: Option<String>,
     /// Absent is "the text's colour": TOML has no null.
@@ -199,6 +202,8 @@ impl Comment {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Signature {
+    /// Both saved slots use screen-space pad coordinates. Absent in 0.23.0 configurations.
+    pub pad_coordinates: Option<bool>,
     pub signatures: Option<craft::review::ui::signature::SignatureSettings>,
     pub sign_graphic: Option<crate::sign_ui::SignGraphic>,
     /// The signature background: one image, or none.
@@ -218,6 +223,22 @@ pub struct Signature {
 }
 
 impl Signature {
+    pub(crate) fn restored_slots(&self) -> Option<craft::review::ui::signature::SignatureSettings> {
+        let slots = self.signatures.clone()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.pad_coordinates != Some(true)
+            && !is_nightly()
+            && [&slots.signature, &slots.initials].into_iter().any(|s| matches!(s, Some(craft::review::SavedSignature::Drawn(_))))
+            && let Some((previous, _, _)) = craft::settings::migrate::import_legacy(&craft::settings::DiskFiles, &legacy_files())
+            && let Some(source) = previous.signature.signatures
+        {
+            let mut repaired = slots;
+            crate::fill_sign::recover_imported_strokes(&mut repaired, &source);
+            return Some(repaired);
+        }
+        Some(slots)
+    }
+
     /// The table's name in `config.toml`.
     pub const KEY: &'static str = "signature";
 }
@@ -229,6 +250,9 @@ pub struct Dock {
     /// JSON text: the dock workspace.
     pub dock: Option<String>,
     pub rail_side: Option<String>,
+    /// Whether the rail's view controls (page number, page stepping, zoom, page display) sit in a bar above the
+    /// document instead of in the rail.
+    pub rail_controls_top: Option<bool>,
 }
 
 impl Dock {
@@ -727,7 +751,9 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
             grid_offset_y: r.f64("grid_offset_y"),
             grid_unit: r.typed("grid_unit"),
             blank_paper: r.string("blank_paper"),
+            show_page_boxes: r.bool("show_page_boxes"),
             always_default_view: r.bool("always_default_view"),
+            show_form_field_reminder: r.bool("show_form_field_reminder"),
             highlight_fields: r.bool("highlight_fields"),
             identity_email: r.string("identity_email"),
             login_name: r.string("login_name"),
@@ -748,6 +774,7 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
             fill_text_size: r.f64("fill_text_size"),
             fill_text_color: r.typed("fill_text_color"),
             show_page_edge_shadows: r.bool("show_page_edge_shadows"),
+            show_rulers: r.bool("show_rulers"),
             fill_text_border: r.f64("fill_text_border"),
             fill_text_border_shape: r.string("fill_text_border_shape"),
             fill_text_border_color: r.typed("fill_text_border_color"),
@@ -787,6 +814,7 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
         let signatures = has_slots.then(|| crate::fill_sign::legacy_signatures(&Value::Object(root.clone())));
         let sign_graphic = r.value("sign_graphic").and_then(legacy_sign_graphic);
         Signature {
+            pad_coordinates: Some(true),
             signatures,
             sign_graphic,
             sign_background: None,
@@ -810,17 +838,19 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
     let hotbar = Hotbar { tools: hotbar_tools };
 
     let dock = {
-        let r = Reader::new(&root, Dock::KEY, &mut errors);
+        let mut r = Reader::new(&root, Dock::KEY, &mut errors);
         let saved_side = r.text("rail_side").and_then(|t| serde_json::from_str::<String>(&t).ok());
+        let controls_top = r.bool("rail_controls_top");
         match r.text("dock") {
-            Some(workspace) => Dock { dock: Some(workspace), rail_side: saved_side },
+            Some(workspace) => Dock { dock: Some(workspace), rail_side: saved_side, rail_controls_top: controls_top },
             // Settings from before the dock keep their panels in `side_panels` or `docking`.
             None => match crate::side_panels::migrate(&Value::Object(root.clone())) {
                 Some(m) => Dock {
                     dock: serde_json::to_string(&m.workspace).ok(),
                     rail_side: serde_json::to_value(m.rail_side).ok().and_then(|v| v.as_str().map(str::to_string)),
+                    rail_controls_top: controls_top,
                 },
-                None => Dock { dock: None, rail_side: saved_side },
+                None => Dock { dock: None, rail_side: saved_side, rail_controls_top: controls_top },
             },
         }
     };

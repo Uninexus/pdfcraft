@@ -415,6 +415,7 @@ mod tests {
         SignatureInfo {
             field: field.into(),
             signed: true,
+            read_only: false,
             page: None,
             rect: None,
             visible: false,

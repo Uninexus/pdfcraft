@@ -38,6 +38,8 @@ pub mod mcp;
 mod measure;
 mod model3d;
 mod model_render;
+#[cfg(not(target_arch = "wasm32"))]
+mod ocr_models;
 mod preferences;
 mod print_colour;
 mod printing;
@@ -115,6 +117,10 @@ pub struct Automation {
     objects_clipboard: Option<pdfcraft_engine::ObjectClipboard>,
     /// What security_policy_save kept, for this tool session. Never holds a password.
     security_policies: Vec<pdfcraft_engine::security_policy::SecurityPolicy>,
+    /// The header and footer ids handed out, by document (see `documents::HeaderFooterIds`).
+    header_footer_ids: HashMap<DocId, documents::HeaderFooterIds>,
+    /// The last serial a header and footer id was given; none is given twice.
+    last_header_footer: u64,
 }
 
 impl Default for Automation {
@@ -137,6 +143,8 @@ impl Automation {
             next_ocr_review: 0,
             objects_clipboard: None,
             security_policies: Vec::new(),
+            header_footer_ids: HashMap::new(),
+            last_header_footer: 0,
         }
     }
 

@@ -177,14 +177,14 @@ pub fn edit_block(names: &[&str], grid: &FieldGrid, pages: &[PageInfo], form: &[
     if made.len() == 1
         && let Some((name, copies)) = made.pop()
     {
-        return Ok(Edit::CopyField { name, copies });
+        return Ok(Edit::CopyFieldTo { name, copies });
     }
     // Cell by cell, so the new fields' tab order runs along each copy of the block, as it does along the original.
     let mut queues: Vec<_> = made.into_iter().map(|(name, copies)| (name, copies.into_iter())).collect();
     let mut edits = Vec::new();
     for _ in 0..copies {
         for (name, rest) in &mut queues {
-            edits.extend(rest.next().map(|copy| Edit::CopyField { name: name.clone(), copies: vec![copy] }));
+            edits.extend(rest.next().map(|copy| Edit::CopyFieldTo { name: name.clone(), copies: vec![copy] }));
         }
     }
     Ok(Edit::Batch { label: LABEL_FIELDS.into(), edits })
@@ -331,7 +331,7 @@ mod tests {
         let spaced = FieldGrid { rows: 1, columns: 2, row_gap: 0.0, column_gap: 10.0, pattern: Some(" copy {seq} ".into()) };
         for source in ["agree", "pick"] {
             let doc = s.get(id).unwrap();
-            let Edit::CopyField { copies, .. } = edit(source, &spaced, &doc.info.pages, &doc.form).unwrap() else { panic!("a copy edit") };
+            let Edit::CopyFieldTo { copies, .. } = edit(source, &spaced, &doc.info.pages, &doc.form).unwrap() else { panic!("a copy edit") };
             assert_eq!(copies.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["copy 1"], "trimmed in the edit, so reported as stored");
             let mut again = spaced.clone();
             again.pattern = Some(format!(" {source}_{{seq}} "));

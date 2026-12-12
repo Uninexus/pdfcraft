@@ -295,6 +295,19 @@ const ALL_COMMANDS: &[CommandSpec] = &[
     c("edit.column_select", "Column select", EDIT, None, Document, "text-select"),
     c("edit.snapshot", "Take a snapshot", EDIT, None, Copying, "camera"),
     c("view.full_screen", "Full screen mode", VIEW, Some(Shortcut::cmd("L")), Document, "maximize"),
+    // The window fills the screen and keeps its menu bar and panels (#7954): F11, as in browsers
+    // and most desktop apps. macOS keeps its own ⌃⌘F and green button, so F11 stays unbound there.
+    CommandSpec {
+        shortcut_on_mac: false,
+        ..c(
+            "view.full_screen_with_menu_bar",
+            "Full screen mode with menu bar",
+            VIEW,
+            Some(Shortcut { command: false, shift: false, mac_ctrl: false, key: "F11" }),
+            Nothing,
+            "monitor",
+        )
+    },
     c("view.read_mode", "Read mode", VIEW, Some(Shortcut { command: true, shift: false, mac_ctrl: true, key: "H" }), Document, "book-open"),
     // A caret on the page's text, moved by keys, so part of it can be selected without a pointer (view state, never saved).
     c(
@@ -346,6 +359,7 @@ const ALL_COMMANDS: &[CommandSpec] = &[
         Nothing,
         "panel-left",
     ),
+    c("view.rulers", "Rulers", VIEW, Some(Shortcut::cmd("R")), Document, "ruler"),
     c("ui.dock.reset", "Reset side panels", VIEW, None, Nothing, "settings"),
     c("view.theme", "Switch light / dark theme", None, None, Nothing, "moon"),
     c("view.theme.system", "Use system setting", None, None, Nothing, "settings"),
@@ -433,6 +447,7 @@ const ALL_COMMANDS: &[CommandSpec] = &[
     c("edit.links_from_urls", "Create links from URLs", None, None, Modification, "link"),
     c("edit.remove_links", "Remove all links", None, None, Modification, "trash-2"),
     c("edit.bates", "Add Bates numbering…", None, None, Modification, "hash"),
+    c("edit.bates_files", "Add Bates numbering to files…", None, None, Nothing, "files"),
     c("edit.bates_multi", "Bates numbering on several files…", EDIT, None, Nothing, "hash"),
     c("arrange.align_left", "Align objects left", None, None, Modification, "layout_grid"),
     c("arrange.align_center", "Align horizontal centers of objects", None, None, Modification, "layout_grid"),

@@ -30,8 +30,8 @@ pub mod table;
 pub use actions::{FieldAction, Trigger, field_action_chains, field_actions, set_field_actions, widget_scripts};
 pub use author::{
     BorderStyle, CheckStyle, FieldCopy, FieldFont, FieldProps, Look, LookPatch, MIN_FIELD_SIDE, NewField, add_field, check_style, copy_field,
-    copy_field_to, delete_field, delete_field_object, delete_widget, duplicate_field, look, redraw_field, redraw_fields, set_button_icon,
-    set_button_icon_target, set_props,
+    copy_field_as, copy_field_to, copyable_widget, delete_field, delete_field_object, delete_widget, duplicate_field, look, paste_field,
+    redraw_field, redraw_fields, set_button_icon, set_button_icon_target, set_props,
 };
 pub use calc_order::{CalculatedField, CalculationIssue, CalculationOrder, calculation_order, set_calculation_order};
 pub use js_inventory::{
@@ -87,6 +87,12 @@ pub enum FormError {
     /// checked before any of the field's scripts run.
     #[error("{0}")]
     Format(String),
+    /// The field's validate action (ISO 32000-2 Table 199 `/V`: it "may check the new value
+    /// for validity") refused the value: a range it is outside, or a script that set `event.rc`
+    /// to false. The message is the script's alert, or the range's. Nothing was changed, and
+    /// the field keeps the value it had.
+    #[error("{0}")]
+    Rejected(String),
     #[error("{0}")]
     Cos(#[from] pdfcraft_cos::CosError),
 }
