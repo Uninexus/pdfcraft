@@ -160,3 +160,21 @@ fn a_base_url_the_file_cannot_hold_is_refused_and_the_dialog_stays_open() {
     assert_eq!(h.state().session.get(id).unwrap().base_url().0, None, "nothing was written");
     assert!(!h.state().dialogs.is_empty(), "the dialog is still there to correct the address");
 }
+
+/// The Advanced tab is taller than a laptop window: the dialog scrolls its rows and keeps its
+/// buttons under them, instead of growing past the window with OK drawn over a field.
+#[test]
+fn the_advanced_tab_scrolls_inside_a_short_window() {
+    let mut h = Harness::builder().with_size(egui::vec2(1280.0, 650.0)).build_eframe(|cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
+        let bytes = app.session.create_blank(200.0, 300.0, 1).unwrap();
+        app.open_bytes(&egui::Context::default(), "short.pdf", None, bytes.as_ref().clone()).unwrap();
+        app
+    });
+    h.run_steps(4);
+    assert!(h.execute("a11y.reading_options"), "opens Document Properties at Advanced");
+    h.run_steps(4);
+    let dialog = h.get_by_role(Role::Dialog).rect();
+    assert!(dialog.top() >= 0.0 && dialog.bottom() <= 650.0, "the dialog is {dialog:?}");
+}
