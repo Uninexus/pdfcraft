@@ -89,6 +89,11 @@ pub struct Draft {
     pub request: String,
     /// Preferences ▸ AI Assistant: the port a local model server listens on, as typed.
     pub port: String,
+    /// The document the answer, the proposed changes and the applied ones belong to. They are neither shown nor acted on
+    /// while another document is in front.
+    owner: Option<pdfcraft_engine::DocId>,
+    /// The document's edit generation right after Apply: once it moves on, Undo would take back something else.
+    applied_at: u64,
     /// What the shown answer was asked: the question and a description of the pages sent.
     asked: Option<(String, String)>,
     /// The changes Apply would make, once the model has proposed them.
@@ -178,6 +183,7 @@ impl PdfCraftApp {
         let shape = ai_edit::Shape::of(&self.session, id).ok_or("no document")?;
         let calls: Vec<(String, Value)> = steps.iter().map(|(t, a)| ((*t).to_owned(), a.clone())).collect();
         let summaries = ai_edit::check(&shape, &calls)?;
+        self.claim_ai_results(id);
         let steps = calls
             .into_iter()
             .zip(summaries)
@@ -200,12 +206,39 @@ impl PdfCraftApp {
         self.undo_ai_changes(ctx);
     }
 
+    /// Makes `id` the document the assistant's results are about, dropping what was about another one.
+    fn claim_ai_results(&mut self, id: pdfcraft_engine::DocId) {
+        if self.ai_draft.owner == Some(id) {
+            return;
+        }
+        self.ai.ask.cancel();
+        self.ai.plan.cancel();
+        self.ai_draft.asked = None;
+        self.ai_draft.plan = None;
+        self.ai_draft.applied = None;
+        self.ai_draft.apply_error = None;
+        self.ai_draft.owner = Some(id);
+    }
+
+    /// Whether the assistant's results are about the document in front.
+    fn ai_results_are_current(&self) -> bool {
+        self.active_ids().is_some_and(|(_, id)| self.ai_draft.owner == Some(id))
+    }
+
+    /// How many Undo steps Apply made, while they are still the last ones of the document in front.
+    fn ai_steps_to_undo(&self) -> Option<usize> {
+        let (_, id) = self.active_ids()?;
+        let generation = self.session.get(id)?.edit_generation();
+        self.ai_draft.applied.filter(|_| self.ai_results_are_current() && generation == self.ai_draft.applied_at)
+    }
+
     /// Asks the model for the changes `request` needs. Nothing is changed.
     fn start_edit_plan(&mut self, ctx: &egui::Context, request: String) {
         self.ai_draft.plan = None;
         self.ai_draft.applied = None;
         self.ai_draft.apply_error = None;
         let Some((_, id)) = self.active_ids() else { return };
+        self.claim_ai_results(id);
         let Some(doc) = self.session.get(id) else { return };
         let Some(shape) = ai_edit::Shape::of(&self.session, id) else { return };
         let source = doc.export_source();
@@ -244,6 +277,9 @@ impl PdfCraftApp {
     /// Makes the changes the model proposed, one undo step each, all or none. Nothing is saved.
     pub(crate) fn apply_ai_plan(&mut self, ctx: &egui::Context) {
         let Some(plan) = self.ai_draft.plan.clone() else { return };
+        if !self.ai_results_are_current() {
+            return;
+        }
         self.ai_draft.apply_error = None;
         let Some((_, id)) = self.active_ids() else { return };
         let calls: Vec<(String, Value)> = plan.steps.iter().map(|s| (s.tool.clone(), s.args.clone())).collect();
@@ -284,12 +320,14 @@ impl PdfCraftApp {
         let made = depth(self).saturating_sub(start);
         self.ai_draft.plan = None;
         self.ai_draft.applied = Some(made);
+        self.ai_draft.applied_at = self.session.get(id).map_or(0, |d| d.edit_generation());
         self.notify_tr("The changes were made. Undo takes them back; nothing is saved yet.");
     }
 
     /// Undoes what Apply did.
     pub(crate) fn undo_ai_changes(&mut self, ctx: &egui::Context) {
-        let Some(count) = self.ai_draft.applied.take() else { return };
+        let Some(count) = self.ai_steps_to_undo() else { return };
+        self.ai_draft.applied = None;
         for _ in 0..count {
             self.undo(ctx);
         }
@@ -308,6 +346,7 @@ impl PdfCraftApp {
     /// Sends the question to the model on a background thread.
     fn start_ai_question(&mut self, ctx: &egui::Context, question: String, heading: String, pages: Vec<usize>, label: String) {
         let Some((_, id)) = self.active_ids() else { return };
+        self.claim_ai_results(id);
         let Some(doc) = self.session.get(id) else { return };
         let source = doc.export_source();
         self.ai_draft.asked = Some((heading, label));
@@ -555,6 +594,10 @@ fn body(ui: &mut egui::Ui, app: &PdfCraftApp, inputs: Inputs<'_>) {
             }
         }
     });
+    // Results of another document stay until one is asked about this one, so they are there on return.
+    if !app.ai_results_are_current() {
+        return;
+    }
     if mode == Mode::Edit {
         edit_result(ui, app, picked);
         return;
@@ -596,7 +639,7 @@ fn edit_result(ui: &mut egui::Ui, app: &PdfCraftApp, picked: &mut Option<Action>
     if let Some(error) = &app.ai_draft.apply_error {
         Notice::new(Tone::Bad, Label::from(error.clone())).layout(NoticeLayout::Inline).show(ui);
     }
-    if let Some(count) = app.ai_draft.applied {
+    if let Some(count) = app.ai_steps_to_undo() {
         let line = crate::i18n::fmt(tl!("Done: {n} change(s) made. Nothing is saved yet."), &[("n", &count.to_string())]);
         Notice::new(Tone::Good, Label::from(line)).layout(NoticeLayout::Inline).show(ui);
         if Button::new(tl!("Undo these changes")).show(ui).clicked() {
