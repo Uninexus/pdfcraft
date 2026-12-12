@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use craft::host::{ManualJobs, Picked, ScriptedFiles};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use pdfcraft_ui_egui::PdfCraftApp;
 
 use crate::support;
@@ -67,4 +68,35 @@ fn optimizing_refuses_enhancing_scans() {
     h.run_steps(2);
     assert!(support::shown_notice(&h).is_some());
     assert!(h.state().scan_clean_run.is_none());
+}
+
+/// The Images tab is taller than a laptop window: its rows scroll above the buttons instead of
+/// running under them, so the last one can be reached.
+#[test]
+fn the_optimizers_last_image_row_scrolls_into_view_in_a_short_window() {
+    let mut h = Harness::builder().with_size(egui::vec2(1280.0, 650.0)).build_eframe(|cc| {
+        support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
+        let bytes = app.session.create_blank(200.0, 300.0, 1).unwrap();
+        app.open_bytes(&egui::Context::default(), "short.pdf", None, bytes.as_ref().clone()).unwrap();
+        app
+    });
+    h.run_steps(4);
+    assert!(h.execute("optimize.advanced"));
+    h.run_steps(4);
+    let body = h.get_by_label("Merge image fragments").rect().center();
+    h.event(egui::Event::PointerMoved(body));
+    for _ in 0..20 {
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -120.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Unknown,
+        });
+        h.run_steps(2);
+    }
+    let last = h.get_by_label_contains("Each image is measured").rect();
+    let ok = h.get_by_label("OK").rect();
+    assert!(last.bottom() <= ok.top(), "the last row {last:?} is not above the buttons {ok:?}");
 }

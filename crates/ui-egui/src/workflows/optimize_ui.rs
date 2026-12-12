@@ -441,6 +441,8 @@ fn build_optimizer(fields: &mut DialogFields) -> ParamDialog<'_> {
     ParamDialog::new(OPTIMIZE_KEY, tl!("PDF Optimizer"), shared)
         .shaped(|dialog| dialog.roomy(true).resizable(true).overlay(|overlay| overlay.size(egui::vec2(880.0, 710.0))))
         .tabs(tabs)
+        // The tabs hold plain rows: the dialog scrolls them above its buttons.
+        .collection_body(false)
         .shared_rows(SharedRows::Above)
         .extra_buttons(vec![(AUDIT_ACTION.to_string(), tl!("Audit space usage…").into())])
         .values(Bind::bound(fields))
