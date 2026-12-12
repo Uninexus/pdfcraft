@@ -731,8 +731,9 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
     // Full screen shows the document alone, and a document can hide the toolbars, the menu and the panels around it
     // in its tab (ISO 32000-2 Table 147); the tab strip stays, and F8 brings the rest back (`viewer_prefs`).
     let bare = app.full_screen_document() || app.hidden_interface().window_ui;
+    // The OCR review screen takes the pages' place too: the floating toolbar would cover its page list.
     let organizing = app.active_ids().and_then(|(index, _)| app.views.get(index)).is_some_and(|view| view.organize);
-    let toolbar = active && !app.hotbar_hidden() && !organizing && !expanded;
+    let toolbar = active && !app.hotbar_hidden() && !organizing && !expanded && !app.ocr_verify.open;
     let anchor = rail_anchor(app);
     keep_toolbar_in_the_margin(app);
     fit_tools_to_window(app, ui);
