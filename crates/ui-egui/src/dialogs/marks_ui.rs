@@ -873,9 +873,12 @@ fn rows(kind: MarkKind, g: &Geometry, which: Option<&[(String, String)]>) -> Vec
             rows.push(Param::new("source", tl!("Source"), ParamKind::radio(source.map(|(i, l)| (i, l.into())).to_vec(), Some("text".into()))));
             file_rows(&mut rows);
             rows.push(Param::new("wm.text", tl!("Text"), ParamKind::text("")).multiline(2).hint("CONFIDENTIAL").enabled_when("source", "text"));
+            // Fit, size and colour on one line, to keep the preview inside a 900-pixel window.
             rows.push(Param::new("wm.fit", tl!("Fit to page"), ParamKind::bool(true)).enabled_when("source", "text"));
-            rows.push(Param::number("wm.size", tl!("Size"), 72.0, 1.0, 0).bounds(Some(6.0), Some(300.0)).enabled_when("wm.fit", false));
-            rows.push(Param::new("marks.wm.colour", tl!("Colour"), ParamKind::color(None)));
+            rows.push(
+                Param::number("wm.size", tl!("Size"), 72.0, 1.0, 0).bounds(Some(6.0), Some(300.0)).enabled_when("wm.fit", false).beside_previous(),
+            );
+            rows.push(Param::new("marks.wm.colour", tl!("Colour"), ParamKind::color(None)).beside_previous());
             rows.push(Param::new("wm.rotation", tl!("Rotation"), ParamKind::angle(0.0)));
             rows.push(percent("wm.opacity", tl!("Opacity"), 100.0));
             let place =
@@ -883,19 +886,23 @@ fn rows(kind: MarkKind, g: &Geometry, which: Option<&[(String, String)]>) -> Vec
             rows.push(Param::new("wm.behind", tl!("Location"), ParamKind::radio(place.map(|(i, l)| (i, l.into())).to_vec(), Some("behind".into()))));
             let across = [tl!("Left"), tl!("Centre"), tl!("Right")];
             let up = [tl!("Bottom"), tl!("Centre"), tl!("Top")];
-            for (k, from, names, distance) in [
+            let axes = [
                 (0, tl!("Horizontal position from"), across, tl!("Horizontal distance")),
                 (1, tl!("Vertical position from"), up, tl!("Vertical distance")),
-            ] {
+            ];
+            // Both choices, then both distances (across, then up), so that the distances share a line.
+            for (k, from, names, _) in axes {
                 let options = EDGES.into_iter().zip(names).map(|(e, name)| (edge_id(k, e).to_string(), name.to_string()));
-                rows.push(Param::new(format!("wm.from.{k}"), from, choice(options, "centre")));
+                let row = Param::new(format!("wm.from.{k}"), from, choice(options, "centre"));
+                rows.push(if k == 0 { row } else { row.beside_previous() });
+            }
+            for (k, _, _, distance) in axes {
                 // In the Preferences unit, as the Header & Footer margins are; kept in points.
                 let m = &g.units;
-                rows.push(
-                    Param::number(format!("wm.offset.{k}"), distance, 0.0, m.kind.step(), m.decimals)
-                        .unit(m.kind)
-                        .bounds(Some(-MAX_OFFSET * m.per), Some(MAX_OFFSET * m.per)),
-                );
+                let row = Param::number(format!("wm.offset.{k}"), distance, 0.0, m.kind.step(), m.decimals)
+                    .unit(m.kind)
+                    .bounds(Some(-MAX_OFFSET * m.per), Some(MAX_OFFSET * m.per));
+                rows.push(if k == 0 { row } else { row.beside_previous() });
             }
         }
         MarkKind::Background => {
