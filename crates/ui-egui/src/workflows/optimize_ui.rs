@@ -350,7 +350,12 @@ fn image_rows(block: &str, title: &str, defaults: &ImageSettings) -> Vec<Param> 
     let options = [("jpeg", "JPEG"), ("flate", tl!("ZIP")), ("retain", tl!("Retain existing"))];
     vec![
         Param::section(tl!(title).to_string()),
-        bool_row(key(block, DOWNSAMPLE), "Bicubic downsampling to", defaults.downsample).beside_next(),
+        // The tab's first number box opens focused, and on a shared line of a scrolling dialog it is
+        // painted cut down the middle: the first block gives it a line of its own.
+        {
+            let row = bool_row(key(block, DOWNSAMPLE), "Bicubic downsampling to", defaults.downsample);
+            if block == COLOR { row } else { row.beside_next() }
+        },
         ppi_row(block, TARGET_PPI, "Resolution (ppi)", defaults.target_ppi),
         ppi_row(block, ABOVE_PPI, "For images above (ppi)", defaults.above_ppi),
         Param::new(
