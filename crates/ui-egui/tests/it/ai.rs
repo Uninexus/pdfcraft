@@ -115,3 +115,59 @@ fn open_preferences_in_the_ai_window_lands_on_the_ai_settings() {
     assert!(screen.contains_rect(focused), "the focus {focused:?} is outside {screen:?}");
     assert!(focused.top() > heading.top(), "the focus {focused:?} is above the heading {heading:?}");
 }
+
+/// Two documents of three pages each; the second is in front.
+fn two_documents() -> Harness<'static, PdfCraftApp> {
+    let mut h = harness(3);
+    let bytes = pdfcraft_engine::Session::new().create_from_text("u", "Other\n\u{c}Other\n\u{c}Other").unwrap().to_vec();
+    h.state_mut().open_bytes(&egui::Context::default(), "other.pdf", None, bytes).unwrap();
+    h.run_steps(3);
+    h
+}
+
+fn pages_of(h: &Harness<'static, PdfCraftApp>, view: usize) -> usize {
+    h.state().session.get(h.state().views[view].id).unwrap().info.pages.len()
+}
+
+#[test]
+fn a_proposal_made_for_one_document_is_not_offered_or_made_on_another() {
+    let mut h = two_documents();
+    let ctx = h.ctx.clone();
+    h.state_mut().active = Some(0);
+    h.state_mut().ai_propose_for_test("drop the last", &[("delete_pages", json!({ "pages": [3] }))]).unwrap();
+    // The window is closed, another tab is picked, and the window is opened again.
+    h.state_mut().active = Some(1);
+    assert!(h.execute("ai.edit"));
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("Make these changes").is_none(), "the other document's proposal is not offered");
+    h.state_mut().ai_apply_for_test(&ctx);
+    assert_eq!((pages_of(&h, 0), pages_of(&h, 1)), (3, 3), "nothing was made");
+    // Back on the document it was made for, it is still there.
+    h.state_mut().active = Some(0);
+    h.run_steps(3);
+    h.get_by_label_contains("Make these changes");
+}
+
+#[test]
+fn undoing_ai_changes_never_takes_back_anything_else() {
+    let mut h = two_documents();
+    let ctx = h.ctx.clone();
+    h.state_mut().active = Some(0);
+    h.state_mut().ai_propose_for_test("drop the last", &[("delete_pages", json!({ "pages": [3] }))]).unwrap();
+    assert_eq!(h.state_mut().ai_apply_for_test(&ctx), None);
+    // Another document, with a change of its own.
+    h.state_mut().active = Some(1);
+    assert!(h.state_mut().apply_edit(&ctx, pdfcraft_engine::Edit::DeletePages { pages: vec![0] }));
+    assert!(h.execute("ai.edit"));
+    h.run_steps(3);
+    assert!(h.query_by_label("Undo these changes").is_none(), "not offered on another document");
+    h.state_mut().ai_undo_for_test(&ctx);
+    assert_eq!((pages_of(&h, 0), pages_of(&h, 1)), (2, 2), "neither document changed");
+    // A later change of the first document is not taken back as if it were the assistant's.
+    h.state_mut().active = Some(0);
+    assert!(h.state_mut().apply_edit(&ctx, pdfcraft_engine::Edit::DeletePages { pages: vec![0] }));
+    h.run_steps(3);
+    assert!(h.query_by_label("Undo these changes").is_none(), "not offered after a later change");
+    h.state_mut().ai_undo_for_test(&ctx);
+    assert_eq!(pages_of(&h, 0), 1, "the later change stays");
+}
