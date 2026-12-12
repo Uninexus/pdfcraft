@@ -334,10 +334,12 @@ fn left_out(file: &str, report: &pdfcraft_xfdf::Report) -> Option<crate::ImportL
 }
 
 /// Import the comments of another PDF, `file`, noting those left without a page for the caller's
-/// [`EditNotice::ImportLeftOut`](crate::EditNotice). Not in the repair log: nothing was repaired.
+/// [`EditNotice::ImportLeftOut`](crate::EditNotice). Dropped actions go to the repair log, as for
+/// the other comment formats.
 fn import_comments_of_pdf(doc: &mut pdfcraft_cos::Document, src: &pdfcraft_cos::Document, file: &str, cx: &mut EditCtx) -> Result<(), EditError> {
-    let off_page = import_pdf_comments(doc, src)?;
-    cx.import_left_out.extend(left_out(file, &pdfcraft_xfdf::Report { off_page, ..Default::default() }));
+    let report = import_pdf_comments(doc, src)?;
+    note_actions_dropped(doc, &report);
+    cx.import_left_out.extend(left_out(file, &report));
     Ok(())
 }
 
