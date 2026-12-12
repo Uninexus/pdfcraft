@@ -4,6 +4,15 @@ use egui_kittest::{Harness, kittest::Queryable};
 use pdfcraft_ui_egui::PdfCraftApp;
 use pdfcraft_ui_egui::settings::{PdfCraftSettings, import_json};
 
+/// Each harness that renders makes its own wgpu device, and two devices working at once can crash the process (see
+/// `gpu()` in `tests/it/main.rs`). Declared before the harness, so it is released after the device is dropped.
+static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn gpu() -> std::sync::MutexGuard<'static, ()> {
+    // A test that panicked while holding it leaves nothing to clean up.
+    GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Whether some pixel of the viewport outside every page rectangle differs between the two frames:
 /// the shadow band round the pages.
 fn differs_outside_pages(on: &image::RgbaImage, off: &image::RgbaImage, viewport: egui::Rect, pages: &[egui::Rect]) -> bool {
@@ -18,6 +27,7 @@ fn differs_outside_pages(on: &image::RgbaImage, off: &image::RgbaImage, viewport
 
 #[test]
 fn viewer_shadows_follow_the_preference_without_moving_pages() {
+    let _gpu = gpu();
     for theme in ["light", "dark"] {
         for layout in ["single", "two-page", "continuous", "two-up"] {
             let mut h = harness(theme);
@@ -42,6 +52,7 @@ fn viewer_shadows_follow_the_preference_without_moving_pages() {
 
 #[test]
 fn checkbox_and_multiple_documents_do_not_edit_pdf_state() {
+    let _gpu = gpu();
     let mut h = harness("light");
     let ctx_h = h.ctx.clone();
     h.state_mut().open_bytes(&ctx_h, "second.pdf", None, pdf()).unwrap();
@@ -100,6 +111,7 @@ fn checkbox_and_multiple_documents_do_not_edit_pdf_state() {
 
 #[test]
 fn rendered_page_content_is_identical_with_and_without_decoration() {
+    let _gpu = gpu();
     let mut h = harness("dark");
     h.set_option("panel", "pages").unwrap();
     h.set_option("zoom", "175").unwrap();
