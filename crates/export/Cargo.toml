@@ -16,7 +16,7 @@ craft-mime.workspace = true
 craft-rtf = { workspace = true, features = ["doc"] }
 craft-wordmodel.workspace = true
 craft-docx.workspace = true
-craft-html = { git = "https://github.com/Uninexus/craft-libs", rev = "4960cd9419c7303c07db09e0abca62cf346ebebc", version = "0.1.0", features = ["standalone"] }
+craft-html = { git = "https://github.com/Uninexus/craft-libs", rev = "00c1820fbeb0971a9c197c9efd0214d4dd8d543c", version = "0.1.0", features = ["standalone"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 craft-pptx.workspace = true
 craft-xml.workspace = true
