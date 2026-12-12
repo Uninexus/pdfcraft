@@ -487,3 +487,24 @@ fn ocr_verify_screen_empty_walk() {
     h.run_steps(2);
     assert_eq!(h.state().ocr_verify.selected, None);
 }
+
+/// The floating quick toolbar has no tool for the OCR review screen and sat on top of its page
+/// list, so it leaves while that screen is up and comes back on Exit.
+#[test]
+fn ocr_verify_screen_is_not_covered_by_the_floating_toolbar() {
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
+        app.open_bytes(&egui::Context::default(), "scan.pdf", None, scan()).unwrap();
+        app
+    });
+    h.run_steps(4);
+    let toolbar = |h: &Harness<'_, PdfCraftApp>| h.query_by_role_and_label(egui::accesskit::Role::Group, "Toolbar").is_some();
+    assert!(toolbar(&h));
+    assert!(h.execute("ocr.correct"));
+    h.run_steps(3);
+    assert!(!toolbar(&h), "the toolbar is over the OCR review screen");
+    h.get_by_label("Exit").click();
+    h.run_steps(3);
+    assert!(toolbar(&h), "Exit brings the toolbar back");
+}
