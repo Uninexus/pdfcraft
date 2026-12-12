@@ -907,6 +907,9 @@ pub struct PdfCraftApp {
     /// The Search panel's All open documents scope and what its search found.
     pub open_docs_search: open_docs_search_ui::OpenDocsSearch,
     pub(crate) folder_search_jobs: Queue<(), Result<pdfcraft_engine::folder_search::Summary, String>>,
+    /// The running Add Bates numbering to files job's count, and the queue its closing message comes on.
+    pub bates_files_run: Option<std::sync::Arc<JobCount>>,
+    pub(crate) bates_files_jobs: Queue<(), String>,
     /// Pages copied or cut in Organize Pages, ready to paste (into any document).
     pub page_clipboard: Option<PageClip>,
     /// Copied comments (XFDF), to paste into this or another document (M14).

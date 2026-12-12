@@ -1,13 +1,14 @@
 //! Bates numbering ▸ Add to files…: numbers several files as one run, in list order, each file
 //! starting after the last number of the one before. It writes numbered copies and never changes
 //! the originals. Nothing is written unless every file can be numbered, and no copy replaces a
-//! file. The numbering rules are the engine's ([`pdfcraft_engine::BatesFormat`]).
+//! file. The numbering rules are the engine's ([`pdfcraft_engine::BatesFormat`]). The run works on the
+//! host's job queue with a progress card and Cancel, so a long list doesn't hold the window.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use craft::host::{PickRequest, WriteIntent};
+use craft::host::{Files, PickRequest, Wake, WriteIntent};
 use craft::theme::variant::Tone;
 use craft::ui::contract::{Bind, Show as _};
 use craft::ui::dialog::dialog_id;
@@ -16,7 +17,8 @@ use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, HostedParamDia
 use pdfcraft_engine::{BATES_MAX_BYTES, BATES_MAX_FILES, BatesError, BatesFormat, EditError, Session};
 use pdfcraft_render::OpenError;
 
-use crate::PdfCraftApp;
+use crate::notices::{self, ProgressKey, ProgressNotice};
+use crate::{JobCount, PdfCraftApp};
 
 /// The dialog's key.
 const KEY: &str = "edit.bates_files";
@@ -185,31 +187,127 @@ impl PdfCraftApp {
             let pick = PickRequest::folder("edit.bates_files").title(tl!("Choose a folder for the numbered copies"));
             self.pick_file(pick, None, move |app, _, picked| {
                 if let Some(dir) = picked.first_path() {
-                    app.number_files(&request, Some(&dir));
+                    app.start_bates_files(request, Some(dir));
                 }
             });
         } else {
-            self.number_files(&request, None);
+            self.start_bates_files(request, None);
         }
     }
 
-    /// Numbers `request`'s files and writes the copies, or writes nothing and says why.
-    fn number_files(&mut self, request: &Request, folder: Option<&Path>) {
+    /// Numbers `request`'s files on the job queue, then writes the copies.
+    fn start_bates_files(&mut self, request: Request, folder: Option<PathBuf>) {
+        if self.bates_files_run.is_some() {
+            self.notify_tr("Bates numbering is already running");
+            return;
+        }
+        // A result nobody took is not this run's.
+        while self.bates_files_jobs.try_recv().is_some() {}
+        let progress = Arc::new(JobCount::default());
+        progress.set(0, request.files.len().saturating_mul(STEPS_A_FILE));
+        let (count, wake, host) = (progress.clone(), self.wake.clone(), self.host.clone());
+        // The message is written on a worker thread: in the UI's language.
+        let lang = crate::i18n::current();
+        self.bates_files_jobs.submit((), Default::default(), move |_| {
+            crate::i18n::set_current(lang);
+            let run = Run { files: host.files(), count: &count, wake: &wake, total: request.files.len() };
+            run.number_files(&request, folder.as_deref())
+        });
+        self.bates_files_run = Some(progress);
+        self.post_bates_files_progress();
+    }
+
+    /// Stops the run at its next file. Copies already written stay.
+    pub fn cancel_bates_files(&mut self) {
+        let Some(run) = &self.bates_files_run else { return };
+        run.cancel();
+        self.post_bates_files_progress();
+    }
+
+    fn post_bates_files_progress(&mut self) {
+        let Some(run) = &self.bates_files_run else { return };
+        let (done, total) = run.read();
+        let total = total.max(1);
+        let cancelling = run.cancelled();
+        let label = if cancelling {
+            tl!("Cancelling…").to_string()
+        } else {
+            crate::i18n::fmt(tl!("Numbering files… step {d} of {t}"), &[("d", &(done + 1).min(total).to_string()), ("t", &total.to_string())])
+        };
+        let fraction = done.min(total) as f32 / total as f32;
+        notices::set_progress(self, ProgressKey::BatesFiles, ProgressNotice { label, fraction, cancellable: !cancelling });
+    }
+
+    /// Shows the run's progress, and how it ended when it is done.
+    pub(crate) fn poll_bates_files(&mut self) {
+        let Some(progress) = self.bates_files_run.clone() else { return };
+        if let Some(finished) = self.bates_files_jobs.try_recv() {
+            self.bates_files_run = None;
+            notices::end_progress(self, ProgressKey::BatesFiles);
+            self.notify(finished.result);
+            return;
+        }
+        if progress.take_change().is_some() {
+            self.post_bates_files_progress();
+        }
+    }
+}
+
+/// The steps the progress card counts for each file: it is read, numbered and written.
+const STEPS_A_FILE: usize = 3;
+
+fn cancelled_before_writing() -> String {
+    tl!("Bates numbering was cancelled. Nothing was written.").to_owned()
+}
+
+/// One run, on a worker thread.
+struct Run<'a> {
+    files: &'a dyn Files,
+    count: &'a JobCount,
+    wake: &'a Wake,
+    /// How many files the run has.
+    total: usize,
+}
+
+impl Run<'_> {
+    /// Counts `done` steps as finished, or gives `false` once the run is cancelled.
+    fn step(&self, done: usize) -> bool {
+        self.count.set(done, self.total.saturating_mul(STEPS_A_FILE));
+        self.wake.wake();
+        !self.count.cancelled()
+    }
+
+    /// Numbers `request`'s files and writes the copies, or writes nothing and says why. Gives what
+    /// to tell the user.
+    fn number_files(&self, request: &Request, folder: Option<&Path>) -> String {
         let targets = targets(&request.files, &request.ending, folder);
         let numbered = self.refuse_targets(&request.files, &targets).and_then(|()| self.number_all(request, targets, BATES_MAX_BYTES));
         let (numbered, first, last) = match numbered {
             Ok(done) => done,
-            Err(reason) => {
-                self.notify(crate::i18n::fmt(tl!("Nothing was numbered: {reason}"), &[("reason", &reason)]));
-                return;
-            }
+            Err(_) if self.count.cancelled() => return cancelled_before_writing(),
+            Err(reason) => return crate::i18n::fmt(tl!("Nothing was numbered: {reason}"), &[("reason", &reason)]),
         };
         for (done, file) in numbered.iter().enumerate() {
-            if let Err(e) = self.host.files().write(&file.target, &file.bytes, WriteIntent::SaveAs) {
+            if !self.step(self.total.saturating_mul(2).saturating_add(done)) {
+                return if done == 0 {
+                    cancelled_before_writing()
+                } else {
+                    crate::i18n::fmt(
+                        tl!("Bates numbering was cancelled after {n} files. Those are written; the rest were not."),
+                        &[("n", &done.to_string())],
+                    )
+                };
+            }
+            // Looked at again: the app stays in use while the run works, so a file can appear meanwhile.
+            let written = if self.files.exists(&file.target) {
+                Err(tl!("a file with that name appeared during the run").to_owned())
+            } else {
+                self.files.write(&file.target, &file.bytes, WriteIntent::SaveAs).map_err(|e| e.to_string())
+            };
+            if let Err(e) = written {
                 let (n, total) = (done.to_string(), numbered.len().to_string());
-                let args = [("n", n.as_str()), ("total", total.as_str()), ("name", &name_of(&file.target)), ("e", &e.to_string())];
-                self.notify_fmt("Wrote {n} of {total} numbered copies; couldn't write {name}: {e}", &args);
-                return;
+                let args = [("n", n.as_str()), ("total", total.as_str()), ("name", &name_of(&file.target)), ("e", &e)];
+                return crate::i18n::fmt(tl!("Wrote {n} of {total} numbered copies; couldn't write {name}: {e}"), &args);
             }
         }
         let n = numbered.len().to_string();
@@ -217,7 +315,7 @@ impl PdfCraftApp {
         let (first, last) = (request.format.label(first), request.format.label(last));
         let args = [("n", n.as_str()), ("first", &first), ("last", &last), ("next", &next)];
         // The next number is what a following run starts from, so the series can go on.
-        self.notify_fmt("Numbered {n} files from {first} to {last}. The next start number is {next}.", &args);
+        crate::i18n::fmt(tl!("Numbered {n} files from {first} to {last}. The next start number is {next}."), &args)
     }
 
     /// Refuses a copy that would land on an original, on another copy, or on a file that exists.
@@ -232,7 +330,7 @@ impl PdfCraftApp {
             if !taken.insert(same_key(target)) {
                 return Err(crate::i18n::fmt(tl!("two copies would be named {name}"), &[("name", &name)]));
             }
-            if self.host.files().exists(target) {
+            if self.files.exists(target) {
                 return Err(crate::i18n::fmt(tl!("{name} already exists"), &[("name", &name)]));
             }
         }
@@ -245,7 +343,10 @@ impl PdfCraftApp {
         let mut session = Session::new();
         let mut ids = Vec::with_capacity(request.files.len());
         let mut read = 0u64;
-        for source in &request.files {
+        for (index, source) in request.files.iter().enumerate() {
+            if !self.step(index) {
+                return Err(cancelled_before_writing());
+            }
             ids.push(self.open_source(&mut session, source, &mut read, max_bytes)?);
         }
         let pages: Vec<usize> = ids.iter().map(|&id| session.get(id).map_or(0, |d| d.info.pages.len())).collect();
@@ -258,6 +359,9 @@ impl PdfCraftApp {
         let mut numbered = Vec::with_capacity(ids.len());
         for (index, ((&id, span), target)) in ids.iter().zip(&spans).zip(targets).enumerate() {
             let failed = |e: EditError| crate::i18n::fmt(tl!("couldn't number {name}: {e}"), &[("name", &name(index)), ("e", &e.to_string())]);
+            if !self.step(self.total.saturating_add(index)) {
+                return Err(cancelled_before_writing());
+            }
             session.add_bates(id, &request.format, span.first).map_err(failed)?;
             let bytes = session.save_full_bytes(id).map_err(failed)?;
             session.check_save(id, &bytes).map_err(failed)?;
@@ -283,11 +387,8 @@ impl PdfCraftApp {
         if size_on_disk(source).is_some_and(|len| within(*read, len, max_bytes).is_none()) {
             return Err(too_big());
         }
-        let bytes = self
-            .host
-            .files()
-            .read(source)
-            .map_err(|e| crate::i18n::fmt(tl!("couldn't read {name}: {e}"), &[("name", &name), ("e", &e.to_string())]))?;
+        let bytes =
+            self.files.read(source).map_err(|e| crate::i18n::fmt(tl!("couldn't read {name}: {e}"), &[("name", &name), ("e", &e.to_string())]))?;
         *read = u64::try_from(bytes.len()).ok().and_then(|len| within(*read, len, max_bytes)).ok_or_else(too_big)?;
         let id = session.open(name.clone(), None, Arc::new(bytes), None).map_err(|e| match e {
             OpenError::NeedsPassword | OpenError::WrongPassword => crate::i18n::fmt(tl!("{name} is password-protected"), &[("name", &name)]),
@@ -331,7 +432,8 @@ mod tests {
     fn refusal_for(app: &PdfCraftApp, source: &Path, max_bytes: u64) -> String {
         let request = request(vec![source.to_path_buf()]);
         let targets = targets(&request.files, &request.ending, None);
-        app.number_all(&request, targets, max_bytes).err().expect("the run is refused")
+        let run = Run { files: app.host.files(), count: &JobCount::default(), wake: &app.wake, total: 1 };
+        run.number_all(&request, targets, max_bytes).err().expect("the run is refused")
     }
 
     #[test]
