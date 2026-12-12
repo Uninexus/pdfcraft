@@ -590,10 +590,8 @@ fn redaction_codes_become_the_overlay_text() {
     let mut h = harness();
     assert!(h.execute("redact.properties"));
     h.run_steps(2);
-    h.get_by_role_and_label(Role::Dialog, "Redaction Tool Properties");
-    // The long properties dialog opens scrolled below this row; bring it into view first.
-    h.get_by_label("Use overlay text").scroll_to_me();
-    h.run_steps(3);
+    h.run_steps(4);
+    // The long properties dialog opens at its top, not down at its last field.
     assert!(h.get_by_role_and_label(Role::Dialog, "Redaction Tool Properties").rect().contains_rect(h.get_by_label("Use overlay text").rect()));
     h.get_by_label("Use overlay text").click();
     h.run_steps(2);

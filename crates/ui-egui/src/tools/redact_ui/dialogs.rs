@@ -16,6 +16,7 @@ use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::patterns::form_dialogs::{DialogFields, FormDialog, HostedParamDialog, ParamDialog};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::UnitKind;
+use craft::ui::runtime::focus::Initial;
 use craft::ui::runtime::requests::ColorRequest;
 use craft::ui::text::{NumberField, TextField};
 use egui::Ui;
@@ -150,10 +151,15 @@ pub(crate) fn show_props(app: &mut PdfCraftApp, ui: &mut Ui) {
     let mut open = true;
     let recent = app.recent_colours.clone();
     let mut request = None;
-    let shown = FormDialog::new(tl!("Redaction Tool Properties"), Bind::bound(&mut draft)).opened(Bind::bound(&mut open)).show(ui, |ui, _, d| {
-        props_rows(ui, d, &recent, &mut request);
-        true
-    });
+    // Focus starts on OK: the first field that takes text can be Opacity, at the very end of a long dialog, which
+    // would then open scrolled to the bottom.
+    let shown = FormDialog::new(tl!("Redaction Tool Properties"), Bind::bound(&mut draft))
+        .opened(Bind::bound(&mut open))
+        .shaped(|dialog| dialog.initial_focus(Initial::Default))
+        .show(ui, |ui, _, d| {
+            props_rows(ui, d, &recent, &mut request);
+            true
+        });
     if let Some(request) = request {
         let key = request.key.clone();
         app.open_colour_picker(crate::colour_picker::PickerHost::App, request, move |app: &mut PdfCraftApp, _: &egui::Context, colour: Srgba| {
