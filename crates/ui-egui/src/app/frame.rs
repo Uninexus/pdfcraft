@@ -21,7 +21,7 @@ impl PdfCraftApp {
             let egui::Event::Key { key, pressed: true, modifiers, .. } = event else { return true };
             !crate::link_ui::view_key(self, *key, *modifiers)
         });
-        self.return_focus_from_preferences(ctx);
+        self.return_focus_after_dialogs(ctx);
         // A panel opened by keys takes the focus a couple of passes later, after the palette or menu has given its own back.
         if let Some((panel, passes)) = self.panel_focus {
             self.panel_focus = passes.checked_sub(1).map(|left| (panel, left));
@@ -59,26 +59,31 @@ impl PdfCraftApp {
         self.last_frame_active = self.active_ids().map(|(_, id)| id);
     }
 
-    /// Keeps what had the focus while Preferences is closed, and puts the focus back there after it closes when nothing
-    /// else took it: the button that opened it is off while the window is up, so the framework forgets it.
-    fn return_focus_from_preferences(&mut self, ctx: &egui::Context) {
-        if self.preferences.is_some() {
-            self.prefs_return = Some(2);
+    /// Keeps what had the focus while no dialog is open, and puts the focus back there after the last one closes when
+    /// nothing else took it: what opened it is off while the dialog is up, so the framework forgets it.
+    fn return_focus_after_dialogs(&mut self, ctx: &egui::Context) {
+        if self.modal_open() {
+            self.dialog_return = Some(2);
+            return;
+        }
+        // The command palette's own field is gone once a command it ran has opened a dialog.
+        if self.palette_open {
             return;
         }
         let focused = ctx.memory(|memory| memory.focused());
-        match self.prefs_return {
-            None => self.focus_before_prefs = focused,
+        match self.dialog_return {
+            // Kept over passes with no focus, such as the one between the palette closing and its dialog opening.
+            None => self.focus_before_dialog = focused.or(self.focus_before_dialog),
             Some(0) => {
-                self.prefs_return = None;
+                self.dialog_return = None;
                 if focused.is_none()
-                    && let Some(id) = self.focus_before_prefs
+                    && let Some(id) = self.focus_before_dialog
                 {
                     craft::ui::runtime::focus::request(ctx, craft::ui::runtime::focus::FocusTarget::Id(id));
                 }
             }
             Some(passes) => {
-                self.prefs_return = Some(passes - 1);
+                self.dialog_return = Some(passes - 1);
                 ctx.request_repaint();
             }
         }
