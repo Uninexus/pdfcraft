@@ -451,6 +451,7 @@ fn all_tools() -> Vec<ToolDef> {
                 "query": { "type": "string", "minLength": 1 },
                 "case_sensitive": { "type": "boolean", "description": "Match case (default false)." },
                 "whole_words": { "type": "boolean", "description": "Whole words only (default false)." },
+                "any_word": { "type": "boolean", "description": "Match any of the words: each word of query on its own, not the whole phrase (default false; at most 64 words)." },
                 "include_comments": { "type": "boolean", "description": "Search comments too (default false)." },
                 "include_bookmarks": { "type": "boolean", "description": "Search bookmark titles too (default false)." },
                 "recursive": { "type": "boolean", "description": "Also search sub-folders, to 32 levels (default false)." },

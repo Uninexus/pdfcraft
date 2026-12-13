@@ -84,6 +84,8 @@ pub struct Find {
     pub case_query: String,
     /// Shown in the Search panel (Advanced Search) instead of the find bar.
     pub in_panel: bool,
+    /// The Search panel's "Match any of the words". The find bar has no such choice and drops it.
+    pub any_word: bool,
     /// Find and replace (in Edit text mode): the Replace row shows, with what replaces a match.
     pub replacing: bool,
     pub replacement: String,
@@ -202,7 +204,7 @@ impl DocView {
         let mut reveal = false;
         for &p in &pages {
             if let Some(text) = self.session.texts.get(&p) {
-                reveal |= f.matches.set_page(p, text.find_opts(&f.case_query, f.options.match_case, f.options.whole_word));
+                reveal |= f.matches.set_page(p, text.find_words(&f.case_query, f.options.match_case, f.options.whole_word, f.any_word, usize::MAX));
             }
         }
         let target = f.matches.current_match().map(|m| m.page).filter(|_| reveal);
@@ -216,7 +218,7 @@ impl DocView {
         if f.case_query.trim().is_empty() {
             return;
         }
-        let reveal = f.matches.set_page(page, text.find_opts(&f.case_query, f.options.match_case, f.options.whole_word));
+        let reveal = f.matches.set_page(page, text.find_words(&f.case_query, f.options.match_case, f.options.whole_word, f.any_word, usize::MAX));
         let target = f.matches.current_match().map(|m| m.page).filter(|_| reveal);
         if let Some(p) = target {
             self.flash_match(p);
@@ -229,7 +231,7 @@ impl DocView {
         let Some(f) = self.find.as_mut() else { return };
         // The Search panel lists them also in Edit text mode, where only the find bar (with Replace) leaves them out.
         let on = f.include_comments && (f.in_panel || !editing) && !f.case_query.trim().is_empty();
-        let hits = if on { find_comment_hits(doc, &f.case_query, &f.options) } else { Vec::new() };
+        let hits = if on { find_comment_hits(doc, &f.case_query, &f.options, f.any_word) } else { Vec::new() };
         if hits == f.comment_hits {
             return;
         }
@@ -246,7 +248,7 @@ impl DocView {
     pub(super) fn sync_find_bookmarks(&mut self, doc: &pdfcraft_engine::Document, editing: bool) {
         let Some(f) = self.find.as_mut() else { return };
         let on = f.include_bookmarks && (f.in_panel || !editing) && !f.case_query.trim().is_empty();
-        let hits = if on { find_bookmark_hits(&doc.info.outline, &f.case_query, &f.options) } else { Vec::new() };
+        let hits = if on { find_bookmark_hits(&doc.info.outline, &f.case_query, &f.options, f.any_word) } else { Vec::new() };
         if hits == f.bookmark_hits {
             return;
         }
@@ -376,17 +378,23 @@ impl DocView {
 /// The matcher for comments and bookmark titles: page search's rules ([`TextQuery`]), so match case and whole words
 /// apply and a phrase of any length is searched for whole. The craft-libs `FindPattern` is not used: it refuses a long
 /// phrase and reads `^` as a code, which page search does not.
-fn listed_query(query: &str, options: &FindOptions) -> TextQuery {
-    TextQuery::new(query, options.match_case, options.whole_word)
+fn listed_query(query: &str, options: &FindOptions, any_word: bool) -> Vec<TextQuery> {
+    let terms = if any_word { pdfcraft_render::text::query_words(query) } else { vec![query] };
+    terms.into_iter().map(|term| TextQuery::new(term, options.match_case, options.whole_word)).collect()
+}
+
+/// Whether `text` holds any of `queries`.
+fn holds(queries: &[TextQuery], text: &str) -> bool {
+    queries.iter().any(|query| !query.find_in(text, 1).is_empty())
 }
 
 /// The comments whose text, or a reply's, holds `query` under the find `options` ([`listed_query`]), in page order.
 /// Nothing while comments are hidden; a comment of a hidden type is skipped.
-fn find_comment_hits(doc: &pdfcraft_engine::Document, query: &str, options: &FindOptions) -> Vec<CommentHit> {
+fn find_comment_hits(doc: &pdfcraft_engine::Document, query: &str, options: &FindOptions, any_word: bool) -> Vec<CommentHit> {
     if doc.comments_hidden() {
         return Vec::new();
     }
-    let pattern = listed_query(query, options);
+    let pattern = listed_query(query, options, any_word);
     let info = &doc.info;
     let hidden = doc.hidden_comment_types();
     // Each thread's text: the comment's and its replies' (not status changes).
@@ -408,11 +416,11 @@ fn find_comment_hits(doc: &pdfcraft_engine::Document, query: &str, options: &Fin
         .filter(|a| a.is_comment() && !a.is_group_member() && !hidden.contains(&a.subtype))
         .filter_map(|a| {
             let text = texts.get(&(a.page, a.index))?;
-            if pattern.find_in(text, 1).is_empty() {
+            if !holds(&pattern, text) {
                 return None;
             }
             // A match across two lines has no single line to show: the thread's first stands for it.
-            let line = text.lines().find(|line| !pattern.find_in(line, 1).is_empty()).or_else(|| text.lines().next());
+            let line = text.lines().find(|line| holds(&pattern, line)).or_else(|| text.lines().next());
             let rect = a.shown_rect(info.pages.get(a.page).map_or(0, |p| p.rotation));
             Some(CommentHit { key: (a.page, a.index), rect, excerpt: shortened(line.unwrap_or_default()) })
         })
@@ -433,8 +441,8 @@ fn shortened(text: &str) -> String {
 
 /// The bookmarks whose title holds `query` under the find `options`, in outline order. A bookmark that goes to no
 /// page of this document (a web address, another file) is left out: finding it must not run it.
-fn find_bookmark_hits(outline: &[OutlineItem], query: &str, options: &FindOptions) -> Vec<BookmarkHit> {
-    fn walk(items: &[OutlineItem], depth: usize, pattern: &TextQuery, out: &mut Vec<BookmarkHit>) {
+fn find_bookmark_hits(outline: &[OutlineItem], query: &str, options: &FindOptions, any_word: bool) -> Vec<BookmarkHit> {
+    fn walk(items: &[OutlineItem], depth: usize, pattern: &[TextQuery], out: &mut Vec<BookmarkHit>) {
         if depth >= MAX_BOOKMARK_DEPTH {
             return;
         }
@@ -443,7 +451,7 @@ fn find_bookmark_hits(outline: &[OutlineItem], query: &str, options: &FindOption
                 return;
             }
             if let Some(page) = item.page
-                && !pattern.find_in(&item.title, 1).is_empty()
+                && holds(pattern, &item.title)
             {
                 out.push(BookmarkHit { title: item.title.clone(), page, view: item.view });
             }
@@ -451,7 +459,7 @@ fn find_bookmark_hits(outline: &[OutlineItem], query: &str, options: &FindOption
         }
     }
     let mut hits = Vec::new();
-    walk(outline, 0, &listed_query(query, options), &mut hits);
+    walk(outline, 0, &listed_query(query, options, any_word), &mut hits);
     hits
 }
 
@@ -461,6 +469,7 @@ pub(crate) fn listed_matches(
     doc: &pdfcraft_engine::Document,
     query: &str,
     options: &FindOptions,
+    any_word: bool,
     comments: bool,
     bookmarks: bool,
 ) -> Vec<pdfcraft_engine::folder_search::Match> {
@@ -470,10 +479,10 @@ pub(crate) fn listed_matches(
     };
     let mut found = Vec::new();
     if comments {
-        found.extend(find_comment_hits(doc, query, options).into_iter().map(|hit| listed(hit.key.0, tl!("Comment"), hit.excerpt)));
+        found.extend(find_comment_hits(doc, query, options, any_word).into_iter().map(|hit| listed(hit.key.0, tl!("Comment"), hit.excerpt)));
     }
     if bookmarks {
-        let hits = find_bookmark_hits(&doc.info.outline, query, options);
+        let hits = find_bookmark_hits(&doc.info.outline, query, options, any_word);
         found.extend(hits.into_iter().map(|hit| listed(hit.page, tl!("Bookmark"), shortened(&hit.title))));
     }
     found
@@ -484,6 +493,10 @@ pub(crate) fn listed_matches(
 /// paragraph.
 pub(super) fn find_bar(view: &mut DocView, doc: &pdfcraft_engine::Document, area: Rect, editing: bool, ui: &mut egui::Ui) {
     let pages = doc.info.pages.len();
+    // The search is back in the bar, which only searches for the phrase.
+    if view.find.as_mut().is_some_and(|f| !f.in_panel && std::mem::take(&mut f.any_word)) {
+        view.rerun_find();
+    }
     view.sync_find_comments(doc, editing);
     view.reveal_found_comment(&doc.info);
     view.sync_find_bookmarks(doc, editing);

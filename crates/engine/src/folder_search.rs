@@ -57,6 +57,8 @@ pub struct Options {
     pub query: String,
     pub case_sensitive: bool,
     pub whole_words: bool,
+    /// Match each word of the query on its own, not the whole phrase.
+    pub any_word: bool,
     /// Search comments too.
     pub comments: bool,
     /// Search bookmark titles too.
@@ -85,6 +87,7 @@ impl Options {
             query: query.into(),
             case_sensitive: false,
             whole_words: false,
+            any_word: false,
             comments: false,
             bookmarks: false,
             recursive: false,
@@ -434,7 +437,7 @@ fn search_file(root: &Path, path: &Path, options: &Options, allowance: usize, bu
         out.pages_truncated += usize::from(text.truncated);
         // One past the allowance proves that more exist.
         let room = allowance.saturating_sub(out.matches.len());
-        let found = text.find_opts_limited(&options.query, options.case_sensitive, options.whole_words, room.saturating_add(1));
+        let found = text.find_words(&options.query, options.case_sensitive, options.whole_words, options.any_word, room.saturating_add(1));
         for (k, range) in found.into_iter().enumerate() {
             if k >= room {
                 out.more = true;
@@ -461,7 +464,10 @@ fn search_file(root: &Path, path: &Path, options: &Options, allowance: usize, bu
 /// The comments, then the bookmarks, of one document that hold the query, as the options ask. A comment is matched
 /// with its replies (not its status changes) as one thread, and listed once.
 fn listed(info: &DocInfo, options: &Options) -> Vec<Match> {
-    let holds = |text: &str| !pdfcraft_render::text::find_in_text(text, &options.query, options.case_sensitive, options.whole_words, 1).is_empty();
+    let terms = if options.any_word { pdfcraft_render::text::query_words(&options.query) } else { vec![options.query.as_str()] };
+    let holds = |text: &str| {
+        terms.iter().any(|term| !pdfcraft_render::text::find_in_text(text, term, options.case_sensitive, options.whole_words, 1).is_empty())
+    };
     let shown = |text: &str| {
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut short: String = flat.chars().take(SHOWN_CHARS).collect();
@@ -655,6 +661,22 @@ mod tests {
         assert_eq!(found("damson", false, true), [(Found::Bookmark, "damson notes".to_string())]);
         // The page matches of every file come as before.
         assert_eq!(found("needle", true, true).len(), 3);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn any_of_the_words_matches_each_word_on_its_own() {
+        let d = folder("any-word");
+        let found = |query: &str, any_word: bool| {
+            let options = Options { any_word, ..Options::new(query) };
+            search_folder_report(&d, &options, &|| false).unwrap().summary.match_count
+        };
+        // Each of the three files says "needle in a haystack".
+        assert_eq!(found("haystack needle", false), 0);
+        assert_eq!(found("haystack needle", true), 6);
+        // A word given twice counts once, and hits that overlap are one.
+        assert_eq!(found("needle needle eed", true), 3);
+        assert_eq!(found("absent needle", true), 3);
         let _ = std::fs::remove_dir_all(&d);
     }
 

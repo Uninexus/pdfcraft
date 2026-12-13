@@ -83,6 +83,40 @@ pub(super) fn find(page: &PageText, query: &str, sensitive: bool, whole_words: b
     kept
 }
 
+/// The most words "Match any of the words" looks for; the rest of a longer query is not searched.
+const MAX_WORDS: usize = 64;
+
+/// The words of `query`, as "Match any of the words" looks for them: split at whitespace, without
+/// repeats, at most [`MAX_WORDS`].
+pub fn query_words(query: &str) -> Vec<&str> {
+    let mut words: Vec<&str> = Vec::new();
+    for word in query.split_whitespace() {
+        if words.len() == MAX_WORDS {
+            break;
+        }
+        if !words.contains(&word) {
+            words.push(word);
+        }
+    }
+    words
+}
+
+/// The hits of several words as one list: in order, not overlapping (the earlier start wins, the
+/// longer on a tie), at most `limit`.
+pub(super) fn merge(mut hits: Vec<Range<usize>>, limit: usize) -> Vec<Range<usize>> {
+    hits.sort_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
+    let mut end = 0;
+    hits.retain(|hit| {
+        let keep = hit.start >= end;
+        if keep {
+            end = hit.end;
+        }
+        keep
+    });
+    hits.truncate(limit);
+    hits
+}
+
 /// The same search over strings (find and replace matches a paragraph's text with it, and the find
 /// bar comments and bookmark titles), with the query read once to look in many of them. Hyphenated
 /// line ends do not arise in a string, so there is the one reading. A query of any length is
