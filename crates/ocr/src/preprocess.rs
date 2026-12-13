@@ -226,8 +226,8 @@ type QuarterTurns = u32;
 /// profile is taken and scored by how sharply it bands (Σ Δ², the projection-profile score:
 /// upright text lines band sharply, turned text does not). The best-banding axis wins when it
 /// beats the other axis by a factor of 1.3; within the winning axis the line bands'
-/// bottom-heaviness (real text carries more ink below each line's middle — baselines and
-/// descenders) picks the quarter turn, with a 4%-of-ink margin. Anything less clear is a
+/// bottom-heaviness picks the quarter turn, with a 15%-of-ink margin, and where that is not
+/// clear (ordinary prose) its ascenders and descenders do ([`turn_by_ascenders`]). Anything less clear is a
 /// no-op (`0`), and images under 32 px are never judged.
 fn detect_orientation(image: &OcrImage) -> QuarterTurns {
     if image.min_side() < 32 {
@@ -264,7 +264,7 @@ fn detect_orientation(image: &OcrImage) -> QuarterTurns {
         } else if asyms[2] > 0.15 * total as f64 {
             2
         } else {
-            0 // the bands are not clearly bottom-heavy either way: no-op
+            turn_by_ascenders(&ink, w, h, total, 0, 2)
         }
     } else {
         if column_axis < row_axis * 1.3 {
@@ -275,8 +275,41 @@ fn detect_orientation(image: &OcrImage) -> QuarterTurns {
         } else if asyms[3] > 0.15 * total as f64 {
             3
         } else {
-            0
+            turn_by_ascenders(&ink, w, h, total, 1, 3)
         }
+    }
+}
+
+/// Which of `turn` and its opposite reads upright, told by ascenders and descenders: Latin
+/// lowercase puts more ink above the x-height than below the baseline. In each line band the
+/// x-height is the span of rows holding at least 0.4 of the band's fullest row. A no-op (`0`)
+/// unless the bands look like such text: an x-height well short of the whole band (figures,
+/// capitals and columns of marks fill it), enough ink outside it, and a clear side.
+fn turn_by_ascenders(ink: &[bool], w: usize, h: usize, total: u64, turn: QuarterTurns, opposite: QuarterTurns) -> QuarterTurns {
+    let profile = rotated_row_profile(ink, w, h, turn);
+    let (mut above, mut below) = (0u64, 0u64);
+    let mut cores = Vec::new();
+    for band in profile.split(|p| *p == 0).filter(|b| !b.is_empty()) {
+        let floor = band.iter().max().copied().unwrap_or(0).saturating_mul(2) / 5;
+        let (Some(first), Some(last)) = (band.iter().position(|p| *p >= floor), band.iter().rposition(|p| *p >= floor)) else {
+            continue;
+        };
+        above += band.iter().take(first).sum::<u64>();
+        below += band.iter().skip(last + 1).sum::<u64>();
+        cores.push((last + 1 - first) as f64 / band.len() as f64);
+    }
+    cores.sort_by(f64::total_cmp);
+    let outside = above + below;
+    if cores.get(cores.len() / 2).is_none_or(|c| *c >= 0.75) || outside * 50 < total {
+        return 0;
+    }
+    let lean = (above as f64 - below as f64) / outside as f64;
+    if lean > 0.2 {
+        turn
+    } else if lean < -0.2 {
+        opposite
+    } else {
+        0
     }
 }
 
@@ -734,6 +767,80 @@ mod tests {
             for i in 0..4 {
                 assert!((back[i] - original[i]).abs() <= 2.0, "k={k}: {back:?} vs {original:?}");
             }
+        }
+    }
+
+    /// Lines of lowercase-like text: x-height letters, some with an ascender, a few with a
+    /// descender, as Latin prose has them. Unlike [`l_line`], the line bands are not
+    /// bottom-heavy.
+    fn prose() -> OcrImage {
+        let mut img = white(480, 420);
+        for line in 0..5u32 {
+            let y = 40 + line * 74;
+            let mut x = 30 + line * 7;
+            for letter in 0..28u32 {
+                let w = 6 + (letter * 5 + line * 3) % 7;
+                fill(&mut img, x, y + 14, w, 20);
+                if letter % 3 == line % 3 {
+                    fill(&mut img, x, y, 5, 14);
+                }
+                if letter % 11 == 5 {
+                    fill(&mut img, x, y + 34, 5, 14);
+                }
+                x += w + 3 + (letter + line) % 4;
+                if x + 20 > img.width {
+                    break;
+                }
+            }
+        }
+        img
+    }
+
+    /// `src` turned `k` quarter turns clockwise, independently of the crate's rotation.
+    fn turned(src: &OcrImage, k: u32) -> OcrImage {
+        let (w, h) = (src.width as usize, src.height as usize);
+        let (nw, nh) = if k.is_multiple_of(2) { (src.width, src.height) } else { (src.height, src.width) };
+        let mut out = white(nw, nh);
+        for (y, row) in src.rgba.chunks_exact(w * 4).enumerate() {
+            for (x, px) in row.as_chunks::<4>().0.iter().enumerate() {
+                if px[0] != 0 {
+                    continue;
+                }
+                let (nx, ny) = match k {
+                    1 => (h - 1 - y, x),
+                    2 => (w - 1 - x, h - 1 - y),
+                    3 => (y, w - 1 - x),
+                    _ => (x, y),
+                };
+                fill(&mut out, nx as u32, ny as u32, 1, 1);
+            }
+        }
+        out
+    }
+
+    /// Prose turned any way is read upright again, and upright prose is left alone.
+    #[test]
+    fn prose_is_turned_upright_from_every_side() {
+        for k in 0..4 {
+            let scanned = turned(&prose(), k);
+            let p = preprocess(scanned, 300.0, &PreprocessOptions { auto_rotate: true, ..Default::default() }).unwrap();
+            assert!(p.image.rgba == prose().rgba, "k={k}: not upright");
+        }
+    }
+
+    /// Columns of equal-height marks (figures, capitals) say nothing about which way is up.
+    #[test]
+    fn marks_without_ascenders_are_left_alone() {
+        let mut img = white(480, 420);
+        for line in 0..8u32 {
+            for figure in 0..6u32 {
+                fill(&mut img, 40 + figure * 75, 30 + line * 46, 34, 24);
+            }
+        }
+        for k in 0..4 {
+            let scanned = turned(&img, k);
+            let p = preprocess(scanned, 300.0, &PreprocessOptions { auto_rotate: true, ..Default::default() }).unwrap();
+            assert_eq!(p.inverse_transform, InverseTransform::identity(), "k={k}");
         }
     }
 
