@@ -9,7 +9,7 @@ use super::{
 use crate::{OfficeLocator, OfficeRunner};
 
 /// Why printer's marks were refused for a print that goes as pictures.
-const MARKS_AS_PICTURES: &str = "printer marks print with the pages as they are, not as pictures: leave out as_image and app-managed colour (a document that allows only low-resolution printing always prints as pictures)";
+const MARKS_AS_PICTURES: &str = "printer marks print with the pages as they are, not as pictures: leave out as_image, black_only and app-managed colour (a document that allows only low-resolution printing always prints as pictures)";
 
 /// Whether a conversion may run LibreOffice for an Office document (seconds, in another
 /// process) or must refuse it because the caller is on the frame thread.
