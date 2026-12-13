@@ -77,6 +77,8 @@ impl crate::PdfCraftApp {
                 "fit": format!("{:?}", v.view.fit),
                 "layout": format!("{:?}", v.view.display),
                 "continuous": v.view.continuous,
+                // The part of the current page in the window, as fractions of it: left, top, right, bottom.
+                "visible": v.visible_fraction().map(|r| [r.left(), r.top(), r.right(), r.bottom()]),
                 "page_gaps": v.view.page_gaps,
                 "show_guides": v.show_guides,
                 "show_grid": v.show_grid,

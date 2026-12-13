@@ -1087,8 +1087,8 @@ milestone = "M3"
 status = "shipped"
 commands = []
 tools = []
-evidence = ["crates/ui-egui/tests/it/pan_zoom.rs::the_overview_pans_by_key_and_pointer_and_zooms_without_leaving_the_page"]
-notes = "View ▸ Side panels ▸ Pan and zoom: the current page whole with a frame on the part in the window; click or drag to move there, arrow keys pan and + / − zoom when it has the keyboard. It pans within the current page only. Headless: the control channel opens it with ui.set panel=panzoom"
+evidence = ["crates/ui-egui/tests/it/pan_zoom.rs::the_overview_pans_by_key_and_pointer_and_zooms_without_leaving_the_page", "crates/ui-egui/tests/it/control.rs::pan_to_moves_the_window_to_a_point_of_the_current_page"]
+notes = "View ▸ Side panels ▸ Pan and zoom: the current page whole with a frame on the part in the window; click or drag to move there, arrow keys pan and + / − zoom when it has the keyboard. It pans within the current page only. Automation (control channel): ui.set panel=panzoom opens it, ui.set pan-to=x,y moves the window to that point of the current page (fractions from its top left) and ui.state reports active.visible"
 
 [[feature]]
 id = "view.hand-tool"

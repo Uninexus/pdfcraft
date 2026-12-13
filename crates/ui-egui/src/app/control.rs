@@ -272,6 +272,19 @@ impl PdfCraftApp {
             // The palette opens empty: typing reaches it through the runtime's input, as a user's.
             ("palette", _) => self.palette_open = true,
             ("page", Some(v)) => v.go_to_page(value.parse::<usize>().map_err(|e| e.to_string())?.saturating_sub(1)),
+            // `pan-to 0.5,0.25`: the point of the current page to put at the window's centre, as
+            // fractions of the page as displayed, from its top left.
+            ("pan-to", Some(v)) => {
+                let fraction = |part: &str| part.trim().parse::<f32>().ok().filter(|n| (0.0..=1.0).contains(n));
+                let point = value.split_once(',').and_then(|(x, y)| Some((fraction(x)?, fraction(y)?)));
+                let (x, y) = point.ok_or("pan-to must be x,y, each from 0 to 1")?;
+                if v.organize {
+                    return Err("pan-to needs the page view, not the page grid".into());
+                }
+                let info = &self.session.get(v.id).ok_or("`pan-to` needs an open document")?.info;
+                v.pan_to(x, y, info);
+                ctx.request_repaint();
+            }
             ("zoom", Some(v)) => {
                 let zoom = DocView::parse_zoom_percent(value).ok_or("zoom must be a percentage above 0")?;
                 v.view.zoom = f64::from(zoom);
@@ -651,6 +664,7 @@ impl PdfCraftApp {
                 if [
                     "page",
                     "zoom",
+                    "pan-to",
                     "layout",
                     "continuous",
                     "page-gaps",
