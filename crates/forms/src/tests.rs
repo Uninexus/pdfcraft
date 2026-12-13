@@ -2668,6 +2668,31 @@ fn an_order_form_with_blank_drop_down_quantities_totals_only_the_chosen_rows() {
     assert_eq!(totals(&doc), ["1210", "0", "0", "1210"], "kept across a save");
 }
 
+/// A blank field counts as 0: quantity × price with no quantity is 0, not the price.
+#[test]
+fn a_blank_field_counts_as_zero_in_a_calculation() {
+    let tx = |name: &str, y: u32, rest: &str| {
+        format!("<< /Type /Annot /Subtype /Widget /FT /Tx /T ({name}) /Rect [250 {y} 350 {}] /P 3 0 R {rest} >>", y + 20)
+    };
+    let calc = |op: &str| format!("/AA << /C << /S /JavaScript /JS (AFSimple_Calculate\\(\"{op}\", new Array \\(\"price\", \"qty\"\\)\\);) >> >>");
+    let objs: Vec<String> = vec![
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Annots [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R] >>".into(),
+        "<< /Fields [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R] /DA (/Helv 0 Tf 0 g) >>".into(),
+        tx("price", 700, "/V (10)"),
+        tx("qty", 660, ""),
+        tx("product", 620, &calc("PRD")),
+        tx("average", 580, &calc("AVG")),
+        tx("least", 540, &calc("MIN")),
+    ];
+    let mut doc = document(&objs);
+    recalculate(&mut doc).unwrap();
+    let all = fields(&doc);
+    let values = ["product", "average", "least"].map(|n| field(&all, n).value.first().cloned().unwrap_or_default());
+    assert_eq!(values, ["0", "5", "0"]);
+}
+
 /// `/CO` as other tools leave it: a calculated field missing, a field without a calculation, an
 /// entry repeated, a reference to nothing and a number. The order reads around them, and setting
 /// the order writes `/CO` afresh.

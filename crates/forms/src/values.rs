@@ -226,7 +226,12 @@ fn recalculate_values(
         let Some(f) = all.iter().find(|f| f.obj == obj).cloned() else { continue };
         let lookup = |n: &str| -> Vec<String> {
             let prefix = format!("{n}.");
-            all.iter().filter(|x| x.name == n || x.name.starts_with(&prefix)).flat_map(|x| x.value.first().cloned()).collect()
+            // A blank field is a value of its own, worth 0; a push button or signature has none.
+            all.iter()
+                .filter(|x| x.name == n || x.name.starts_with(&prefix))
+                .filter(|x| !matches!(x.kind, FieldKind::PushButton | FieldKind::Signature))
+                .map(|x| x.value.first().cloned().unwrap_or_default())
+                .collect()
         };
         let current = f.value.first().cloned().unwrap_or_default();
         let v = if let Some(js) = &f.actions.scripts.calculate {
