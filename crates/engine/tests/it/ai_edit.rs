@@ -98,3 +98,21 @@ fn rotation_can_be_limited_to_landscape_pages_and_add_text_lands_on_the_page() {
 fn page_lists_read_as_ranges() {
     assert_eq!(ai_edit::page_list(&[2, 3, 4, 7, 0]), "1, 3-5, 8");
 }
+
+/// The person confirms the list of changes from these lines, so each says what it will change:
+/// which pages a narrowed rotation takes, which fields are cleared and what text goes in.
+#[test]
+fn a_proposed_change_says_what_it_will_change() {
+    let rotate = ai_edit::describe("rotate_pages", &json!({ "degrees": 90, "subset": "even", "orientation": "landscape" }));
+    assert!(rotate.contains("even") && rotate.contains("landscape"), "{rotate}");
+    let reset = ai_edit::describe("reset_form", &json!({ "names": ["total", "date"] }));
+    assert!(reset.contains("total") && reset.contains("date"), "{reset}");
+    let fill = ai_edit::describe("fill_form_field", &json!({ "name": "total", "value": "1,250.00\nCAD" }));
+    assert!(fill.contains("1,250.00 CAD"), "{fill}");
+    let check = ai_edit::describe("fill_form_field", &json!({ "name": "agree", "value": false }));
+    assert!(check.contains("Clear"), "{check}");
+    let add = ai_edit::describe("add_text", &json!({ "page": 2, "text": "Paid in full", "x": 10, "y": 10 }));
+    assert!(add.contains("Paid in full"), "{add}");
+    let long = ai_edit::describe("add_text", &json!({ "page": 1, "text": "word ".repeat(500), "x": 10, "y": 10 }));
+    assert!(long.chars().count() < 200 && long.contains('…'), "{long}");
+}

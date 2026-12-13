@@ -355,28 +355,60 @@ pub fn check(shape: &Shape, calls: &[(String, Value)]) -> Result<Vec<String>, St
     Ok(out)
 }
 
-/// One line saying what a call does, in English.
+/// The most characters of a document name, value or added text a description quotes.
+const MAX_QUOTED_CHARS: usize = 80;
+
+/// `text` as a description quotes it: on one line, and cut with `…` when long.
+fn quoted(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut shown: String = line.chars().take(MAX_QUOTED_CHARS).collect();
+    if shown.len() < line.len() {
+        shown.push('…');
+    }
+    format!("\"{shown}\"")
+}
+
+/// One line saying what a call does, in English. The person confirms changes from these lines, so
+/// each says what is changed, including what narrows it and what goes in.
 pub fn describe(tool: &str, args: &Value) -> String {
     let pages = |key: &str| -> String {
         let list: Vec<usize> =
             args.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(|n| n as usize - 1).collect()).unwrap_or_default();
         if list.is_empty() { "all pages".to_owned() } else { format!("page(s) {}", page_list(&list)) }
     };
+    let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("");
+    let number = |key: &str| args.get(key).and_then(Value::as_u64);
     match tool {
-        "rotate_pages" => format!("Rotate {} by {}°", pages("pages"), args.get("degrees").and_then(Value::as_i64).unwrap_or(0)),
+        "rotate_pages" => {
+            let only: Vec<&str> = [text("subset"), text("orientation")].into_iter().filter(|v| !matches!(*v, "" | "all")).collect();
+            let only = if only.is_empty() { String::new() } else { format!(" (only the {} ones)", only.join(", ")) };
+            format!("Rotate {} by {}°{only}", pages("pages"), args.get("degrees").and_then(Value::as_i64).unwrap_or(0))
+        }
         "delete_pages" => format!("Delete {}", pages("pages")),
-        "move_pages" => format!("Move {} to position {}", pages("pages"), args.get("to").and_then(Value::as_u64).unwrap_or(0)),
+        "move_pages" => format!("Move {} to position {}", pages("pages"), number("to").unwrap_or(0)),
         "reverse_pages" => format!("Reverse the order of {}", pages("pages")),
-        "insert_blank_page" => format!("Insert a blank page as page {}", args.get("at").and_then(Value::as_u64).unwrap_or(0)),
-        "duplicate_pages" => format!("Duplicate {}", pages("pages")),
-        "set_document_info" => format!(
-            "Set {} to \"{}\"",
-            args.get("key").and_then(Value::as_str).unwrap_or(""),
-            args.get("value").and_then(Value::as_str).unwrap_or("")
-        ),
-        "fill_form_field" => format!("Fill the field \"{}\"", args.get("name").and_then(Value::as_str).unwrap_or("")),
-        "reset_form" => "Clear the form".to_owned(),
-        "add_text" => format!("Add text to page {}", args.get("page").and_then(Value::as_u64).unwrap_or(0)),
+        "insert_blank_page" => format!("Insert a blank page as page {}", number("at").unwrap_or(0)),
+        "duplicate_pages" => match number("at") {
+            Some(at) => format!("Duplicate {} before position {at}", pages("pages")),
+            None => format!("Duplicate {}", pages("pages")),
+        },
+        "set_document_info" => format!("Set {} to {}", text("key"), quoted(text("value"))),
+        "fill_form_field" => {
+            let name = quoted(text("name"));
+            match args.get("value") {
+                Some(Value::Bool(true)) => format!("Check the box {name}"),
+                Some(Value::Bool(false)) => format!("Clear the check box {name}"),
+                _ => format!("Fill the field {name} with {}", quoted(text("value"))),
+            }
+        }
+        "reset_form" => match args.get("names").and_then(Value::as_array) {
+            Some(names) => {
+                let names: Vec<String> = names.iter().filter_map(Value::as_str).map(quoted).collect();
+                format!("Clear the field(s) {}", names.join(", "))
+            }
+            None => "Clear the whole form".to_owned(),
+        },
+        "add_text" => format!("Add {} to page {}", quoted(text("text")), number("page").unwrap_or(0)),
         other => other.to_owned(),
     }
 }
