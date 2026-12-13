@@ -609,3 +609,18 @@ fn a_simple_calculation_that_expands_past_the_allowance_is_not_calculated() {
     assert_eq!(calculate(&within, &thousand).as_deref(), Some("1000000"));
     assert_eq!(calculate(&past, &thousand), None);
 }
+
+#[test]
+fn a_phone_field_takes_a_number_without_its_area_code() {
+    let phone = Format::Special(2);
+    for (typed, shown) in [("5551234", "555-1234"), ("555-1234", "555-1234"), ("555 1234", "555-1234"), ("6045551234", "(604) 555-1234")] {
+        assert_eq!(keystroke(&phone, "phone", typed).as_deref(), Ok(typed), "{typed}");
+        assert_eq!(format_value(&phone, typed), shown);
+    }
+    // Neither a number with an area code nor one without.
+    for typed in ["555123", "55512345", "(555) 1234", "555-CALL"] {
+        assert!(keystroke(&phone, "phone", typed).is_err(), "{typed}");
+    }
+    // The other special formats keep their one length.
+    assert!(keystroke(&Format::Special(3), "ssn", "5551234").is_err());
+}
