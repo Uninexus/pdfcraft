@@ -489,6 +489,12 @@ impl PdfCraftApp {
     /// the browser's downloads on the web.
     fn save_doc_to(&mut self, ctx: &egui::Context, id: DocId, dest: &Path, target: SaveTarget) -> bool {
         let dest_text = dest.to_string_lossy().into_owned();
+        let own = |id: DocId| self.session.get(id).and_then(|d| d.path.as_deref()).is_some_and(|p| crate::same_file(p, &dest_text));
+        // Not over a file another tab shows: that tab would be left holding what the file no longer says.
+        if !own(id) && self.views.iter().any(|v| v.id != id && own(v.id)) {
+            self.notify_tr("That file is open in another tab. Close it first or choose another name.");
+            return false;
+        }
         let Some((_, bytes)) = self.document_bytes(ctx, id, target, Some(&dest_text)) else { return false };
         let intent = if target == SaveTarget::InPlace { WriteIntent::Save } else { WriteIntent::SaveAs };
         let to_page = match self.host.files().write(dest, &bytes, intent) {

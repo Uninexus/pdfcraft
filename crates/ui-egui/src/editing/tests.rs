@@ -182,6 +182,32 @@ fn save_as_lists_the_new_file_as_recent() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Save As refuses a file that another tab shows, leaving that file and both documents as they were.
+#[test]
+fn save_as_refuses_a_file_open_in_another_tab() {
+    let dir = staging_dir("save-over-tab");
+    let taken = dir.join("taken.pdf");
+    let (mut h, files, jobs) = shown_with_picks();
+    let app = h.state_mut();
+    app.open_bytes(&egui::Context::default(), "a.pdf", None, one_page_pdf()).unwrap();
+    app.save_active(&egui::Context::default(), SaveTarget::As);
+    answer_save(&mut h, &files, &jobs, &taken);
+    let before = files.file(&taken).unwrap();
+
+    let app = h.state_mut();
+    app.open_bytes(&egui::Context::default(), "b.pdf", None, one_page_pdf()).unwrap();
+    app.apply_edit(&egui::Context::default(), pdfcraft_engine::Edit::RotatePages { pages: vec![0], degrees: 90 });
+    let id = app.views[1].id;
+    app.save_active(&egui::Context::default(), SaveTarget::As);
+    answer_save(&mut h, &files, &jobs, &taken);
+
+    assert_eq!(files.file(&taken).unwrap(), before, "the other tab's file is untouched");
+    let doc = h.state().session.get(id).unwrap();
+    assert!(doc.dirty && doc.path.is_none(), "the refused document is still unsaved");
+    assert!(h.state().pending_save.is_none(), "another save can start");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Moving pages cancels a drawing whose page index would now name another page; rotating the
 /// page keeps it.
 #[test]
