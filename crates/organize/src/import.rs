@@ -388,18 +388,7 @@ fn import_pages_mapped(
     }
     copier.fix_annotations(dst, &annot_pages)?;
     let renamed_fields = match conflicts {
-        FieldConflicts::Rename => {
-            let renamed = resolve_field_conflicts(dst, &copier.fields)?;
-            // Rewrite the scripts that came with the renamed fields to use the new names.
-            if !renamed.is_empty() {
-                let scope: std::collections::HashSet<ObjRef> = copier.map.values().copied().collect();
-                let all = pdfcraft_forms::fields(dst);
-                for (old, new) in &renamed {
-                    let _ = pdfcraft_forms::rename_in_scoped_scripts(dst, &all, old, new, &scope);
-                }
-            }
-            renamed
-        }
+        FieldConflicts::Rename => resolve_field_conflicts(dst, &copier.fields)?,
         FieldConflicts::Merge => Vec::new(),
     };
     register_fields(dst, &copier.fields)?;
@@ -408,6 +397,19 @@ fn import_pages_mapped(
     let inserted: Vec<(ObjRef, Dict)> = new_pages.iter().map(|r| (*r, Dict::new())).collect();
     existing.splice(at..at, inserted);
     rebuild(dst, &existing)?;
+    // Rewrite the scripts that came with the renamed fields to use the new names. The fields have
+    // to be registered and their pages in the tree first, or they aren't found.
+    if !renamed_fields.is_empty() {
+        let mut scope: std::collections::HashSet<ObjRef> = copier.map.values().copied().collect();
+        // Objects made here rather than copied: split field parents and inline annotations.
+        scope.extend(copier.fields.iter().copied());
+        scope.extend(annot_pages.keys().copied());
+        scope.extend(new_pages.iter().copied());
+        let all = pdfcraft_forms::fields(dst);
+        for (old, new) in &renamed_fields {
+            let _ = pdfcraft_forms::rename_in_scoped_scripts(dst, &all, old, new, &scope);
+        }
+    }
     Ok(Imported { pages: new_pages, page_map: copier.pages, objects: copier.map, renamed_fields })
 }
 

@@ -755,6 +755,10 @@ struct RenameCtx<'a> {
 }
 
 impl RenameCtx<'_> {
+    /// Whether the object holding a script is one the rewrite may change.
+    fn in_scope(&self, r: ObjRef) -> bool {
+        self.scope.is_none_or(|s| s.contains(&r))
+    }
     /// Whether `r` is in scope and not already read, marking it read when it is.
     fn shared_once(&mut self, r: ObjRef) -> bool {
         let in_scope = self.scope.is_none_or(|s| s.contains(&r));
@@ -825,9 +829,13 @@ fn rename_in_scripts(
         rewrite_field_and_widget_aa(&mut ctx, all)?;
         rewrite_widget_a(&mut ctx, all)?;
         rewrite_link_a(&mut ctx)?;
-        rewrite_bookmark_a(&mut ctx)?;
         rewrite_page_scripts(&mut ctx)?;
-        rewrite_document(&mut ctx)?;
+        // A scoped rewrite is for imported pages. Bookmarks and document scripts don't come with
+        // them: they are the receiving document's own.
+        if scope.is_none() {
+            rewrite_bookmark_a(&mut ctx)?;
+            rewrite_document(&mut ctx)?;
+        }
     }
     Ok(report)
 }
@@ -836,6 +844,9 @@ fn rename_in_scripts(
 fn rewrite_field_and_widget_aa(ctx: &mut RenameCtx, all: &[Field]) -> Result<(), FormError> {
     for f in all {
         for obj in std::iter::once(f.obj).chain(f.widgets.iter().map(|w| w.obj)) {
+            if !ctx.in_scope(obj) {
+                continue;
+            }
             let aa = ctx
                 .doc
                 .get(obj)
@@ -866,6 +877,9 @@ fn rewrite_field_and_widget_aa(ctx: &mut RenameCtx, all: &[Field]) -> Result<(),
 fn rewrite_widget_a(ctx: &mut RenameCtx, all: &[Field]) -> Result<(), FormError> {
     for f in all {
         for w in &f.widgets {
+            if !ctx.in_scope(w.obj) {
+                continue;
+            }
             let (a_ref, a_resolved) = match ctx.doc.get(w.obj).as_dict().and_then(|d| d.get(b"A")) {
                 Some(a_raw) => (a_raw.as_ref(), ctx.doc.resolve(a_raw)),
                 None => continue,
@@ -917,6 +931,9 @@ fn rewrite_link_a(ctx: &mut RenameCtx) -> Result<(), FormError> {
             let Some(ad) = annot.as_dict() else { continue };
             // A link annotation, or a widget (already covered by the field/widget /A actions).
             if ad.name(b"Subtype") != Some(b"Link".as_slice()) {
+                continue;
+            }
+            if item.as_ref().is_some_and(|r| !ctx.in_scope(r)) {
                 continue;
             }
             let a_raw = ad.get(b"A");
@@ -975,6 +992,9 @@ fn rewrite_page_scripts(ctx: &mut RenameCtx) -> Result<(), FormError> {
     for page_ref in crate::page_refs(ctx.doc) {
         let page_obj = ctx.doc.get(page_ref);
         let Some(pd) = page_obj.as_dict() else { continue };
+        if !ctx.in_scope(page_ref) {
+            continue;
+        }
         // The page's own /AA (O, C).
         if let Some(aa) = pd.get(b"AA").map(|a| ctx.doc.resolve(a)).and_then(|a| a.as_dict().cloned())
             && !aa.is_empty()
