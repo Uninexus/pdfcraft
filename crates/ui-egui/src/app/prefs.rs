@@ -91,6 +91,8 @@ impl PdfCraftApp {
     pub(crate) fn suite_view(&self) -> craft::theme_store::SuiteView {
         let mut view = self.suite.view();
         view.shown.mode = Some(self.theme_preference);
+        view.shown.theme_light = Some(self.theme_light.clone());
+        view.shown.theme_dark = Some(self.theme_dark.clone());
         view.shown.motion = Some(self.animation_effects);
         view
     }
@@ -99,6 +101,12 @@ impl PdfCraftApp {
     pub(crate) fn apply_selection(&mut self, change: craft::theme_store::SelectionChange) {
         if let Some(mode) = change.mode {
             self.set_theme_preference(mode);
+        }
+        if let Some(theme) = change.theme_light {
+            self.theme_light = theme;
+        }
+        if let Some(theme) = change.theme_dark {
+            self.theme_dark = theme;
         }
         if let Some(motion) = change.motion {
             self.set_motion(motion);
@@ -172,6 +180,8 @@ impl PdfCraftApp {
             pinned_folders_collapsed: json_text(&self.pinned.collapsed),
             pinned_tools: Some(self.pinned_tools.clone()),
             theme: Some(self.theme_preference),
+            theme_light: Some(self.theme_light.as_str().to_string()),
+            theme_dark: Some(self.theme_dark.as_str().to_string()),
             scroll_speed: Some(self.scroll_speed),
             invert_middle_drag: Some(self.invert_middle_drag),
             single_key_accelerators: Some(self.single_key_accelerators),
@@ -449,6 +459,12 @@ impl PdfCraftApp {
         }
         if let Some(preference) = s.theme {
             self.set_theme_preference(preference);
+        }
+        if let Some(theme) = s.theme_light.as_deref().and_then(theme_from_id) {
+            self.theme_light = theme;
+        }
+        if let Some(theme) = s.theme_dark.as_deref().and_then(theme_from_id) {
+            self.theme_dark = theme;
         }
         if let Some(speed) = s.scroll_speed {
             self.scroll_speed = speed;
@@ -873,4 +889,14 @@ impl PdfCraftApp {
             self.apply_trusted_certificates(certs);
         }
     }
+}
+
+/// The theme PdfCraft wears until another is picked.
+pub(crate) fn default_theme() -> craft::theme::ThemeId {
+    craft::theme::ThemeId::parse("craft.graphite").unwrap_or_else(|_| craft::theme::ThemeId::suite_default())
+}
+
+/// The built-in theme called `id`, or `None` when this build has none by that name.
+pub(crate) fn theme_from_id(id: &str) -> Option<craft::theme::ThemeId> {
+    craft::theme::builtins().iter().find(|theme| theme.id.as_str() == id).map(|theme| theme.id.clone())
 }
