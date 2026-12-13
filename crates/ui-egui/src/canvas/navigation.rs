@@ -152,6 +152,14 @@ impl DocView {
         self.centre_on(x, y, displayed(p, self.view.rotation));
     }
 
+    /// Show the current page's top (arriving `forward`) or bottom edge, `x` across it.
+    pub(crate) fn land_on(&mut self, forward: bool, x: f32, info: &DocInfo) {
+        let Some(p) = info.pages.get(self.view.current) else { return };
+        let y = if forward { 0.0 } else { 1.0 };
+        let at = point_of([Some(x.clamp(0.0, 1.0)), Some(y)], displayed(p, self.view.rotation));
+        self.view.go_to_point(self.view.current, at, (0.5, f64::from(y)));
+    }
+
     /// Scroll the current page so the point at these fractions of it is at the window's centre,
     /// keeping the zoom. `size` is the page's size in points as displayed. Panning is not a jump:
     /// it adds nothing to Previous view.

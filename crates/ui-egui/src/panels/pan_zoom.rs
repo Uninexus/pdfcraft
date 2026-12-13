@@ -1,6 +1,7 @@
 //! The Pan and zoom panel: the current page whole, with a frame around the part the window shows.
 //! A click or drag on the page moves the window there; with the page focused the arrow keys pan
-//! and + and − zoom. Zoom goes through the Zoom commands, and panning changes only the view.
+//! and + and − zoom. Dragging past the picture, or an arrow key at the page's edge, turns to the
+//! next or previous page. Zoom goes through the Zoom commands, and panning changes only the view.
 
 use craft::host::queue::Priority;
 use craft::ui::buttons::Button;
@@ -18,6 +19,25 @@ use crate::PdfCraftApp;
 const SIDE: f32 = 320.0;
 /// How far an arrow key moves the window, as a part of what it shows.
 const KEY_STEP: f32 = 0.25;
+
+/// How far past the picture a drag goes before it turns the page, in logical points.
+const TURN_MARGIN: f32 = 24.0;
+
+/// A page turn on its way: the page view turns in its next pass, and the window is then put at
+/// the edge of the new page it came in by.
+#[derive(Clone, Copy)]
+pub(crate) struct Turn {
+    from: usize,
+    forward: bool,
+    x: f32,
+    /// The picture had the keyboard, which turning a page takes from it.
+    focus: bool,
+    /// Zero until the new page is showing, then the passes left to hold on to the keyboard.
+    settle: u8,
+}
+
+/// The passes after a page turn in which the picture keeps asking for the keyboard.
+const SETTLE_PASSES: u8 = 4;
 
 /// The page picture's widget, which holds the keyboard.
 fn picture_id() -> egui::Id {
@@ -45,6 +65,22 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut Ui) -> PanelResult {
     let Some(doc) = app.session.get(id) else { return result };
     let Some(view) = app.views.get_mut(index) else { return result };
     let page = view.current();
+    if let Some(mut turn) = app.pan_zoom_turn.take() {
+        // The page view takes the keyboard when it turns, and for a pass or two after, so the
+        // picture asks for it back until the turn has settled.
+        if turn.focus {
+            ui.memory_mut(|m| m.request_focus(picture_id()));
+        }
+        if turn.settle == 0 && turn.from != page {
+            view.land_on(turn.forward, turn.x, &doc.info);
+            turn.settle = SETTLE_PASSES;
+            app.pan_zoom_turn = Some(turn);
+        } else if turn.settle > 1 {
+            turn.settle -= 1;
+            app.pan_zoom_turn = Some(turn);
+        }
+        ui.ctx().request_repaint();
+    }
     let Some(info) = doc.info.pages.get(page) else { return result };
     if view.organize {
         Text::new(tl!("The page grid is showing.")).show(ui);
@@ -103,13 +139,26 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut Ui) -> PanelResult {
     });
 
     let mut to: Option<(f32, f32)> = None;
+    let mut turn: Option<bool> = None;
+    if !ui.input(|i| i.pointer.primary_down()) {
+        app.pan_zoom_turned = false;
+    }
     if let Some(shown) = shown {
         let now = shown.center();
         let at = |p: Pos2| ((p.x - rect.left()) / rect.width(), (p.y - rect.top()) / rect.height());
         if (response.clicked() || response.dragged())
             && let Some(p) = response.interact_pointer_pos()
         {
-            to = Some(at(p));
+            // Past the picture is past the page: one page a drag.
+            let outside = rect.expand(TURN_MARGIN);
+            if response.dragged() && !outside.contains(p) {
+                if !app.pan_zoom_turned {
+                    turn = Some(p.y > outside.bottom() || (p.y >= outside.top() && p.x > outside.right()));
+                }
+                app.pan_zoom_turned = true;
+            } else if !app.pan_zoom_turned {
+                to = Some(at(p));
+            }
         }
         if response.has_focus() {
             ui.memory_mut(|m| {
@@ -117,7 +166,13 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut Ui) -> PanelResult {
             });
             let count = |key| keys.iter().filter(|&&k| k == key).count() as f32;
             let (dx, dy) = (count(Key::ArrowRight) - count(Key::ArrowLeft), count(Key::ArrowDown) - count(Key::ArrowUp));
-            if dx != 0.0 || dy != 0.0 {
+            // An arrow pressed at the edge it points to turns the page.
+            const EDGE: f32 = 0.005;
+            if (dy > 0.0 && shown.bottom() >= 1.0 - EDGE) || (dy == 0.0 && dx > 0.0 && shown.right() >= 1.0 - EDGE) {
+                turn = Some(true);
+            } else if (dy < 0.0 && shown.top() <= EDGE) || (dy == 0.0 && dx < 0.0 && shown.left() <= EDGE) {
+                turn = Some(false);
+            } else if dx != 0.0 || dy != 0.0 {
                 to = Some((now.x + dx * shown.width() * KEY_STEP, now.y + dy * shown.height() * KEY_STEP));
             }
             if count(Key::Plus) + count(Key::Equals) > 0.0 {
@@ -131,7 +186,11 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut Ui) -> PanelResult {
     if response.has_focus() {
         ui.painter().rect_stroke(rect.expand(2.0), CornerRadius::ZERO, ui.visuals().selection.stroke, StrokeKind::Outside);
     }
-    if let Some((x, y)) = to {
+    if let Some(forward) = turn {
+        app.pan_zoom_turn = Some(Turn { from: page, forward, x: shown.map_or(0.5, |s| s.center().x), focus: response.has_focus(), settle: 0 });
+        view.step_page(forward);
+        ui.ctx().request_repaint();
+    } else if let Some((x, y)) = to {
         view.pan_to(x, y, &doc.info);
         ui.ctx().request_repaint();
     }

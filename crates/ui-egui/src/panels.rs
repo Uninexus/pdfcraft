@@ -18,7 +18,7 @@ pub(crate) mod history;
 mod layers;
 pub(super) mod organize_panel;
 mod pages;
-mod pan_zoom;
+pub(crate) mod pan_zoom;
 mod right;
 pub(super) mod search_ui;
 pub mod side_panels;

@@ -440,6 +440,9 @@ pub struct PdfCraftApp {
     pub(crate) keyboard_last: bool,
     /// Key presses kept for the Pan and zoom panel's page picture this frame.
     pub(crate) pan_zoom_keys: Vec<egui::Key>,
+    /// The page turn the Pan and zoom panel asked for, and whether this drag already made one.
+    pub(crate) pan_zoom_turn: Option<panels::pan_zoom::Turn>,
+    pub(crate) pan_zoom_turned: bool,
     /// What had the focus when no dialog was open, and, once the last one has closed, the passes left before the focus
     /// goes back there.
     pub(crate) focus_before_dialog: Option<egui::Id>,
