@@ -1389,6 +1389,10 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             // would lay the form out again from its template over the baked pages. A dynamic
             // form that was never laid out keeps its XFA: without it only placeholders remain.
             let shape = (*fields).then(|| pdfcraft_xfa::xfa_shape(doc)).flatten();
+            // A value the file leaves the viewer to draw has nothing to bake in until it is drawn.
+            if *fields && let Some(drawn) = crate::session::save::fields_as_shown(doc) {
+                *doc = drawn;
+            }
             let n = pdfcraft_model::pages(doc).len();
             pdfcraft_edit::flatten(doc, &(0..n).collect::<Vec<_>>(), *comments, *fields)?;
             match shape {

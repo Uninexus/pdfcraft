@@ -466,26 +466,35 @@ impl Session {
 /// appearance draws no text gets PdfCraft's drawing, `?` and all. Later signatures change
 /// nothing here: redrawing would count as a change to the earlier signatures.
 fn drawn_for_first_signature(cos: std::borrow::Cow<'_, pdfcraft_cos::Document>) -> std::borrow::Cow<'_, pdfcraft_cos::Document> {
-    use pdfcraft_forms::FieldKind;
     if !pdfcraft_forms::need_appearances(&cos) || pdfcraft_sign::has_signatures(&cos) {
         return cos;
     }
-    let Some(mut drawn) = pdfcraft_forms::with_field_appearances(&cos) else { return cos };
-    for f in pdfcraft_forms::fields(&cos) {
+    match fields_as_shown(&cos) {
+        Some(drawn) => std::borrow::Cow::Owned(drawn),
+        None => cos,
+    }
+}
+
+/// A copy of `cos` with the fields a viewer would draw itself drawn into their widgets (`None`:
+/// there are none), keeping a field's own appearance where drawing it again would lose characters.
+pub(crate) fn fields_as_shown(cos: &pdfcraft_cos::Document) -> Option<pdfcraft_cos::Document> {
+    use pdfcraft_forms::FieldKind;
+    let mut drawn = pdfcraft_forms::with_field_appearances(cos)?;
+    for f in pdfcraft_forms::fields(cos) {
         if !matches!(f.kind, FieldKind::Text | FieldKind::Combo | FieldKind::List) {
             continue;
         }
         for w in &f.widgets {
-            let own = cos.get(w.obj).as_dict().filter(|d| draws_text(&cos, d)).and_then(|d| d.get(b"AP").cloned());
+            let own = cos.get(w.obj).as_dict().filter(|d| draws_text(cos, d)).and_then(|d| d.get(b"AP").cloned());
             // `.1`: the first character the drawing showed as `?`.
             if let Some(ap) = own
-                && pdfcraft_forms::appearance::field_appearance_drawn(&cos, &f, w, &f.value, true).1.is_some()
+                && pdfcraft_forms::appearance::field_appearance_drawn(cos, &f, w, &f.value, true).1.is_some()
             {
                 drawn.update_dict(w.obj, |d| d.set(b"AP".to_vec(), ap)).ok();
             }
         }
     }
-    std::borrow::Cow::Owned(drawn)
+    Some(drawn)
 }
 
 /// Whether the widget's normal appearance stream (`/AP /N`) shows text, itself or through the
