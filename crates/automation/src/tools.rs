@@ -1389,7 +1389,7 @@ fn all_tools() -> Vec<ToolDef> {
                 }),
                 &["path", "folder"],
             )),
-        t("sign_id_create", "Create a digital ID", "Create a self-signed digital ID and save it as a password-protected .p12 file (Acrobat: Configure a new digital ID ▸ Create a new digital ID ▸ Save to file). Default key: 2048-bit RSA, valid 5 years.").with(schema(
+        t("sign_id_create", "Create a digital ID", "Create a self-signed digital ID and save it as a new password-protected .p12 file; an existing file is never replaced (Acrobat: Configure a new digital ID ▸ Create a new digital ID ▸ Save to file). Default key: 2048-bit RSA, valid 5 years.").with(schema(
             json!({
                 "name": { "type": "string", "minLength": 1 },
                 "organization": { "type": "string" },

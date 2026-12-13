@@ -230,7 +230,15 @@ impl Automation {
         if password.chars().count() < sign::pkcs12::MIN_PASSWORD_CHARS {
             return Err(bad(format!("the password must have at least {} characters", sign::pkcs12::MIN_PASSWORD_CHARS)));
         }
+        let country = a.opt_str("country")?.unwrap_or("").trim();
+        if !country.is_empty() && !(country.len() == 2 && country.bytes().all(|b| b.is_ascii_alphabetic())) {
+            return Err(bad(format!("country {country:?} is not a two-letter country code")));
+        }
         let path = self.resolve(a.str("path")?, true)?;
+        // The file holds the only copy of a private key, so one that is there is never replaced.
+        if path.symlink_metadata().is_ok() {
+            return Err(failed(format!("{}: already exists; choose another path", path.display())));
+        }
         let key = match a.opt_str("key")?.unwrap_or("rsa2048") {
             "rsa2048" => PrivateKey::generate_rsa(2048),
             "rsa3072" => PrivateKey::generate_rsa(3072),
@@ -244,7 +252,7 @@ impl Automation {
             a.opt_str("unit")?.unwrap_or(""),
             a.opt_str("organization")?.unwrap_or(""),
             a.opt_str("email")?.unwrap_or(""),
-            a.opt_str("country")?.unwrap_or(""),
+            country,
         );
         let years = a.opt_int("years")?.unwrap_or(5).clamp(1, 50) as u32;
         let now = self.session.now_secs();
