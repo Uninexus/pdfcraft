@@ -7756,11 +7756,11 @@ title = "Export to XML"
 area = "J"
 tier = "P2"
 milestone = "M10"
-status = "planned"
-commands = []
-tools = []
-evidence = []
-notes = ""
+status = "shipped"
+commands = ["export.xml"]
+tools = ["doc_export_office"]
+evidence = ["crates/export/src/tests.rs::xml_keeps_pages_headings_and_text_and_stays_well_formed", "crates/automation/tests/it/automation.rs::exporting_to_word_html_and_rtf", "crates/ui-egui/tests/it/compare.rs::export_to_word_html_and_rtf"]
+notes = "One XML file with a page element per page holding headings, paragraphs (bold and italic) and detected tables in reading order, with the title and language. Pictures, colours and positions are left out; it follows the text layout, not the PDF's tags"
 
 [[feature]]
 id = "create.export-svg"
