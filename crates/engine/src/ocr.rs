@@ -1011,8 +1011,8 @@ impl Session {
     pub fn scan_ocr_job_for(&self, id: DocId, pages: &[usize], settings: OcrSettings) -> Option<OcrJob> {
         let doc = self.get(id)?;
         let wanted: Option<std::collections::HashSet<usize>> = (!pages.is_empty()).then(|| pages.iter().copied().collect());
-        let pictured: Vec<usize> =
-            (0..doc.info.pages.len()).filter(|p| wanted.as_ref().is_none_or(|w| w.contains(p))).filter(|&p| !doc.page_images(p).is_empty()).collect();
+        let read = (0..doc.info.pages.len()).filter(|p| wanted.as_ref().is_none_or(|w| w.contains(p)));
+        let pictured: Vec<usize> = doc.images_on(read).into_iter().filter(|(_, images)| !images.is_empty()).map(|(p, _)| p).collect();
         // No pages at all would mean every page.
         if pictured.is_empty() {
             return None;
@@ -1047,12 +1047,12 @@ impl Session {
             }
             deduped
         };
+        let mut images = doc.images_on((0..all).filter(|&p| seen.get(p) == Some(&true))).into_iter().peekable();
         let native = (0..all)
             .map(|p| {
-                if seen.get(p) != Some(&true) {
-                    return None;
-                }
-                doc.page_images(p)
+                images
+                    .next_if(|(page, _)| *page == p)?
+                    .1
                     .iter()
                     .filter(|i| i.width > 1 && i.height > 1)
                     .map(|i| {

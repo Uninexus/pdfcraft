@@ -510,7 +510,7 @@ fn image_reports(doc: &Document, pages: &[pdfcraft_model::Page]) -> (Vec<DrawnIm
     let mut seen = std::collections::HashSet::new();
     for (i, page) in pages.iter().enumerate() {
         let page_no = (i + 1) as u32;
-        if let Ok(placed) = pdfcraft_edit::page_images(doc, i) {
+        if let Ok(placed) = pdfcraft_edit::page_images_of(doc, page) {
             for mut image in placed {
                 // Both resolution and dimensions are measured in physical page units.
                 image.matrix = image.matrix.map(|v| v * page.user_unit(doc));

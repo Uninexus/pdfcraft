@@ -1108,7 +1108,12 @@ pub fn draws_picture(doc: &Document, page: usize) -> bool {
 /// The images and Form artwork page `page` (0-based) draws, in drawing order.
 /// Forms stay intact: no traversal or rewriting of their internal objects is needed.
 pub fn page_images(doc: &Document, page: usize) -> Result<Vec<PageImage>, EditError> {
-    let p = page_of(doc, page)?;
+    page_images_of(doc, &page_of(doc, page)?)
+}
+
+/// [`page_images`] of a page already listed by [`pdfcraft_model::pages`]. Finding a page by
+/// number walks and copies the pages before it, so a loop over a long document lists them once.
+pub fn page_images_of(doc: &Document, p: &pdfcraft_model::Page) -> Result<Vec<PageImage>, EditError> {
     let xo = xobjects(doc, &p.dict);
     let mut out = Vec::new();
     // The streams are one stream in pieces, so the graphics state and operators carry over.

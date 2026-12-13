@@ -483,6 +483,15 @@ impl Document {
         self.editor.as_ref().and_then(|e| pdfcraft_edit::page_images(&e.cos, page).ok()).unwrap_or_default()
     }
 
+    /// [`Self::page_images`] of each of `pages` (0-based, ascending or not), listing the
+    /// document's pages once: for loops over a long document.
+    pub(crate) fn images_on(&self, pages: impl IntoIterator<Item = usize>) -> Vec<(usize, Vec<pdfcraft_edit::PageImage>)> {
+        let Some(editor) = self.editor.as_ref() else { return pages.into_iter().map(|p| (p, Vec::new())).collect() };
+        let listed = pdfcraft_model::pages(&editor.cos);
+        let images = |p: usize| listed.get(p).and_then(|page| pdfcraft_edit::page_images_of(&editor.cos, page).ok()).unwrap_or_default();
+        pages.into_iter().map(|p| (p, images(p))).collect()
+    }
+
     /// Mixed editable objects on one page. Source inventories are zero-based and added items
     /// appear once. Rectangles are user-space points, independent of the viewer's zoom.
     pub fn editable_objects(&self, page: usize) -> Result<Vec<EditableObject>, String> {
