@@ -1682,6 +1682,33 @@ fn advanced_search_can_match_any_of_the_words() {
 }
 
 #[test]
+fn all_open_documents_can_require_all_of_the_words() {
+    let mut h = harness();
+    let i = h.state().active.unwrap();
+    assert!(h.execute("edit.advanced_search"));
+    h.run_steps(2);
+    assert!(h.query_by_label("Match all of the words").is_none(), "one document: not offered");
+    h.get_by_label("Search all open documents").click();
+    h.run_steps(2);
+    let listed = |h: &mut egui_kittest::Harness<'static, PdfCraftApp>, query: &str| {
+        h.state_mut().views[i].find.as_mut().unwrap().query = query.into();
+        h.run_steps(3);
+        // Both tabs are read to the end, the one never shown included.
+        assert!(crate::support::step_until(h, |h| h.state().open_docs_search.done()), "{query}: searched");
+        h.state().open_docs_search.found()
+    };
+    h.get_by_label("Match all of the words").click();
+    h.run_steps(2);
+    assert!(listed(&mut h, "pages PAGE") > 0);
+    assert_eq!(listed(&mut h, "pages zyzzyva"), 0, "one word is missing from the document");
+    // Choosing "any" drops "all".
+    h.get_by_label("Match any of the words").click();
+    h.run_steps(2);
+    assert!(!h.state().views[i].find.as_ref().unwrap().all_words);
+    assert!(listed(&mut h, "pages zyzzyva") > 0);
+}
+
+#[test]
 fn optimizer_audits_space_usage() {
     let mut h = harness();
     assert!(h.execute("optimize.advanced"));

@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use craft::behavior::{CanvasView, PointerButton, PressPhase, Selection};
-use craft::host::queue::{JobQueue, QueueOptions};
+use craft::host::queue::JobQueue;
 use craft::pages::ui::{
     GoToPlace, PageBody, PageView, PageViewOutput, PageViewState, PlacedPage, TextMark, TextMarks, TextSelectState, TextSelection,
 };
@@ -2281,12 +2281,8 @@ fn pages_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mut egui::Ui) 
     }
     // Text layers: the queue is made once, from the app's job host; each pass takes what has arrived and asks for what
     // it needs.
-    if view.session.text_queue.is_none() {
-        let ctx = ui.ctx().clone();
-        let wake = craft::host::Wake::new(move || ctx.request_repaint());
-        view.session.text_queue =
-            Some(JobQueue::new(app.host.jobs_shared().clone(), wake, QueueOptions { name: "text-layers", ..QueueOptions::default() }));
-    }
+    let ctx = ui.ctx().clone();
+    view.ensure_text_queue(app.host.jobs_shared().clone(), craft::host::Wake::new(move || ctx.request_repaint()));
     let (visible_pages, rest_pages) = text_demand(view, out.visible.clone(), chosen == QuickTool::Hand);
     view.want_text(&app.session, &visible_pages, &rest_pages);
 
