@@ -59,6 +59,9 @@ pub struct Options {
     pub whole_words: bool,
     /// Match each word of the query on its own, not the whole phrase.
     pub any_word: bool,
+    /// List a file only when it holds every word of the query (in its pages, or in the comments
+    /// and bookmarks searched); the matches of each word are listed, as with `any_word`.
+    pub all_words: bool,
     /// Search comments too.
     pub comments: bool,
     /// Search bookmark titles too.
@@ -88,6 +91,7 @@ impl Options {
             case_sensitive: false,
             whole_words: false,
             any_word: false,
+            all_words: false,
             comments: false,
             bookmarks: false,
             recursive: false,
@@ -420,6 +424,9 @@ fn search_file(root: &Path, path: &Path, options: &Options, allowance: usize, bu
         }));
     }
     let mut out = Searched { pages, pages_failed: 0, pages_truncated: 0, matches: Vec::new(), more: false, cancelled: false, bytes: len };
+    // "All of the words": the ones this file has not shown yet.
+    let mut missing = if options.all_words { pdfcraft_render::text::query_words(&options.query) } else { Vec::new() };
+    let each_word = options.any_word || options.all_words;
     for page in 0..pages {
         if cancel() {
             out.cancelled = true;
@@ -435,15 +442,22 @@ fn search_file(root: &Path, path: &Path, options: &Options, allowance: usize, bu
             continue;
         };
         out.pages_truncated += usize::from(text.truncated);
-        // One past the allowance proves that more exist.
-        let room = allowance.saturating_sub(out.matches.len());
-        let found = text.find_words(&options.query, options.case_sensitive, options.whole_words, options.any_word, room.saturating_add(1));
-        for (k, range) in found.into_iter().enumerate() {
-            if k >= room {
-                out.more = true;
-                return Ok(out);
+        missing.retain(|word| text.find_opts_limited(word, options.case_sensitive, options.whole_words, 1).is_empty());
+        if !out.more {
+            // One past the allowance proves that more exist.
+            let room = allowance.saturating_sub(out.matches.len());
+            let found = text.find_words(&options.query, options.case_sensitive, options.whole_words, each_word, room.saturating_add(1));
+            for (k, range) in found.into_iter().enumerate() {
+                if k >= room {
+                    out.more = true;
+                    break;
+                }
+                out.matches.push(snippet(&text, page, range));
             }
-            out.matches.push(snippet(&text, page, range));
+        }
+        // Past the allowance, pages are read on only until every word has turned up.
+        if out.more && missing.is_empty() {
+            return Ok(out);
         }
     }
     if (options.comments || options.bookmarks) && !out.cancelled {
@@ -456,7 +470,15 @@ fn search_file(root: &Path, path: &Path, options: &Options, allowance: usize, bu
                 }
                 out.matches.push(found);
             }
+            missing.retain(|word| {
+                let one = Options { query: (*word).to_string(), any_word: false, all_words: false, ..options.clone() };
+                listed(&info, &one).is_empty()
+            });
         }
+    }
+    if !missing.is_empty() {
+        out.matches.clear();
+        out.more = false;
     }
     Ok(out)
 }
@@ -464,7 +486,7 @@ fn search_file(root: &Path, path: &Path, options: &Options, allowance: usize, bu
 /// The comments, then the bookmarks, of one document that hold the query, as the options ask. A comment is matched
 /// with its replies (not its status changes) as one thread, and listed once.
 fn listed(info: &DocInfo, options: &Options) -> Vec<Match> {
-    let terms = if options.any_word { pdfcraft_render::text::query_words(&options.query) } else { vec![options.query.as_str()] };
+    let terms = if options.any_word || options.all_words { pdfcraft_render::text::query_words(&options.query) } else { vec![options.query.as_str()] };
     let holds = |text: &str| {
         terms.iter().any(|term| !pdfcraft_render::text::find_in_text(text, term, options.case_sensitive, options.whole_words, 1).is_empty())
     };
@@ -677,6 +699,23 @@ mod tests {
         // A word given twice counts once, and hits that overlap are one.
         assert_eq!(found("needle needle eed", true), 3);
         assert_eq!(found("absent needle", true), 3);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn all_of_the_words_lists_only_files_holding_every_word() {
+        let d = folder("all-words");
+        std::fs::write(d.join("b.pdf"), pdf("needle alone")).unwrap();
+        let found = |query: &str, max_results: usize| {
+            let options = Options { all_words: true, max_results, ..Options::new(query) };
+            let report = search_folder_report(&d, &options, &|| false).unwrap();
+            (report.files.len(), report.summary.match_count, report.summary.results_capped)
+        };
+        // a.pdf and c.pdf say "needle in a haystack"; b.pdf has no haystack.
+        assert_eq!(found("haystack needle", 500), (2, 4, false));
+        assert_eq!(found("needle absent", 500), (0, 0, false));
+        // The cap cuts the list, not the test for the other words.
+        assert_eq!(found("needle haystack", 1), (1, 1, true));
         let _ = std::fs::remove_dir_all(&d);
     }
 

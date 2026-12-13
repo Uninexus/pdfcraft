@@ -1,5 +1,7 @@
 // PLAN: `craft::text::find::FindMatches` needs the facade's `text` feature and craft-text's `find` feature in the app's Cargo.toml (pdf-hub-w1 owns the manifest); every other error here is a `DocView` field (`view`, `placed`, `revisions`, `reports`, `text_queue`, `text`) that pdf-canvas-w8's `DocView` hunk adds
-use craft::host::queue::{Priority, QueueCounts};
+use craft::host::Jobs;
+use craft::host::Wake;
+use craft::host::queue::{JobQueue, Priority, QueueCounts, QueueOptions};
 use craft::text::find::FindMatches;
 use craft::ui::primitives::textures::TextureState;
 
@@ -118,6 +120,14 @@ impl DocView {
     /// pass needs: the `visible` pages first, then `rest` in the order given (the selection's pages, and while a search
     /// runs every page from the current one on). Pages whose layer is held, failed or already on its way are not asked
     /// again, so calling it every pass submits nothing new. The queue's own wake asks for the pass a result needs.
+    /// Make the queue this tab's pages are read on, if it has none yet: a tab gets one when it is
+    /// first drawn, or when a search of all open documents reaches it before that.
+    pub(crate) fn ensure_text_queue(&mut self, jobs: Arc<dyn Jobs>, wake: Wake) {
+        if self.session.text_queue.is_none() {
+            self.session.text_queue = Some(JobQueue::new(jobs, wake, QueueOptions { name: "text-layers", ..QueueOptions::default() }));
+        }
+    }
+
     pub(crate) fn want_text(&mut self, session: &pdfcraft_engine::Session, visible: &[usize], rest: &[usize]) {
         while let Some(done) = self.session.text_queue.as_ref().and_then(|queue| queue.try_recv()) {
             let page = done.key;

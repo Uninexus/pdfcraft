@@ -98,6 +98,19 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     Row::new().show(ui, |ui, _| {
         Checkbox::new(Bind::bound(&mut find.any_word)).label(tl!("Match any of the words").to_string()).show(ui);
     });
+    // "All" is about whole documents, so it is offered where several are searched. One or the other.
+    if open_docs.on || folder.on {
+        let all_before = find.all_words;
+        Row::new().show(ui, |ui, _| {
+            Checkbox::new(Bind::bound(&mut find.all_words)).label(tl!("Match all of the words").to_string()).show(ui);
+        });
+        if find.all_words && !all_before {
+            find.any_word = false;
+        }
+    }
+    if find.any_word && !before {
+        find.all_words = false;
+    }
     if before != find.any_word {
         find.case_query.clear();
     }
@@ -118,9 +131,15 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
             match_case: case,
             whole_word: whole,
             any_word: find.any_word,
+            all_words: find.all_words,
             comments: find.include_comments,
             bookmarks: find.include_bookmarks,
         };
+        // A tab not shown yet has nowhere to read its pages from.
+        for view in &mut app.views {
+            let ctx = ui.ctx().clone();
+            view.ensure_text_queue(app.host.jobs_shared().clone(), craft::host::Wake::new(move || ctx.request_repaint()));
+        }
         open_docs.pass(&mut app.views, &app.session, &names, &wanted);
         let action = crate::open_docs_search_ui::section(ui, open_docs, can_search);
         return apply_open_docs(app, action, result);

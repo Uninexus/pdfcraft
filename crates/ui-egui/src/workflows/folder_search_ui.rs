@@ -164,13 +164,23 @@ impl PdfCraftApp {
             return;
         }
         let (case_sensitive, whole_words) = (find.options.match_case, find.options.whole_word);
-        let (comments, bookmarks, any_word) = (find.include_comments, find.include_bookmarks, find.any_word);
+        let (comments, bookmarks) = (find.include_comments, find.include_bookmarks);
+        let (any_word, all_words) = (find.any_word, find.all_words);
         // A result nobody took (an earlier search that was dropped) is not this search's.
         while self.folder_search_jobs.try_recv().is_some() {}
         self.folder_search.clear();
         let recursive = self.folder_search.recursive;
-        let options =
-            Options { case_sensitive, whole_words, any_word, comments, bookmarks, recursive, max_results: MAX_LISTED, ..Options::new(query) };
+        let options = Options {
+            case_sensitive,
+            whole_words,
+            any_word,
+            all_words,
+            comments,
+            bookmarks,
+            recursive,
+            max_results: MAX_LISTED,
+            ..Options::new(query)
+        };
         let progress = Arc::new(JobCount::default());
         let inbox: Arc<Mutex<Vec<FileOutcome>>> = Arc::default();
         let (count, sink, wake) = (progress.clone(), inbox.clone(), self.wake.clone());

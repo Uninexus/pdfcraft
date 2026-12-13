@@ -32,6 +32,7 @@ impl Automation {
             case_sensitive: a.opt_bool("case_sensitive")?.unwrap_or(false),
             whole_words: a.opt_bool("whole_words")?.unwrap_or(false),
             any_word: a.opt_bool("any_word")?.unwrap_or(false),
+            all_words: a.opt_bool("all_words")?.unwrap_or(false),
             comments: a.opt_bool("include_comments")?.unwrap_or(false),
             bookmarks: a.opt_bool("include_bookmarks")?.unwrap_or(false),
             recursive: a.opt_bool("recursive")?.unwrap_or(false),

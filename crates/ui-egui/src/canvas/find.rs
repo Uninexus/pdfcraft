@@ -86,6 +86,8 @@ pub struct Find {
     pub in_panel: bool,
     /// The Search panel's "Match any of the words". The find bar has no such choice and drops it.
     pub any_word: bool,
+    /// The panel's "Match all of the words": open documents and folders only.
+    pub all_words: bool,
     /// Find and replace (in Edit text mode): the Replace row shows, with what replaces a match.
     pub replacing: bool,
     pub replacement: String,

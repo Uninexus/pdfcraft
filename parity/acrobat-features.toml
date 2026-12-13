@@ -1542,8 +1542,8 @@ milestone = "M12"
 status = "partial"
 commands = ["edit.advanced_search"]
 tools = ["text_find_folder"]
-evidence = ["crates/ui-egui/tests/it/viewer.rs::advanced_search_can_match_any_of_the_words", "crates/engine/src/folder_search.rs::any_of_the_words_matches_each_word_on_its_own"]
-notes = "Match any of the words in the Search panel (current document, all open documents and folder, comments and bookmarks included) and any_word on text_find_folder: each word of the query is matched on its own, at most 64. Missing: all of the words, Boolean operators, proximity and stemming."
+evidence = ["crates/ui-egui/tests/it/viewer.rs::advanced_search_can_match_any_of_the_words", "crates/engine/src/folder_search.rs::any_of_the_words_matches_each_word_on_its_own", "crates/engine/src/folder_search.rs::all_of_the_words_lists_only_files_holding_every_word", "crates/ui-egui/tests/it/viewer.rs::all_open_documents_can_require_all_of_the_words"]
+notes = "Match any of the words in the Search panel (current document, all open documents and folder, comments and bookmarks included) and any_word on text_find_folder: each word of the query is matched on its own, at most 64. Match all of the words (all open documents and folder; all_words on text_find_folder) lists only documents holding every word. Missing: Boolean operators, proximity and stemming."
 
 [[feature]]
 id = "view.search-index"
