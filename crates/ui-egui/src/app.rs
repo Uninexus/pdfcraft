@@ -64,12 +64,25 @@ pub struct AppServices {
     intake: FileIntake,
     #[cfg(not(target_arch = "wasm32"))]
     watch: craft::platform::watch::FileWatch<DocId>,
+    folders: UserFolders,
+}
+
+/// Folders in the person's profile that the app writes files into. `None`: there is none, so nothing
+/// is written. Only [`AppServices::system`] names real ones, so a test can't reach them by default.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct UserFolders {
+    /// New digital IDs are saved here.
+    pub(crate) digital_ids: Option<PathBuf>,
+    /// Holds the file behind a copied image.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) clipboard: Option<PathBuf>,
 }
 
 impl AppServices {
     /// `wake` asks for a frame; `recovery_dir` is where autosaves go (`None`: autosave off);
     /// `update_source` answers the update check in place of GitHub (`None`: GitHub); `intake`
-    /// holds the files to open; `watch` reports changes to open documents' files.
+    /// holds the files to open; `watch` reports changes to open documents' files. The app gets no
+    /// folder for digital IDs or copied files unless [`with_user_folders`](Self::with_user_folders) names one.
     pub fn new(
         wake: Wake,
         clipboard: Clipboard,
@@ -95,7 +108,15 @@ impl AppServices {
             intake,
             #[cfg(not(target_arch = "wasm32"))]
             watch: reload::document_watch(watch),
+            folders: UserFolders::default(),
         }
+    }
+
+    /// These services saving digital IDs and copied files in folders under `root`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_user_folders(mut self, root: &std::path::Path) -> Self {
+        self.folders = UserFolders { digital_ids: Some(root.join("Digital IDs")), clipboard: Some(root.join("Clipboard")) };
+        self
     }
 
     /// These services with `updater` in place of the one over the update source: an updater
@@ -114,7 +135,9 @@ impl AppServices {
         {
             let clipboard = Clipboard::new(craft::platform::clipboard::SystemClipboard::new());
             let watch = craft::platform::watch::FileWatch::new(wake.clone());
-            Self::new(wake, clipboard, recovery::prepare_platform_recovery_dir(), None, intake, watch)
+            let mut services = Self::new(wake, clipboard, recovery::prepare_platform_recovery_dir(), None, intake, watch);
+            services.folders = UserFolders { digital_ids: crate::sign_ui::id_dir(), clipboard: crate::canvas::image_pick::clipboard_dir() };
+            services
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -232,6 +255,7 @@ impl PdfCraftApp {
             intake,
             #[cfg(not(target_arch = "wasm32"))]
             watch,
+            folders,
         } = services;
         #[cfg(not(target_arch = "wasm32"))]
         let mut recovery_health = recovery::RecoveryHealth::default();
@@ -428,6 +452,7 @@ impl PdfCraftApp {
             field_highlight_color: None,
             required_field_color: None,
             always_default_view: false,
+            folders,
             #[cfg(not(target_arch = "wasm32"))]
             watch,
             #[cfg(not(target_arch = "wasm32"))]
