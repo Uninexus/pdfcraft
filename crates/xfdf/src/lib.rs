@@ -166,14 +166,19 @@ pub fn export_data(doc: &Document, format: Format) -> String {
         }
         _ => {
             // A formula-like cell gets a leading `'`, as in CSV; `tab_delimited` takes it off.
-            let clean = |s: &str| {
-                let s = if csv_guarded(s) { format!("'{s}") } else { s.to_string() };
-                s.replace(['\t', '\n', '\r'], " ")
+            let guard = |s: &str| if csv_guarded(s) { format!("'{s}") } else { s.to_string() };
+            // Names stay on the one header line, their quotes literal.
+            let name = |s: &str| guard(s).replace(['\t', '\n', '\r'], " ");
+            // A value holding a tab or a line break, or starting with a quote, is quoted with its
+            // quotes doubled, as spreadsheet programs write one, so it reads back unchanged.
+            let value = |s: &str| {
+                let s = guard(s);
+                if s.contains(['\t', '\n', '\r']) || s.starts_with('"') { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
             };
             format!(
                 "{}\n{}\n",
-                fields.iter().map(|f| clean(&f.0)).collect::<Vec<_>>().join("\t"),
-                fields.iter().map(|f| clean(&f.1)).collect::<Vec<_>>().join("\t")
+                fields.iter().map(|f| name(&f.0)).collect::<Vec<_>>().join("\t"),
+                fields.iter().map(|f| value(&f.1)).collect::<Vec<_>>().join("\t")
             )
         }
     }
@@ -414,12 +419,63 @@ fn import_table(doc: &mut Document, text: &str) -> Result<Report, DataError> {
 /// The names and values of one row of a table.
 type Row = Vec<(String, Vec<String>)>;
 
-/// Tab-delimited text: a row of names and a row of values, with how many more rows hold anything.
+/// Tab-delimited text: a line of names and a row of values, with how many more rows hold anything.
 fn tab_delimited(t: &str) -> Result<(Row, usize), DataError> {
-    let mut lines = t.lines();
-    let (Some(head), Some(row)) = (lines.next(), lines.next()) else { return Err(DataError::UnknownFormat) };
-    let values = head.split('\t').map(|k| csv_text(k.to_string())).zip(row.split('\t')).map(|(k, v)| (k, vec![csv_text(v.to_string())])).collect();
-    Ok((values, lines.filter(|l| l.split('\t').any(|c| !c.is_empty())).count()))
+    let Some((head, body)) = t.split_once('\n') else { return Err(DataError::UnknownFormat) };
+    let mut rows = tab_rows(body).into_iter();
+    let Some(row) = rows.next() else { return Err(DataError::UnknownFormat) };
+    let head = head.strip_suffix('\r').unwrap_or(head);
+    let values = head.split('\t').map(|k| csv_text(k.to_string())).zip(row).map(|(k, v)| (k, vec![csv_text(v)])).collect();
+    Ok((values, rows.filter(|r| r.iter().any(|c| !c.is_empty())).count()))
+}
+
+/// The rows and cells of tab-delimited values. A quoted cell ([`quoted_cell`]) may hold tabs and
+/// line breaks; any other quote is part of the text.
+fn tab_rows(text: &str) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() || !row.is_empty() {
+        let (cell, after) = quoted_cell(rest).unwrap_or_else(|| {
+            let (cell, after) = rest.split_at(rest.find(['\t', '\n']).unwrap_or(rest.len()));
+            let cell = if after.starts_with('\n') { cell.strip_suffix('\r').unwrap_or(cell) } else { cell };
+            (cell.to_string(), after)
+        });
+        row.push(cell);
+        if let Some(next) = after.strip_prefix('\t') {
+            rest = next;
+            // A tab at the very end of the text leaves one more, empty, cell.
+            if rest.is_empty() {
+                row.push(String::new());
+                rows.push(std::mem::take(&mut row));
+            }
+        } else {
+            rest = after.strip_prefix("\r\n").or_else(|| after.strip_prefix('\n')).unwrap_or(after);
+            rows.push(std::mem::take(&mut row));
+        }
+    }
+    rows
+}
+
+/// The quoted cell `text` starts with, its doubled quotes made single, and what follows it.
+/// `None` when the closing quote is missing or does not end the cell.
+fn quoted_cell(text: &str) -> Option<(String, &str)> {
+    let mut rest = text.strip_prefix('"')?;
+    let mut cell = String::new();
+    loop {
+        let (part, after) = rest.split_once('"')?;
+        cell.push_str(part);
+        match after.strip_prefix('"') {
+            Some(more) => {
+                cell.push('"');
+                rest = more;
+            }
+            None => {
+                let ends = after.is_empty() || after.starts_with(['\t', '\n']) || after.starts_with("\r\n");
+                return ends.then_some((cell, after));
+            }
+        }
+    }
 }
 
 /// Import comments and/or field values from XFDF, FDF, XML, CSV or tab-delimited text

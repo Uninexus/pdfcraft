@@ -3008,3 +3008,33 @@ fn import_reports_unmatched_names_further_rows_and_comments_off_the_pages() {
         assert_eq!((report.unmatched.len(), report.extra_rows, report.off_page), (0, 0, 0), "{}", String::from_utf8_lossy(&data));
     }
 }
+
+/// Line breaks, tabs and quotes in a value survive the text export and import, in a form with one
+/// field (read as CSV) and in one with several (read as tab-delimited).
+#[test]
+fn text_data_round_trips_line_breaks_tabs_and_quotes() {
+    for value in ["one\ntwo", "one\r\ntwo, three", "a\tb", "\"quoted\"", "say \"hi\"\n=1+1", "'=x\ny"] {
+        for blank_form in [one_field as fn() -> Document, blank] {
+            let mut src = blank_form();
+            set_value(&mut src, "Name", &FieldValue::Text(value.into())).unwrap();
+            let want = values(&src);
+            let text = export_data(&src, Format::Txt);
+            let mut dst = blank_form();
+            let report = import(&mut dst, text.as_bytes()).unwrap();
+            assert!(report.rejected.is_empty(), "{value:?}: {report:?}");
+            assert_eq!(report.extra_rows, 0, "{value:?}: {text:?}");
+            assert_eq!(values(&dst), want, "{value:?}: {text:?}");
+        }
+    }
+}
+
+/// A quote that does not wrap a whole cell is text, as other programs write it.
+#[test]
+fn tab_delimited_data_keeps_quotes_that_do_not_wrap_a_cell() {
+    for row in ["\"a\" and b\tx", "\"unclosed\tx", "5\" pipe\tx"] {
+        let mut doc = blank();
+        import(&mut doc, format!("Name\tOther\n{row}\n").as_bytes()).unwrap();
+        let name = values(&doc).into_iter().find(|(k, _)| k == "Name").map(|(_, v)| v);
+        assert_eq!(name, Some(vec![row.split('\t').next().unwrap().to_string()]), "{row:?}");
+    }
+}
