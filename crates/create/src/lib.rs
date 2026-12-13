@@ -876,6 +876,27 @@ pub fn from_text_escaped(title: &str, text: &str, page: (f64, f64), font_size: f
     Ok((set_text(title, &out, page, font_size, false)?, escaped))
 }
 
+/// The distance between tab stops in a text document: half an inch, as word processors set it.
+const TAB_STOP: f64 = 36.0;
+
+/// `line` with each tab padded with spaces up to the next tab stop, to the nearest space, so that
+/// tab-separated columns line up. `measure` gives the width of a string as it will be shown.
+fn expand_tabs(line: &str, measure: impl Fn(&str) -> f64) -> String {
+    let space = measure(" ");
+    let mut parts = line.split('\t');
+    let mut out = parts.next().unwrap_or_default().to_string();
+    let mut x = measure(&out);
+    for part in parts {
+        // The first stop at least half a space past the text, so a tab never closes up.
+        let stop = (((x + space / 2.0) / TAB_STOP).floor() + 1.0) * TAB_STOP;
+        let spaces = if space > 0.0 { ((stop - x) / space).round().max(1.0) as usize } else { 1 };
+        out.extend(std::iter::repeat_n(' ', spaces));
+        out.push_str(part);
+        x += space * spaces as f64 + measure(part);
+    }
+    out
+}
+
 /// `text` set on pages of `page` size, in Helvetica or, with `inter`, the bundled Inter face.
 fn set_text(title: &str, text: &str, page: (f64, f64), font_size: f64, inter: bool) -> Result<Document, CreateError> {
     let size = if font_size.is_finite() && font_size > 0.0 { font_size.clamp(4.0, 72.0) } else { 11.0 };
@@ -885,9 +906,13 @@ fn set_text(title: &str, text: &str, page: (f64, f64), font_size: f64, inter: bo
     let width = (w - 2.0 * margin).max(36.0);
     let mut doc = Document::new_empty();
     let font = if inter { TextFont::inter(&mut doc)? } else { TextFont::helvetica(&mut doc) };
-    let lines: Vec<String> = text
+    let expanded: Vec<String> = text
         .replace("\r\n", "\n")
-        .replace('\t', "    ")
+        .split_inclusive(['\n', '\r', '\u{c}'])
+        .map(|l| expand_tabs(l, |s| font.width(s.trim_end_matches(['\n', '\r', '\u{c}']), size)))
+        .collect();
+    let lines: Vec<String> = expanded
+        .concat()
         .split('\u{c}')
         .flat_map(|p| wrap_with(p, size, width, |s, size| font.width(s, size)).into_iter().chain(std::iter::once("\u{c}".to_string())))
         .collect();
