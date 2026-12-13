@@ -5,6 +5,19 @@ pub(crate) fn page_list(doc: &Document) -> Vec<pdfcraft_model::Page> {
     pdfcraft_model::pages(doc)
 }
 
+/// `listed`, a page of [`page_list`], as it is now: its own entries, then the inherited ones it
+/// was listed with. Listing again instead walks and copies every page, so doing that for each
+/// page of a long document takes time with the square of its length.
+pub(crate) fn page_now(doc: &Document, listed: &pdfcraft_model::Page) -> pdfcraft_model::Page {
+    let mut dict = doc.get(listed.obj).as_dict().cloned().unwrap_or_default();
+    for (key, value) in listed.dict.iter() {
+        if !dict.contains(key) {
+            dict.set(key.to_vec(), value.clone());
+        }
+    }
+    pdfcraft_model::Page { obj: listed.obj, dict }
+}
+
 pub(crate) fn check(pages: &[usize], count: usize) -> Result<(), EditError> {
     match pages.iter().find(|p| **p >= count) {
         Some(p) => Err(EditError::NoSuchPage(*p)),
