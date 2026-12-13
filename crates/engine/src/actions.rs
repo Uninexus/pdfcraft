@@ -261,7 +261,8 @@ fn apply_step(s: &mut Session, id: DocId, step: &Step, log: &mut Vec<String>) ->
     let edit = match step {
         Step::RecognizeText => {
             let found = s.recognize_text(id, &[], crate::ocr::OcrSettings::default()).map_err(EditError::Invalid)?;
-            log.push(format!("Recognize text: {} words", found.iter().map(|p| p.words.len()).sum::<usize>()));
+            let words = found.iter().map(|p| p.words.len()).sum::<usize>();
+            log.push(format!("Recognize text: {}", crate::counted(words, "word", "words")));
             return Ok(None);
         }
         Step::ReduceFileSize => {

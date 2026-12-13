@@ -499,7 +499,11 @@ impl Automation {
                 let n = self.doc(&a)?.page_images(page).len();
                 let k = a.int("image")?;
                 if k < 1 || k as usize > n {
-                    return Err(ToolError::InvalidArgs(format!("image {k} is out of range: page {} has {n} images", page + 1)));
+                    return Err(ToolError::InvalidArgs(format!(
+                        "image {k} is out of range: page {} has {total}",
+                        page + 1,
+                        total = pdfcraft_engine::counted(n, "image", "images")
+                    )));
                 }
                 let index = k as usize - 1;
                 if name == "image_save" {
@@ -1081,7 +1085,11 @@ impl Automation {
         let n = before.len();
         let line = a.int("line")?;
         if line < 1 || line as usize > n {
-            return Err(ToolError::InvalidArgs(format!("line {line} is out of range: page {} has {n} lines", page + 1)));
+            return Err(ToolError::InvalidArgs(format!(
+                "line {line} is out of range: page {} has {total}",
+                page + 1,
+                total = pdfcraft_engine::counted(n, "line", "lines")
+            )));
         }
         if a.get("list").is_some() {
             return Err(ToolError::InvalidArgs("list is for paragraph edits (paragraph, from text_paragraphs)".into()));

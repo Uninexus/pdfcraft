@@ -273,7 +273,13 @@ pub(crate) fn edit(args: &[String]) -> Result<(), CliError> {
             _ => None,
         };
         if let Some((option, at)) = destination.filter(|(_, at)| *at > n) {
-            return Err(format!("{option} {} is past the end: it must be between 1 and {} (the document has {n} pages)", at + 1, n + 1).into());
+            return Err(format!(
+                "{option} {} is past the end: it must be between 1 and {} (the document has {total})",
+                at + 1,
+                n + 1,
+                total = pdfcraft_engine::counted(n, "page", "pages")
+            )
+            .into());
         }
         // Pages count from the document as the earlier options left it, so a page past the end is
         // reported with its own option and the current page count (#1550).
@@ -284,7 +290,12 @@ pub(crate) fn edit(args: &[String]) -> Result<(), CliError> {
             _ => None,
         };
         if let Some((option, bad)) = listed.and_then(|(option, pages)| pages.iter().find(|p| **p >= n).map(|p| (option, *p))) {
-            return Err(format!("{option}: page {} does not exist; after the earlier options the document has {n} pages", bad + 1).into());
+            return Err(format!(
+                "{option}: page {} does not exist; after the earlier options the document has {total}",
+                bad + 1,
+                total = pdfcraft_engine::counted(n, "page", "pages")
+            )
+            .into());
         }
         session.apply(id, e).map_err(|e| e.to_string())?;
     }

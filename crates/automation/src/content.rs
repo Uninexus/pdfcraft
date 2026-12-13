@@ -334,13 +334,17 @@ impl Automation {
         let doc = self.session.get(to_doc).ok_or_else(|| failed("the document is no longer open"))?;
         let n = doc.info.pages.len();
         let to_page = match a.opt_int("to_page")? {
-            Some(p) => usize::try_from(p)
-                .ok()
-                .and_then(|p| p.checked_sub(1))
-                .filter(|p| *p < n)
-                .ok_or_else(|| bad(format!("to_page {p} is out of range: the document has {n} pages")))?,
+            Some(p) => usize::try_from(p).ok().and_then(|p| p.checked_sub(1)).filter(|p| *p < n).ok_or_else(|| {
+                bad(format!("to_page {p} is out of range: the document has {total}", total = pdfcraft_engine::counted(n, "page", "pages")))
+            })?,
             None if page < n => page,
-            None => return Err(bad(format!("page {} is out of range in the target: it has {n} pages; pass to_page", page + 1))),
+            None => {
+                return Err(bad(format!(
+                    "page {} is out of range in the target: it has {total}; pass to_page",
+                    page + 1,
+                    total = pdfcraft_engine::counted(n, "page", "pages")
+                )));
+            }
         };
         let info = doc.info.pages.get(to_page).ok_or_else(|| bad("the page no longer exists"))?;
         let (pw, ph) = (f64::from(info.width), f64::from(info.height));

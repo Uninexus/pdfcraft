@@ -195,7 +195,11 @@ impl Automation {
                     match mask.get_mut(p) {
                         Some(m) => *m = true,
                         None => {
-                            return Err(ToolError::InvalidArgs(format!("page {} is not in the page tree, which has {} pages", p + 1, report.len())));
+                            return Err(ToolError::InvalidArgs(format!(
+                                "page {} is not in the page tree, which has {}",
+                                p + 1,
+                                pdfcraft_engine::counted(report.len(), "page", "pages")
+                            )));
                         }
                     }
                 }

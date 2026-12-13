@@ -12101,6 +12101,16 @@ fn comparing_documents_visually_within_page_ranges() {
     assert!(r["visual"].as_array().unwrap().is_empty(), "{r}");
 }
 
+/// A one-page document is "1 page" in the errors that give the page count.
+#[test]
+fn page_errors_count_one_page_in_the_singular() {
+    let dir = workdir("one-page-errors");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_create", json!({ "from": "text", "text": "a" }))["doc"].as_u64().unwrap();
+    let e = a.call("text_extract", &json!({ "doc": doc, "pages": [5] })).unwrap_err().to_string();
+    assert!(e.contains("has 1 page") && !e.contains("1 pages"), "{e}");
+}
+
 /// Each range argument's errors are InvalidArgs that name the argument and show only what was passed.
 #[test]
 fn compare_page_range_errors_name_the_argument() {

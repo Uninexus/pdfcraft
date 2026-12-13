@@ -232,7 +232,10 @@ impl Automation {
         let (source_path, file, destination, new_window) = {
             let source = self.doc(a)?;
             if page >= source.info.pages.len() {
-                return Err(bad(format!("page {page_number} is out of range: the document has {} pages", source.info.pages.len())));
+                return Err(bad(format!(
+                    "page {page_number} is out of range: the document has {}",
+                    pdfcraft_engine::counted(source.info.pages.len(), "page", "pages")
+                )));
             }
             let link = source
                 .info
