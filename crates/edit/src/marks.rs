@@ -99,7 +99,8 @@ impl MarkKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct HeaderFooter {
     /// Left, centre and right header text, then left, centre and right footer text. Tokens:
-    /// `<<1>>` page number, `<<n>>` page count, `<<1 of n>>`, `<<1/n>>`, `<<Page 1>>`,
+    /// `<<1>>` page number, `<<n>>` page count
+    /// (raised by `start_number - 1`), `<<1 of n>>`, `<<1/n>>`, `<<Page 1>>`,
     /// `<<Page 1 of n>>`, dates `<<m/d/yyyy>>`, `<<mm/dd/yyyy>>`, `<<d/m/yyyy>>`, `<<yyyy-mm-dd>>`,
     /// `<<yyyy/mm/dd>>`, `<<yyyy/m/d>>`, `<<m/d/yy>>`, `<<mmmm d, yyyy>>`, the dotted day-first
     /// dates of German-speaking and much of Central and Eastern Europe `<<dd.mm.yyyy>>`,

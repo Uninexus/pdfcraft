@@ -244,6 +244,22 @@ fn a_header_never_takes_over_a_font_name_the_page_already_draws_with() {
 }
 
 #[test]
+fn header_page_total_counts_on_from_the_start_number() {
+    let mut doc = fixture();
+    let pages = page_list(&doc).len();
+    let all: Vec<usize> = (0..pages).collect();
+    let hf = HeaderFooter {
+        text: [String::new(), String::new(), "Sheet <<1 of n>>".into(), String::new(), String::new(), String::new()],
+        start_number: 10,
+        ..HeaderFooter::default()
+    };
+    add_header_footer(&mut doc, &all, &hf, false, &cx()).unwrap();
+    let last = 9 + pages;
+    let drawn = String::from_utf8_lossy(&page_content_bytes(&doc, pages - 1)).into_owned();
+    assert!(drawn.contains(&format!("Sheet {last} of {last}")), "{drawn}");
+}
+
+#[test]
 fn header_start_number_that_would_wrap_is_refused_without_drawing() {
     // u32::MAX is a valid start_number on its own, but there is no room for a second page
     // number after it. The old code wrapped the second page to zero; now the whole run is
