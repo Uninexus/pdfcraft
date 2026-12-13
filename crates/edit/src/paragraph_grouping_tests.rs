@@ -345,3 +345,17 @@ fn separates_inline_labels_when_a_container_edge_is_between_them() {
 
     assert_eq!(blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["Panel", "Outside"]);
 }
+
+/// Two runs a short gap apart read as one line, unless a ruled line stands between them: then
+/// they are neighbouring table cells.
+#[test]
+fn a_ruled_line_between_runs_keeps_table_cells_apart() {
+    let texts = "BT /F1 12 Tf 72 700 Td (Pens) Tj ET BT /F1 12 Tf 108 700 Td (4) Tj ET";
+    let read =
+        |content: &str| -> Vec<String> { text::reading_blocks(&multi_stream_page(&[content]), 0).unwrap().iter().map(|b| b.text.clone()).collect() };
+
+    assert_eq!(read(texts), ["Pens 4"]);
+    assert_eq!(read(&format!("102 690 m 102 715 l S {texts}")), ["Pens", "4"]);
+    // A line elsewhere on the page separates nothing.
+    assert_eq!(read(&format!("102 600 m 102 625 l S {texts}")), ["Pens 4"]);
+}
