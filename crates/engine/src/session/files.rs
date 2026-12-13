@@ -65,7 +65,7 @@ impl CommentSummary {
         }
         if settings.raster.is_some() {
             return Err(EditError::Print(
-                "a summary of the comments can't join a print as image or a colour-managed print, whose pages are pictures: turn that off, or print the summary on its own with Summarize Comments".into(),
+                "a summary of the comments can't join a print as image, a print with colours as black or a colour-managed print, whose pages are pictures: turn that off, or print the summary on its own with Summarize Comments".into(),
             ));
         }
         Ok(())

@@ -913,6 +913,16 @@ mod tests {
         assert!(!PrintDraft::default().job("a.pdf").grayscale);
     }
 
+    /// Black only prints pictures, which the comment summary can't join: the box says so and
+    /// unticks, so Print isn't refused afterwards.
+    #[test]
+    fn colours_as_black_block_the_comment_summary() {
+        let mut draft = PrintDraft { black_only: true, comment_summary: true, ..PrintDraft::default() };
+        assert!(draft.comment_summary_blocked().is_some());
+        draft.drop_blocked_comment_summary();
+        assert!(!draft.comment_summary);
+    }
+
     /// Print colours as black prints the pages as black and white pictures without Print as
     /// image.
     #[test]

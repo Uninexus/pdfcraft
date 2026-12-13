@@ -816,6 +816,9 @@ impl PrintDraft {
         if self.as_image {
             return Some(tl!("Not available with Print as image, which prints pictures.").to_string());
         }
+        if self.black_only {
+            return Some(tl!("Not available with Print colours as black, which prints pictures.").to_string());
+        }
         #[cfg(target_arch = "wasm32")]
         if self.printer.as_deref() == Some(crate::web_print::BROWSER_PRINTER) {
             return Some(tl!("Not available when printing from the browser; use Save as PDF.").to_string());
