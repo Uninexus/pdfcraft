@@ -35,6 +35,8 @@ pub enum ProgressKey {
     ScanClean,
     /// Flatten transparency.
     Flatten,
+    /// Print production ▸ Fix hairlines.
+    Hairlines,
     /// Text recognition, one run or a batch.
     Ocr,
     /// Pages ▸ Remove white margins.
@@ -80,6 +82,7 @@ pub fn title(key: ProgressKey) -> String {
         ProgressKey::Print => tl!("Printing").to_owned(),
         ProgressKey::ScanClean => tl!("Cleaning up scans").to_owned(),
         ProgressKey::Flatten => tl!("Flattening transparency").to_owned(),
+        ProgressKey::Hairlines => tl!("Fixing hairlines").to_owned(),
         ProgressKey::Ocr => tl!("Recognizing text").to_owned(),
         ProgressKey::WhiteMargins => tl!("Removing white margins").to_owned(),
         ProgressKey::FolderSearch => tl!("Searching a folder").to_owned(),
@@ -236,6 +239,7 @@ fn route(app: &mut PdfCraftApp, end: &NoticeEnd) {
         ProgressKey::Optimize => app.cancel_optimize(),
         ProgressKey::ScanClean => app.cancel_scan_clean(),
         ProgressKey::Flatten => app.cancel_flatten_transparency(),
+        ProgressKey::Hairlines => app.cancel_hairlines(),
         ProgressKey::WhiteMargins => app.cancel_white_margins(),
         ProgressKey::FolderSearch => app.cancel_folder_search(),
         ProgressKey::BatesFiles => app.cancel_bates_files(),

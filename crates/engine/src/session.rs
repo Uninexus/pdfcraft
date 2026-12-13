@@ -20,8 +20,9 @@ use crate::{
 };
 
 mod editing;
+pub(crate) use editing::BegunEdit;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use editing::{BegunEdit, run_checked_edit};
+pub(crate) use editing::run_checked_edit;
 mod files;
 pub use files::{CommentSummary, INSERT_FROM_CLIPBOARD, InsertPlan};
 mod checkpoints;

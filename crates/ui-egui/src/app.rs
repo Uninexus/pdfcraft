@@ -298,6 +298,7 @@ impl PdfCraftApp {
             optimize_jobs: queue(&host, &wake, "pdfcraft-optimize"),
             scan_cleans: queue(&host, &wake, "pdfcraft-scan-clean"),
             flatten_jobs: queue(&host, &wake, "pdfcraft-flatten"),
+            hairlines_jobs: queue(&host, &wake, "pdfcraft-hairlines"),
             white_margins_jobs: queue(&host, &wake, "pdfcraft-white-margins"),
             optimize_batch_jobs: queue(&host, &wake, "pdfcraft-optimize-batch"),
             redact_folder_jobs: queue(&host, &wake, "pdfcraft-redact-folder"),
@@ -574,6 +575,7 @@ impl PdfCraftApp {
             scan_clean_run: None,
             flatten_draft: Default::default(),
             flatten_run: None,
+            hairlines_run: None,
             white_margins_draft: white_margins_ui::WhiteMarginsDraft::default(),
             white_margins_run: None,
             optimize_batch_run: None,
@@ -1030,6 +1032,7 @@ impl PdfCraftApp {
         self.poll_optimize();
         self.poll_scan_clean();
         self.poll_flatten_transparency();
+        self.poll_hairlines();
         self.poll_white_margins(ctx);
         self.poll_folder_search();
         self.poll_bates_files();

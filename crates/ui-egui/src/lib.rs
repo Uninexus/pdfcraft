@@ -902,6 +902,8 @@ pub struct PdfCraftApp {
     pub(crate) flatten_draft: flatten_ui::FlattenDraft,
     pub(crate) flatten_run: Option<flatten_ui::FlattenRun>,
     pub(crate) flatten_jobs: Queue<DocId, Result<pdfcraft_engine::flatten_transparency::Flattened, pdfcraft_engine::EditError>>,
+    pub(crate) hairlines_run: Option<hairlines_ui::HairlinesRun>,
+    pub(crate) hairlines_jobs: Queue<DocId, Result<pdfcraft_engine::hairlines_job::HairlinesDone, pdfcraft_engine::EditError>>,
     /// Pages ▸ Remove white margins: the dialog's choices and the running measurement.
     pub white_margins_draft: white_margins_ui::WhiteMarginsDraft,
     pub white_margins_run: Option<white_margins_ui::WhiteMarginsRun>,

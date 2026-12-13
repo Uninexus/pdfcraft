@@ -56,6 +56,7 @@ pub mod flatten_transparency;
 pub mod folder_search;
 pub mod form_entries;
 pub mod guides;
+pub mod hairlines_job;
 mod history;
 mod image_alpha;
 pub mod js;

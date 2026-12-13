@@ -10254,15 +10254,23 @@ fn fix_hairlines_from_the_dialog() {
     assert!(!h.state().dialogs.is_empty(), "Fix hairlines is open");
     h.get_by_label("Type 3 font glyphs");
     h.get_by_label("Fix").click();
-    h.run_steps(3);
-    assert_eq!(support::shown_notice(&h).unwrap(), "Fixed 1 hairline on 1 page");
+    h.run_steps(2);
+    assert!(
+        support::step_until(&mut h, |h| support::shown_notice(h).as_deref() == Some("Fixed 1 hairline on 1 page")),
+        "{:?}",
+        support::shown_notice(&h)
+    );
     assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Fix hairlines"));
     // Nothing left: told, and no new undo step.
     assert!(h.execute("prepress.hairlines"));
     h.run_steps(2);
     h.get_by_label("Fix").click();
-    h.run_steps(3);
-    assert_eq!(support::shown_notice(&h).unwrap(), "No hairlines found on those pages");
+    h.run_steps(2);
+    assert!(
+        support::step_until(&mut h, |h| support::shown_notice(h).as_deref() == Some("No hairlines found on those pages")),
+        "{:?}",
+        support::shown_notice(&h)
+    );
     assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Fix hairlines"));
 }
 
@@ -10290,8 +10298,59 @@ fn fix_hairlines_notice_uses_singular_and_plural() {
     assert!(h.execute("prepress.hairlines"));
     h.run_steps(2);
     h.get_by_label("Fix").click();
+    h.run_steps(2);
+    assert!(
+        support::step_until(&mut h, |h| support::shown_notice(h).as_deref() == Some("Fixed 2 hairlines on 1 page")),
+        "{:?}",
+        support::shown_notice(&h)
+    );
+}
+
+/// Fix hairlines runs in the background with a card that can stop it; a stopped run changes
+/// nothing, and an edit made while it runs is not overwritten.
+#[test]
+fn fix_hairlines_can_be_cancelled() {
+    let mut doc = pdfcraft_cos::Document::open(std::sync::Arc::new(fixture(1))).unwrap();
+    let page = pdfcraft_model::pages(&doc).remove(0);
+    let cs = doc.add(pdfcraft_cos::Object::Stream(pdfcraft_cos::Stream::flate(pdfcraft_cos::Dict::new(), b"0 w 10 10 m 100 10 l S")));
+    doc.update_dict(page.obj, |d| d.set(b"Contents".to_vec(), pdfcraft_cos::Object::Ref(cs))).unwrap();
+    let bytes = pdfcraft_cos::write_full(&doc, &Default::default()).unwrap();
+    let jobs = std::sync::Arc::new(craft::host::ManualJobs::new());
+    let app = support::held_app(jobs.clone());
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        {
+            let mut app = app;
+            app.set_option(&egui::Context::default(), "language", "en").unwrap();
+            app.open_bytes(&egui::Context::default(), "lines.pdf", None, bytes).expect("opens");
+            app
+        }
+    });
+    h.run_steps(4);
+    support::settle_held(&mut h, &jobs);
+    let id = h.state().views[0].id;
+    let start = |h: &mut Harness<'static, PdfCraftApp>| {
+        assert!(h.execute("prepress.hairlines"));
+        h.run_steps(2);
+        h.get_by_label("Fix").click();
+        h.run_steps(2);
+        h.get_by_label("Fixing hairlines");
+    };
+
+    start(&mut h);
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    jobs.run_all();
     h.run_steps(3);
-    assert_eq!(support::shown_notice(&h).unwrap(), "Fixed 2 hairlines on 1 page");
+    assert_eq!(support::shown_notice(&h).unwrap(), "Fixing hairlines was cancelled");
+    assert_eq!(h.state().session.get(id).unwrap().can_undo(), None);
+
+    start(&mut h);
+    h.state_mut().session.apply(id, pdfcraft_engine::Edit::RotatePages { pages: vec![0], degrees: 90 }).unwrap();
+    jobs.run_all();
+    h.run_steps(3);
+    assert!(support::shown_notice(&h).unwrap().contains("the document changed"));
+    assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Rotate page"));
 }
 
 /// The Read mode command (not the mode bar) applies a paragraph still open in the editor, as
