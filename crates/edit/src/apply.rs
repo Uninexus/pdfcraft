@@ -276,7 +276,9 @@ fn add_header_footer_in_place(doc: &mut Document, pages: &[usize], hf: &HeaderFo
     }
     let settings = hf.to_object();
     let all = page_list(doc);
-    let count = all.len();
+    // `<<n>>` is the number the document's last page would take, so a later start number never
+    // gives "10 of 5".
+    let count = all.len().saturating_add(hf.start_number.saturating_sub(1) as usize);
     let number_of = |k: usize| {
         u32::try_from(u64::from(hf.start_number) + k as u64).map_err(|_| EditError::Invalid("the header page numbers are too large".into()))
     };
