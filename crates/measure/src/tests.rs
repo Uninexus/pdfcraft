@@ -197,7 +197,7 @@ fn measurement_csv_quotes_newlines_and_blocks_formula_cells() {
     let csv = csv(&list(&d).measurements);
     assert!(csv.contains("\"'=SUM(1,2)\n\"\"room\"\"\""));
     assert!(csv.contains("\"'  @cmd\""));
-    assert!(csv.starts_with("Page,Index,Type,Value"));
+    assert!(csv.starts_with("\u{feff}Page,Index,Type,Value"), "a UTF-8 byte order mark, then the header");
 }
 
 #[test]
