@@ -8,10 +8,12 @@ use crate::canvas::Find;
 use craft::behavior::{DisplayOrder, ItemSource, Selection, SelectionChange};
 use craft::ui::buttons::Button;
 use craft::ui::choice::Checkbox;
+use craft::ui::contract::Politeness;
 use craft::ui::contract::{Bind, CollectionEvent, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
 use craft::ui::display::Text;
 use craft::ui::layout_components::Row;
 use craft::ui::list::{List, ListRow};
+use craft::ui::runtime::access::announce;
 use craft::ui::runtime::env::Label;
 use craft::ui::runtime::focus::{self, FocusTarget};
 use craft::ui::style::Span;
@@ -62,6 +64,17 @@ impl DisplayOrder<Hit> for Results {
 
 impl ItemSource<Hit> for Results {}
 
+/// Why a Boolean query can't be read, in the interface language.
+pub(crate) fn query_reason(error: QueryError) -> &'static str {
+    match error {
+        QueryError::OpenQuote => tl!("A quotation mark has no closing one"),
+        QueryError::Parenthesis => tl!("The parentheses don't pair up"),
+        QueryError::Operator => tl!("AND, OR and NOT each need words to work on"),
+        QueryError::NothingToFind => tl!("Add a word to find: words after NOT are only excluded"),
+        QueryError::TooComplex => tl!("This query is too long or too deeply nested"),
+    }
+}
+
 /// How the query's words are matched: any or all of them, a Boolean query, other forms of words,
 /// and nearness. `several` is true where several documents are searched.
 fn word_options(ui: &mut egui::Ui, find: &mut Find, several: bool) {
@@ -111,16 +124,15 @@ fn word_options(ui: &mut egui::Ui, find: &mut Find, several: bool) {
     if before != (find.any_word, find.boolean, find.stemming) {
         find.case_query.clear();
     }
-    if let Some(error) = find.query_error() {
-        let reason = match error {
-            QueryError::OpenQuote => tl!("A quotation mark has no closing one"),
-            QueryError::Parenthesis => tl!("The parentheses don't pair up"),
-            QueryError::Operator => tl!("AND, OR and NOT each need words to work on"),
-            QueryError::NothingToFind => tl!("Add a word to find: words after NOT are only excluded"),
-            QueryError::TooComplex => tl!("This query is too long or too deeply nested"),
-        };
-        Text::new(reason.to_string()).show(ui);
+    // Why a Boolean query can't be run: on screen while it holds, and said once when it appears.
+    let error = find.query_error();
+    if let Some(error) = error {
+        if find.said_error != Some(error) {
+            announce(ui.ctx(), query_reason(error), Politeness::Polite);
+        }
+        Text::new(query_reason(error).to_string()).show(ui);
     }
+    find.said_error = error;
 }
 
 /// Draw the Search panel with its query, options, progress and clickable result excerpts.
@@ -170,7 +182,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     }
     if open_docs.on {
         let (query, case, whole) = (find.query.clone(), find.options.match_case, find.options.whole_word);
-        let can_search = !query.trim().is_empty();
+        let can_search = !query.trim().is_empty() && find.query_error().is_none();
         let wanted = crate::open_docs_search_ui::Wanted {
             query,
             match_case: case,
@@ -193,7 +205,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
         return apply_open_docs(app, action, result);
     }
     if folder.on {
-        let can_search = !find.query.trim().is_empty();
+        let can_search = !find.query.trim().is_empty() && find.query_error().is_none();
         let submitted = field.submitted && can_search && folder.folder.is_some() && !folder.running();
         let mut action = crate::folder_search_ui::section(ui, folder, can_search);
         if submitted && action.is_none() {
@@ -212,7 +224,8 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     }
     let Some(find) = view.find.as_ref() else { return result };
     let matches = find.matches.matches();
-    let status = if find.query.trim().is_empty() {
+    // A query that can't be read has its reason above, not a count.
+    let status = if find.query.trim().is_empty() || find.query_error().is_some() {
         String::new()
     } else if matches.is_empty() && searched < pages {
         crate::i18n::fmt(

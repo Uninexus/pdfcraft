@@ -102,6 +102,8 @@ pub struct Find {
     page_seen: BTreeMap<usize, u64>,
     comment_seen: u64,
     bookmark_seen: u64,
+    /// The reason a query can't be run that the Search panel last announced.
+    pub(crate) said_error: Option<QueryError>,
     /// Whether the matches are listed: a Boolean query lists none until the document satisfies it.
     holds: bool,
     /// Find and replace (in Edit text mode): the Replace row shows, with what replaces a match.
