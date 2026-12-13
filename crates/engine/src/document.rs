@@ -1082,7 +1082,8 @@ impl Document {
         }
         if signed.any(|s| s.certify == Some(1) && s.status != pdfcraft_sign::pdf::Status::Invalid) {
             return Err(crate::EditError::Invalid(
-                "this document carries a certification that allows no changes, so another signature would invalidate it; the document was not signed".into(),
+                "this document carries a certification that allows no changes, so another signature would invalidate it; the document was not signed"
+                    .into(),
             ));
         }
         Ok(())
