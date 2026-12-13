@@ -1,5 +1,5 @@
 //! The Search panel's All open documents scope: the query and options of the panel are searched in every open
-//! document, with the matcher the find bar uses (`PageText::find_opts_limited`), and the matches are listed by document
+//! document, with the matcher the find bar uses ([`Query`]), and the matches are listed by document
 //! with their page and context. A click on one switches to that document's tab and goes to its page.
 //!
 //! With Include comments or Include bookmarks, each document's matching comments and bookmark titles follow its page
@@ -16,7 +16,8 @@ use craft::ui::display::{Shade, Text};
 use craft::ui::list::{List, ListRow};
 use craft::ui::runtime::env::Label;
 use craft::ui::style::{Span, TypeRole};
-use pdfcraft_engine::folder_search::{CONTEXT, Match};
+use pdfcraft_engine::folder_search::{CONTEXT, Match, Options};
+use pdfcraft_render::Query;
 
 use crate::PdfCraftApp;
 use crate::canvas::DocView;
@@ -44,8 +45,10 @@ pub struct DocHits {
     listed: Vec<Match>,
     /// The document's own cap was reached.
     pub capped: bool,
-    /// "All of the words": the ones not seen yet. Nothing is shown while any is missing.
-    missing: Vec<String>,
+    /// The query's terms this document has shown so far.
+    seen: u64,
+    /// Whether the document satisfies the query as far as it was read. Nothing is shown until it does.
+    holds: bool,
 }
 
 impl DocHits {
@@ -59,13 +62,14 @@ impl DocHits {
             by_page: BTreeMap::new(),
             listed: Vec::new(),
             capped: false,
-            missing: Vec::new(),
+            seen: 0,
+            holds: false,
         }
     }
 
     /// Matches found, in page order.
     pub fn matches(&self) -> Vec<&Match> {
-        if !self.missing.is_empty() {
+        if !self.holds {
             return Vec::new();
         }
         self.by_page.values().flatten().chain(&self.listed).collect()
@@ -73,7 +77,7 @@ impl DocHits {
 
     /// Matches found.
     pub fn found(&self) -> usize {
-        if self.missing.is_empty() { self.held() } else { 0 }
+        if self.holds { self.held() } else { 0 }
     }
 
     /// Matches kept, shown or not: what the caps count.
@@ -83,7 +87,7 @@ impl DocHits {
 
     /// Every page was read (or the cap ended the search of this document).
     pub fn done(&self) -> bool {
-        (self.capped && self.missing.is_empty()) || self.scanned.len() >= self.pages
+        (self.capped && self.holds) || self.scanned.len() >= self.pages
     }
 }
 
@@ -108,8 +112,34 @@ pub(crate) struct Wanted {
     pub whole_word: bool,
     pub any_word: bool,
     pub all_words: bool,
+    pub boolean: bool,
+    pub stemming: bool,
+    pub proximity: Option<usize>,
     pub comments: bool,
     pub bookmarks: bool,
+}
+
+impl Wanted {
+    /// The query the panel's choices ask for.
+    fn compile(&self) -> Option<Query> {
+        let options = Options {
+            case_sensitive: self.match_case,
+            whole_words: self.whole_word,
+            any_word: self.any_word,
+            all_words: self.all_words,
+            boolean: self.boolean,
+            stemming: self.stemming,
+            proximity: self.proximity,
+            ..Options::new(self.query.clone())
+        };
+        options.compile().ok()
+    }
+}
+
+/// Whether the document's terms so far satisfy `query`: at once for most searches, and only with every page read for
+/// one that excludes words.
+fn verdict(query: &Query, doc: &DocHits) -> bool {
+    query.accepts(doc.seen) && (!query.excludes() || doc.scanned.len() >= doc.pages)
 }
 
 impl OpenDocsSearch {
@@ -157,25 +187,27 @@ fn snippet(text: &pdfcraft_render::PageText, page: usize, range: std::ops::Range
 }
 
 /// Takes the page texts a document has read since the last pass.
-fn absorb(doc: &mut DocHits, view: &DocView, wanted: &Wanted, room_total: usize) -> usize {
+fn absorb(doc: &mut DocHits, view: &DocView, query: &Query, room_total: usize) -> usize {
     let mut taken = 0usize;
     let mut pages: Vec<usize> = view.session.texts.keys().copied().filter(|p| !doc.scanned.contains(p)).collect();
     pages.sort_unstable();
     for page in pages {
         let Some(text) = view.session.texts.get(&page) else { continue };
-        doc.missing.retain(|word| text.find_opts_limited(word, wanted.match_case, wanted.whole_word, 1).is_empty());
         let room = MAX_PER_DOCUMENT.saturating_sub(doc.held()).min(room_total.saturating_sub(taken));
         if room == 0 || doc.capped {
             doc.capped = true;
-            // Past the cap, pages are read on only until every word has turned up.
-            if doc.missing.is_empty() {
+            // Past the cap, pages are read on only until the document's verdict can't change.
+            if query.settled(doc.seen) {
                 break;
             }
+            doc.seen |= query.find_in_page(text, 0).found;
             doc.scanned.insert(page);
             continue;
         }
         // One past the room proves that more exist.
-        let found = text.find_words(&wanted.query, wanted.match_case, wanted.whole_word, wanted.any_word || wanted.all_words, room.saturating_add(1));
+        let found = query.find_in_page(text, room.saturating_add(1));
+        doc.seen |= found.found;
+        let found = found.ranges;
         let more = found.len() > room;
         let hits: Vec<Match> = found.into_iter().take(room).map(|range| snippet(text, page, range)).collect();
         taken += hits.len();
@@ -185,7 +217,7 @@ fn absorb(doc: &mut DocHits, view: &DocView, wanted: &Wanted, room_total: usize)
         }
         if more {
             doc.capped = true;
-            if doc.missing.is_empty() {
+            if query.settled(doc.seen) {
                 break;
             }
         }
@@ -202,20 +234,19 @@ impl OpenDocsSearch {
     /// One pass: starts over when the query or an option changed, forgets closed tabs, takes what the documents read
     /// since the last pass and asks for the pages not read yet. `names` are the tab names by key.
     pub(crate) fn pass(&mut self, views: &mut [DocView], session: &pdfcraft_engine::Session, names: &[(u64, String)], wanted: &Wanted) {
-        let (query, case, whole) = (wanted.query.as_str(), wanted.match_case, wanted.whole_word);
         if self.signature.as_ref() != Some(wanted) {
             self.docs.clear();
             self.total_capped = false;
             self.signature = Some(wanted.clone());
         }
         self.docs.retain(|d| names.iter().any(|(key, _)| *key == d.key));
-        if query.trim().is_empty() {
+        let Some(query) = wanted.compile().filter(|_| !wanted.query.trim().is_empty()) else {
             self.docs.clear();
             for view in views.iter_mut() {
                 view.session.hold_text = false;
             }
             return;
-        }
+        };
         // Tab order.
         let order: HashMap<u64, usize> = names.iter().enumerate().map(|(i, (key, _))| (*key, i)).collect();
         let mut total: usize = self.docs.iter().map(DocHits::held).sum();
@@ -227,26 +258,13 @@ impl OpenDocsSearch {
                 None => {
                     let mut doc = DocHits::new(key, name.clone(), view.page_count());
                     if let Some(open) = session.get(view.id) {
-                        let options = craft::text::find::FindOptions { match_case: case, whole_word: whole, ..Default::default() };
-                        let mut listed = crate::canvas::listed_matches(
-                            open,
-                            query,
-                            &options,
-                            wanted.any_word || wanted.all_words,
-                            wanted.comments,
-                            wanted.bookmarks,
-                        );
+                        let (mut listed, seen) = crate::canvas::listed_matches(open, &query, wanted.comments, wanted.bookmarks);
                         let room = MAX_PER_DOCUMENT.min(MAX_TOTAL.saturating_sub(total));
                         doc.capped = listed.len() > room;
                         listed.truncate(room);
                         total += listed.len();
                         doc.listed = listed;
-                        if wanted.all_words {
-                            doc.missing = pdfcraft_render::text::query_words(query).into_iter().map(String::from).collect();
-                            doc.missing.retain(|word| {
-                                crate::canvas::listed_matches(open, word, &options, false, wanted.comments, wanted.bookmarks).is_empty()
-                            });
-                        }
+                        doc.seen = seen;
                     }
                     self.docs.push(doc);
                     self.docs.len() - 1
@@ -255,9 +273,10 @@ impl OpenDocsSearch {
             let Some(doc) = self.docs.get_mut(at) else { continue };
             doc.name.clone_from(name);
             doc.pages = view.page_count();
-            total += absorb(doc, view, wanted, MAX_TOTAL.saturating_sub(total));
-            // Read to the end without every word: what was found is not a result.
-            if doc.scanned.len() >= doc.pages && !doc.missing.is_empty() {
+            total += absorb(doc, view, &query, MAX_TOTAL.saturating_sub(total));
+            doc.holds = verdict(&query, doc);
+            // Read to the end without satisfying the query: what was found is not a result.
+            if doc.scanned.len() >= doc.pages && !doc.holds {
                 total = total.saturating_sub(doc.held());
                 doc.by_page.clear();
                 doc.listed.clear();
@@ -398,19 +417,18 @@ impl PdfCraftApp {
             return;
         };
         // The panel shows the active tab's search, so the tab takes over the query and options being searched.
-        let carried = self
-            .active
-            .and_then(|a| self.views.get(a))
-            .and_then(|v| v.find.as_ref())
-            .map(|f| (f.query.clone(), f.options.match_case, f.options.whole_word, f.any_word, f.all_words));
+        let carried = self.active.and_then(|a| self.views.get(a)).and_then(|v| v.find.as_ref()).map(|f| {
+            let choices = (f.any_word, f.all_words, f.boolean, f.stemming, f.near, f.distance);
+            (f.query.clone(), f.options.match_case, f.options.whole_word, choices)
+        });
         self.active = Some(i);
         self.combine_tab.focused = false;
         if let Some(view) = self.views.get_mut(i) {
-            if let Some((query, match_case, whole_word, any_word, all_words)) = carried {
+            if let Some((query, match_case, whole_word, choices)) = carried {
                 let find = view.find.get_or_insert_with(|| crate::canvas::Find::with(view.find_choices));
                 (find.query, find.in_panel) = (query, true);
                 (find.options.match_case, find.options.whole_word) = (match_case, whole_word);
-                (find.any_word, find.all_words) = (any_word, all_words);
+                (find.any_word, find.all_words, find.boolean, find.stemming, find.near, find.distance) = choices;
                 find.case_query.clear();
             }
             view.go_to_page(page);

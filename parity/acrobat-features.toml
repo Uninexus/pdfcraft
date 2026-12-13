@@ -1539,11 +1539,11 @@ title = "Boolean, proximity and stemming search"
 area = "B"
 tier = "P2"
 milestone = "M12"
-status = "partial"
+status = "shipped"
 commands = ["edit.advanced_search"]
-tools = ["text_find_folder"]
-evidence = ["crates/ui-egui/tests/it/viewer.rs::advanced_search_can_match_any_of_the_words", "crates/engine/src/folder_search.rs::any_of_the_words_matches_each_word_on_its_own", "crates/engine/src/folder_search.rs::all_of_the_words_lists_only_files_holding_every_word", "crates/ui-egui/tests/it/viewer.rs::all_open_documents_can_require_all_of_the_words"]
-notes = "Match any of the words in the Search panel (current document, all open documents and folder, comments and bookmarks included) and any_word on text_find_folder: each word of the query is matched on its own, at most 64. Match all of the words (all open documents and folder; all_words on text_find_folder) lists only documents holding every word. Missing: Boolean operators, proximity and stemming."
+tools = ["text_find", "text_find_folder"]
+evidence = ["crates/ui-egui/tests/it/viewer.rs::advanced_search_can_match_any_of_the_words", "crates/engine/src/folder_search.rs::any_of_the_words_matches_each_word_on_its_own", "crates/engine/src/folder_search.rs::all_of_the_words_lists_only_files_holding_every_word", "crates/ui-egui/tests/it/viewer.rs::all_open_documents_can_require_all_of_the_words", "crates/ui-egui/tests/it/viewer.rs::advanced_search_reads_boolean_queries_and_other_word_forms", "crates/ui-egui/tests/it/viewer.rs::all_open_documents_can_keep_only_words_near_each_other", "crates/automation/tests/it/find_folder.rs::boolean_stemmed_and_near_searches_work_in_one_file_and_in_a_folder"]
+notes = "Search panel (current document, all open documents and folder, comments and bookmarks included) and text_find / text_find_folder: match any or all of the words (at most 64); Boolean queries with AND, OR, NOT, parentheses and quoted phrases, decided over the whole document; other forms of English words (regular plurals, -ed, -ing); and, with all of the words, only words within N words of each other. Irregular forms and other languages are not stemmed."
 
 [[feature]]
 id = "view.search-index"

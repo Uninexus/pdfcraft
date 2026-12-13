@@ -57,7 +57,9 @@ image/OCR exclusions. See [word count](../../docs/word-count.md) for counting ru
 
 `text_find_folder {folder, query, case_sensitive?, whole_words?, recursive?, max_files?, limit?}`
 searches the `.pdf` files in a folder (Edit > Advanced search, scope Folder) with the same matcher
-as `text_find`, plus the find bar's case and whole-word options. It reads the files from disk and
+as `text_find`. Both take `case_sensitive`, `whole_words`, `any_word`, `all_words`, `boolean`
+(`AND`, `OR`, `NOT`, parentheses, quoted phrases), `stemming` (other forms of English words) and,
+with `all_words`, `proximity` (words apart). It reads the files from disk and
 opens nothing in the session, so it does not use the text cache. `folder` must be inside `--root`
 (and the automation read root). A link named `.pdf` is listed in `skipped` and never read, and a
 link to a folder is never entered, so nothing outside the root is reached through one. At most 2000

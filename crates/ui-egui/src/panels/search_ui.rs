@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use crate::canvas::Find;
 use craft::behavior::{DisplayOrder, ItemSource, Selection, SelectionChange};
 use craft::ui::buttons::Button;
 use craft::ui::choice::Checkbox;
@@ -14,7 +15,9 @@ use craft::ui::list::{List, ListRow};
 use craft::ui::runtime::env::Label;
 use craft::ui::runtime::focus::{self, FocusTarget};
 use craft::ui::style::Span;
+use craft::ui::text::NumberField;
 use craft::ui::text::TextField;
+use pdfcraft_render::QueryError;
 
 use super::right::PanelResult;
 use crate::PdfCraftApp;
@@ -59,6 +62,67 @@ impl DisplayOrder<Hit> for Results {
 
 impl ItemSource<Hit> for Results {}
 
+/// How the query's words are matched: any or all of them, a Boolean query, other forms of words,
+/// and nearness. `several` is true where several documents are searched.
+fn word_options(ui: &mut egui::Ui, find: &mut Find, several: bool) {
+    let before = (find.any_word, find.boolean, find.stemming);
+    Row::new().show(ui, |ui, _| {
+        Checkbox::new(Bind::bound(&mut find.any_word)).label(tl!("Match any of the words").to_string()).show(ui);
+    });
+    // "All" and nearness are about whole documents, so they are offered where several are searched.
+    if several {
+        let all_before = find.all_words;
+        Row::new().show(ui, |ui, _| {
+            Checkbox::new(Bind::bound(&mut find.all_words)).label(tl!("Match all of the words").to_string()).show(ui);
+        });
+        if find.all_words && !all_before {
+            (find.any_word, find.boolean) = (false, false);
+        }
+        if find.all_words {
+            Row::new().show(ui, |ui, _| {
+                Checkbox::new(Bind::bound(&mut find.near)).label(tl!("Only words near each other").to_string()).show(ui);
+            });
+            if find.near {
+                let mut distance = Some(find.distance as f64);
+                NumberField::new(tl!("Words apart").to_string(), Bind::bound(&mut distance))
+                    .range(1.0..=pdfcraft_render::MAX_PROXIMITY as f64)
+                    .step(1.0)
+                    .show(ui);
+                if let Some(distance) = distance {
+                    find.distance = (distance.round() as usize).clamp(1, pdfcraft_render::MAX_PROXIMITY);
+                }
+            }
+        }
+    }
+    let boolean_before = find.boolean;
+    Row::new().show(ui, |ui, _| {
+        Checkbox::new(Bind::bound(&mut find.boolean)).label(tl!("Boolean query (AND, OR, NOT)").to_string()).show(ui);
+    });
+    Row::new().show(ui, |ui, _| {
+        Checkbox::new(Bind::bound(&mut find.stemming)).label(tl!("Other forms of English words").to_string()).show(ui);
+    });
+    // One way of combining words at a time.
+    if find.boolean && !boolean_before {
+        (find.any_word, find.all_words) = (false, false);
+    }
+    if find.any_word && !before.0 {
+        (find.all_words, find.boolean) = (false, false);
+    }
+    if before != (find.any_word, find.boolean, find.stemming) {
+        find.case_query.clear();
+    }
+    if let Some(error) = find.query_error() {
+        let reason = match error {
+            QueryError::OpenQuote => tl!("A quotation mark has no closing one"),
+            QueryError::Parenthesis => tl!("The parentheses don't pair up"),
+            QueryError::Operator => tl!("AND, OR and NOT each need words to work on"),
+            QueryError::NothingToFind => tl!("Add a word to find: words after NOT are only excluded"),
+            QueryError::TooComplex => tl!("This query is too long or too deeply nested"),
+        };
+        Text::new(reason.to_string()).show(ui);
+    }
+}
+
 /// Draw the Search panel with its query, options, progress and clickable result excerpts.
 pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let mut result = PanelResult::default();
@@ -94,26 +158,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     if before != (find.options.whole_word, find.options.match_case) {
         find.case_query.clear();
     }
-    let before = find.any_word;
-    Row::new().show(ui, |ui, _| {
-        Checkbox::new(Bind::bound(&mut find.any_word)).label(tl!("Match any of the words").to_string()).show(ui);
-    });
-    // "All" is about whole documents, so it is offered where several are searched. One or the other.
-    if open_docs.on || folder.on {
-        let all_before = find.all_words;
-        Row::new().show(ui, |ui, _| {
-            Checkbox::new(Bind::bound(&mut find.all_words)).label(tl!("Match all of the words").to_string()).show(ui);
-        });
-        if find.all_words && !all_before {
-            find.any_word = false;
-        }
-    }
-    if find.any_word && !before {
-        find.all_words = false;
-    }
-    if before != find.any_word {
-        find.case_query.clear();
-    }
+    word_options(ui, find, open_docs.on || folder.on);
     let before = (find.include_comments, find.include_bookmarks);
     Row::new().show(ui, |ui, _| {
         Checkbox::new(Bind::bound(&mut find.include_comments)).label(tl!("Include comments").to_string()).show(ui);
@@ -132,6 +177,9 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
             whole_word: whole,
             any_word: find.any_word,
             all_words: find.all_words,
+            boolean: find.boolean,
+            stemming: find.stemming,
+            proximity: (find.near && find.all_words).then_some(find.distance),
             comments: find.include_comments,
             bookmarks: find.include_bookmarks,
         };

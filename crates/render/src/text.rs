@@ -41,7 +41,9 @@ impl TextFilter {
 }
 
 mod paragraph;
+mod query;
 mod search;
+pub use query::{Hits, MAX_PROXIMITY, Query, QueryError, QueryMode, QueryRules};
 pub use search::{TextQuery, query_words};
 
 /// Whether `(x, y)` lies in or on the convex quadrilateral `quad`, whichever way it winds. A
@@ -162,16 +164,6 @@ impl PageText {
     /// Search with Acrobat's find options, returning at most `limit` glyph ranges.
     pub fn find_opts_limited(&self, needle: &str, case_sensitive: bool, whole_words: bool, limit: usize) -> Vec<std::ops::Range<usize>> {
         search::find(self, needle, case_sensitive, whole_words, limit)
-    }
-
-    /// [`Self::find_opts_limited`], or with `any_word` Acrobat's "Match any of the words": every
-    /// match of each word of `needle` ([`query_words`]) on its own.
-    pub fn find_words(&self, needle: &str, case_sensitive: bool, whole_words: bool, any_word: bool, limit: usize) -> Vec<std::ops::Range<usize>> {
-        if !any_word {
-            return self.find_opts_limited(needle, case_sensitive, whole_words, limit);
-        }
-        let hits = query_words(needle).into_iter().flat_map(|word| search::find(self, word, case_sensitive, whole_words, limit)).collect();
-        search::merge(hits, limit)
     }
 
     /// Glyph ranges of the matches a character matcher finds in the page text (words and lines

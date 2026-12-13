@@ -24,6 +24,16 @@ pub(crate) const FIND_MAX_WARNING_BYTES: usize = 1024;
 /// it gets none. `html_truncated` covers this and any page whose own copy hit its caps.
 const MAX_EXTRACT_HTML_BYTES: usize = 32 << 20;
 
+/// Records that page `page` (0-based) could not be read, within the caps on warnings.
+fn push_warning(warnings: &mut Vec<Value>, page: usize, mut error: String) {
+    if warnings.len() < FIND_MAX_WARNINGS {
+        let end = error.floor_char_boundary(FIND_MAX_WARNING_BYTES.min(error.len()));
+        let truncated = end < error.len();
+        error.truncate(end);
+        warnings.push(json!({ "page": page + 1, "error": error, "error_truncated": truncated }));
+    }
+}
+
 impl Automation {
     // ---- pages and text ----------------------------------------------------------------------
 
@@ -315,6 +325,15 @@ impl Automation {
         };
         let skip = usize::try_from(a.opt_int("skip")?.unwrap_or(0).max(0)).unwrap_or(usize::MAX);
         let stop_at_limit = a.opt_bool("stop_at_limit")?.unwrap_or(false);
+        let options = super::folder_find::query_options(a, query)?;
+        // An empty query finds nothing, as it always has; any other that can't be read is refused.
+        let search = match options.compile() {
+            Ok(search) => Some(search),
+            Err(e) if options.boolean => {
+                return Err(Args::wrong("query", &format!("a Boolean query that can be read: {}", e.english())));
+            }
+            Err(_) => None,
+        };
         let mut matches = Vec::new();
         let mut next = None;
         let mut stopped = false;
@@ -323,6 +342,32 @@ impl Automation {
         // A search that stops at its limit starts with one page, so a match on it reads nothing
         // more; the batches still double for a match further in.
         let (mut first, mut batch) = (start, if stop_at_limit { 1 } else { FIND_FIRST_BATCH });
+        // "All of the words" and Boolean queries are about the whole document: its pages say first
+        // whether it satisfies them, and only then are its matches listed.
+        let mut failed_pages = std::collections::HashSet::new();
+        if let Some(search) = search.as_ref().filter(|_| options.all_words || options.boolean) {
+            let (mut seen, mut at, mut size) = (0u64, 0usize, FIND_FIRST_BATCH);
+            while at < n && !search.settled(seen) {
+                let end = at.saturating_add(size).min(n);
+                let pages: Vec<usize> = (at..end).collect();
+                for (p, text) in self.page_text_results(id, &pages, extract)? {
+                    match text {
+                        Ok(text) => seen |= search.find_in_page(&text, 0).found,
+                        Err(error) => {
+                            failed_pages.insert(p);
+                            warning_count += 1;
+                            push_warning(&mut warnings, p, error);
+                        }
+                    }
+                }
+                at = end;
+                size = size.saturating_mul(2).min(FIND_MAX_BATCH);
+            }
+            if !search.accepts(seen) {
+                first = n;
+            }
+        }
+        let search = search.filter(|_| first < n);
         'search: while first < n {
             let end = first.saturating_add(batch).min(n);
             let pages: Vec<usize> = (first..end).collect();
@@ -330,13 +375,10 @@ impl Automation {
             for (p, text) in texts {
                 let text = match text {
                     Ok(text) => text,
-                    Err(mut error) => {
-                        warning_count += 1;
-                        if warnings.len() < FIND_MAX_WARNINGS {
-                            let end = error.floor_char_boundary(FIND_MAX_WARNING_BYTES.min(error.len()));
-                            let truncated = end < error.len();
-                            error.truncate(end);
-                            warnings.push(json!({ "page": p + 1, "error": error, "error_truncated": truncated }));
+                    Err(error) => {
+                        if !failed_pages.contains(&p) {
+                            warning_count += 1;
+                            push_warning(&mut warnings, p, error);
                         }
                         continue;
                     }
@@ -345,7 +387,8 @@ impl Automation {
                 // One extra match proves that the caller needs a continuation. Include skipped
                 // matches on the starting page when bounding the temporary per-page result.
                 let needed = limit.saturating_sub(matches.len()).saturating_add(skip_here).saturating_add(usize::from(!stop_at_limit));
-                for (k, r) in text.find_opts_limited(query, false, false, needed).into_iter().enumerate().skip(skip_here) {
+                let found = search.as_ref().map(|s| s.find_in_page(&text, needed).ranges).unwrap_or_default();
+                for (k, r) in found.into_iter().enumerate().skip(skip_here) {
                     if matches.len() == limit {
                         next = Some(json!({ "start_page": p + 1, "skip": k }));
                         break 'search;

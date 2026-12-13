@@ -2,6 +2,7 @@
 //! scope runs it (the engine's `folder_search`).
 
 use pdfcraft_engine::folder_search::{self, FileOutcome, Found, MAX_FILES, MAX_RESULTS, Options};
+use pdfcraft_render::MAX_PROXIMITY;
 
 use super::error::{Result, failed};
 use super::json::Args;
@@ -9,6 +10,37 @@ use super::{Automation, Path, Value, json};
 
 /// Skipped files listed in one answer; `skipped_truncated` says when more were left out.
 const MAX_SKIPPED_LISTED: usize = 1000;
+
+/// The search options `text_find` and `text_find_folder` share, from their arguments.
+pub(crate) fn query_options(a: &Args, query: &str) -> Result<Options> {
+    let flag = |key: &str| Ok::<bool, super::error::ToolError>(a.opt_bool(key)?.unwrap_or(false));
+    let proximity = match a.opt_int("proximity")? {
+        None => None,
+        Some(n) => Some(
+            usize::try_from(n)
+                .ok()
+                .filter(|n| (1..=MAX_PROXIMITY).contains(n))
+                .ok_or_else(|| Args::wrong("proximity", &format!("between 1 and {MAX_PROXIMITY} words")))?,
+        ),
+    };
+    let options = Options {
+        case_sensitive: flag("case_sensitive")?,
+        whole_words: flag("whole_words")?,
+        any_word: flag("any_word")?,
+        all_words: flag("all_words")?,
+        boolean: flag("boolean")?,
+        stemming: flag("stemming")?,
+        proximity,
+        ..Options::new(query)
+    };
+    if options.boolean && (options.any_word || options.all_words) {
+        return Err(Args::wrong("boolean", "used without any_word or all_words: the query says how its words combine"));
+    }
+    if options.proximity.is_some() && !options.all_words {
+        return Err(Args::wrong("proximity", "used together with all_words"));
+    }
+    Ok(options)
+}
 
 /// A bounded integer argument: absent is `default`, out of `1..=max` is refused, not clamped.
 fn bounded(a: &Args, key: &str, default: usize, max: usize) -> Result<usize> {
@@ -29,17 +61,15 @@ impl Automation {
             return Err(Args::wrong("folder", "a folder path"));
         }
         let options = Options {
-            case_sensitive: a.opt_bool("case_sensitive")?.unwrap_or(false),
-            whole_words: a.opt_bool("whole_words")?.unwrap_or(false),
-            any_word: a.opt_bool("any_word")?.unwrap_or(false),
-            all_words: a.opt_bool("all_words")?.unwrap_or(false),
             comments: a.opt_bool("include_comments")?.unwrap_or(false),
             bookmarks: a.opt_bool("include_bookmarks")?.unwrap_or(false),
             recursive: a.opt_bool("recursive")?.unwrap_or(false),
             max_files: bounded(a, "max_files", MAX_FILES, MAX_FILES)?,
             max_results: bounded(a, "limit", 500, MAX_RESULTS)?,
-            ..Options::new(query)
+            ..query_options(a, query)?
         };
+        // A Boolean query that can't be read is the caller's mistake, not a failed search.
+        options.compile().map_err(|e| Args::wrong("query", &format!("a Boolean query that can be read: {}", e.english())))?;
         let folder = self.resolve(requested, false)?;
         if !folder.is_dir() {
             return Err(failed(format!("{requested} is not a folder: pass the folder that holds the PDFs")));
