@@ -167,13 +167,23 @@ impl PdfCraftApp {
         }
     }
 
-    /// Remove tab at `tab_index` from its current group.
+    /// Remove tab at `tab_index` from its current group. A tab taken from the middle moves to
+    /// just after the group, so the tabs that stay in it remain contiguous.
     pub fn remove_tab_from_group(&mut self, tab_index: usize) {
         let Some(view) = self.views.get_mut(tab_index) else { return };
-        let prev_group = view.group.take();
-        if let Some(gid) = prev_group {
-            self.cleanup_empty_group(gid);
+        let place = view.pane.place;
+        let Some(gid) = view.group.take() else { return };
+        let member = |v: &crate::DocView| v.pane.place == place && v.group == Some(gid);
+        let before = self.views.iter().take(tab_index).any(member);
+        let last_after = self.views.iter().rposition(member).filter(|&last| last > tab_index);
+        if let (true, Some(last)) = (before, last_after) {
+            let active = self.active_key();
+            let view = self.views.remove(tab_index);
+            // The removal moved the last member down one, so this is the slot after it.
+            self.views.insert(last.min(self.views.len()), view);
+            self.active = active.and_then(|k| self.tab_with_key(k));
         }
+        self.cleanup_empty_group(gid);
     }
 
     /// Disband a group without closing its member tabs.
@@ -502,6 +512,28 @@ mod tests {
         app.close_tabs_to_right(&ctx, 0);
         assert_eq!(app.views.len(), 1);
         assert_eq!(app.session.get(app.views[0].id).unwrap().name, "doc1.pdf");
+    }
+
+    #[test]
+    fn a_tab_taken_from_the_middle_of_a_group_moves_after_it() {
+        let mut app = PdfCraftApp::for_unit_tests();
+        let ctx = egui::Context::default();
+        for name in ["doc1.pdf", "doc2.pdf", "doc3.pdf", "doc4.pdf"] {
+            app.open_bytes(&ctx, name, None, FIXTURE.to_vec()).unwrap();
+        }
+        let gid = app.create_tab_group("Work".into(), TabGroupColor::Green);
+        for i in 0..3 {
+            app.add_tab_to_group(i, gid);
+        }
+        app.active = Some(1);
+        let removed = app.views[1].id;
+
+        app.remove_tab_from_group(1);
+
+        let groups: Vec<_> = app.views.iter().map(|v| v.group).collect();
+        assert_eq!(groups, [Some(gid), Some(gid), None, None]);
+        assert_eq!(app.views[2].id, removed);
+        assert_eq!(app.active, Some(2), "the same tab stays active");
     }
 
     #[test]
