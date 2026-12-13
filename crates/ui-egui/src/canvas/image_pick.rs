@@ -182,7 +182,7 @@ mod picture_tests {
                 let host = Host::builder(AppInfo { id: "pdfcraft", name: "PdfCraft", version: "0" }).jobs(host_jobs).build();
                 let services = crate::AppServices::new(
                     Wake::none(),
-                    craft::platform::clipboard::Clipboard::new(craft::platform::clipboard::SystemClipboard::new()),
+                    craft::platform::clipboard::Clipboard::new(craft::platform::clipboard::MemoryClipboard::default()),
                     None,
                     None,
                     craft::platform::open::FileIntake::new(Wake::none()).0,

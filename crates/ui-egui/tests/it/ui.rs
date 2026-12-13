@@ -1623,13 +1623,13 @@ fn a_pdf_dropped_on_a_document_opens_while_the_combine_tab_waits_behind_it() {
 /// inline file watcher.
 fn host_app(jobs: std::sync::Arc<dyn craft::host::Jobs>, intake: craft::platform::open::FileIntake) -> PdfCraftApp {
     use craft::host::{AppInfo, Host, ScriptedFiles, Wake};
-    use craft::platform::clipboard::{Clipboard, SystemClipboard};
+    use craft::platform::clipboard::{Clipboard, MemoryClipboard};
     use craft::platform::watch::FileWatch;
     let info = AppInfo { id: "pdfcraft", name: "PdfCraft", version: "0" };
     let host = Host::builder(info).jobs(jobs).files(std::sync::Arc::new(ScriptedFiles::new())).build();
     let services = pdfcraft_ui_egui::AppServices::new(
         Wake::none(),
-        Clipboard::new(SystemClipboard::new()),
+        Clipboard::new(MemoryClipboard::default()),
         None,
         None,
         intake,

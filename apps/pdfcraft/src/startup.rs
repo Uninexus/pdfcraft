@@ -100,11 +100,11 @@ pub(super) fn open_files(app: &mut PdfCraftApp, files: &[String], two_paged: boo
 #[cfg(test)]
 pub(crate) fn test_app() -> PdfCraftApp {
     use craft::host::{AppInfo, Host, InlineJobs, Wake};
-    use craft::platform::clipboard::{Clipboard, SystemClipboard};
+    use craft::platform::clipboard::{Clipboard, MemoryClipboard};
     use craft::platform::open::FileIntake;
     use craft::platform::watch::FileWatch;
     let host = Host::builder(AppInfo { id: "pdfcraft", name: "PdfCraft", version: "0" }).jobs(std::sync::Arc::new(InlineJobs)).build();
-    let clipboard = Clipboard::new(SystemClipboard::new());
+    let clipboard = Clipboard::new(MemoryClipboard::default());
     let services = pdfcraft_ui_egui::AppServices::new(
         Wake::none(),
         clipboard,

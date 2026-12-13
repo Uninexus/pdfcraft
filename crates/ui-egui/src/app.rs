@@ -225,7 +225,7 @@ impl PdfCraftApp {
     pub(crate) fn for_unit_tests_on(host: Arc<Host>) -> Self {
         let services = AppServices::new(
             Wake::none(),
-            Clipboard::new(craft::platform::clipboard::SystemClipboard::new()),
+            Clipboard::new(craft::platform::clipboard::MemoryClipboard::default()),
             None,
             None,
             FileIntake::new(Wake::none()).0,
