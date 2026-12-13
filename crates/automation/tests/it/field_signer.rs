@@ -612,3 +612,13 @@ fn the_optimizers_private_data_discard_leaves_no_label_in_the_copy() {
     assert!(!has_label(&std::fs::read(dir.path().join("discarded.pdf")).unwrap()));
     assert_eq!(read(&mut a, doc, "name")["signer"], "ana@example.org", "the open document is not changed");
 }
+
+#[test]
+fn a_signed_document_saved_under_a_new_name_keeps_its_signed_bytes() {
+    let (dir, mut a, signed) = signed_form(None, None);
+    let before = std::fs::read(dir.path().join("signed.pdf")).unwrap();
+    tool(&mut a, "form_fill", json!({ "doc": signed, "values": { "name": "Ana" } }));
+    tool(&mut a, "doc_save", json!({ "doc": signed, "path": "copy.pdf" }));
+    let after = std::fs::read(dir.path().join("copy.pdf")).unwrap();
+    assert!(after.len() > before.len() && after.starts_with(&before));
+}

@@ -273,8 +273,9 @@ impl Automation {
             }
         };
         let same_file = explicit.is_none() || doc.path.as_deref().is_some_and(|p| Path::new(p) == target);
-        // Saving to a new file is a full rewrite unless asked otherwise, like Save As.
-        let full = a.opt_bool("full")?.unwrap_or(!same_file);
+        // Saving to a new file is a full rewrite unless asked otherwise, like Save As. A signed
+        // document stays incremental, as in the window, so its signatures keep covering the file.
+        let full = a.opt_bool("full")?.unwrap_or(!same_file && !doc.is_signed());
         let flatten_fill_sign = a.opt_bool("flatten_fill_sign")?.unwrap_or(false);
         // The flatten is an undoable edit made only to be saved. When it added a step and the save
         // then fails, that step is taken back, so a refused save leaves the document as it was.
