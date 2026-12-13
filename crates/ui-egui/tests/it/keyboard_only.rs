@@ -708,3 +708,24 @@ fn the_text_box_bar_is_reached_and_left_by_keys() {
     let runs = h.state().session.get(id).unwrap().comment_text_runs(0, 0);
     assert_eq!(runs.iter().map(|r| (r.start, r.end, r.bold)).collect::<Vec<_>>(), [(4, 7, true)]);
 }
+
+/// Closing a dialog with Esc puts the focus back where it was, however the dialog was opened by keys.
+#[test]
+fn closing_a_dialog_gives_the_focus_back() {
+    let mut h = open(book());
+    tab_to(&mut h, Role::Canvas, "Pages");
+    let before = focused(&h);
+
+    command(&mut h, Key::D);
+    h.run_steps(8);
+    assert!(h.query_by_role(Role::Dialog).is_some(), "Properties did not open");
+    press(&mut h, Key::Escape);
+    h.run_steps(8);
+    assert_eq!(focused(&h), before, "after a dialog opened by its shortcut");
+
+    palette(&mut h, "file.properties");
+    assert!(h.query_by_role(Role::Dialog).is_some(), "Properties did not open from the palette");
+    press(&mut h, Key::Escape);
+    h.run_steps(8);
+    assert_eq!(focused(&h), before, "after a dialog opened from the command palette");
+}
