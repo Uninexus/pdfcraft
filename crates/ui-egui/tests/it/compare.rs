@@ -653,7 +653,7 @@ fn pdfa_dialog_shows_a_declared_pdfua() {
 #[test]
 fn export_to_word_html_and_rtf() {
     let doc = Session::new().create_from_text("t", "Exported words").unwrap().to_vec();
-    for ext in ["docx", "pptx", "html", "rtf"] {
+    for ext in ["docx", "pptx", "html", "rtf", "xml"] {
         // Each save is answered with the suggested name in the suggested folder.
         let files = std::sync::Arc::new(craft::host::ScriptedFiles::new().saving_suggested());
         let (app_files, doc) = (files.clone(), doc.clone());
@@ -672,7 +672,7 @@ fn export_to_word_html_and_rtf() {
         let path = request.directory.or(request.default_directory).unwrap_or_default().join(request.file_name.expect("a suggested name"));
         let bytes = files.file(&path).unwrap_or_else(|| panic!("{ext} was written"));
         assert!(bytes.len() > 40, "{ext}");
-        if ext == "html" {
+        if ext == "html" || ext == "xml" {
             assert!(String::from_utf8_lossy(&bytes).contains("Exported words"));
         }
     }

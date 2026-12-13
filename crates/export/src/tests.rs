@@ -1837,3 +1837,31 @@ fn indented_items_are_word_sub_levels() {
     assert_eq!((sub.text.as_str(), sub.start), ("%2)", 1), "a letter stays a letter below");
     assert_eq!(sub.format, craft_wordmodel::section::NumFormat::LowerLetter);
 }
+
+#[test]
+fn xml_keeps_pages_headings_and_text_and_stays_well_formed() {
+    let block = |text: &str, size: f64, y: f64| Block {
+        text: text.into(),
+        rect: [72.0, y, 300.0, y + size],
+        size,
+        bold: false,
+        italic: false,
+        color: [0.0; 3],
+        rotation: 0.0,
+        space_around: [false; 2],
+    };
+    let page = |blocks: Vec<Block>| Page { width: 612.0, height: 792.0, blocks, images: Vec::new(), background: None, rules: Vec::new() };
+    let first = page(vec![
+        block("A <Title> & more", 24.0, 700.0),
+        block("Plain text\u{1} here, and enough of it to be the body size of this page.", 11.0, 640.0),
+    ]);
+    let second = page(vec![block("Second page", 11.0, 700.0)]);
+    let out = crate::xml(&[first, second, page(Vec::new())], "Say \"hi\"", Some("en-CA"));
+    let root = craft_xml::parse(out.as_bytes()).expect("well formed");
+    assert_eq!((root.attr("title"), root.attr("xml:lang")), (Some("Say \"hi\""), Some("en-CA")), "{out}");
+    assert_eq!(out.matches("<page number=").count(), 3, "an empty page is still a page: {out}");
+    assert!(out.contains("<heading level=\"1\">A &lt;Title&gt; &amp; more</heading>"), "{out}");
+    assert!(out.contains("<paragraph>Plain text here") && !out.contains('\u{1}'), "{out}");
+    assert!(out.find("Second page") > out.find("<page number=\"2\">"), "{out}");
+    assert!(craft_xml::parse(crate::xml(&[], "", None).as_bytes()).is_ok());
+}

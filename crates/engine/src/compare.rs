@@ -961,6 +961,8 @@ pub enum OfficeFormat {
     HtmlSimple,
     Rtf,
     Markdown,
+    /// Pages, headings, paragraphs and tables as XML; pictures and layout are left out.
+    Xml,
 }
 
 impl OfficeFormat {
@@ -972,6 +974,7 @@ impl OfficeFormat {
             OfficeFormat::HtmlSimple => "html",
             OfficeFormat::Rtf => "rtf",
             OfficeFormat::Markdown => "md",
+            OfficeFormat::Xml => "xml",
         }
     }
 
@@ -982,6 +985,7 @@ impl OfficeFormat {
             "html" | "htm" => Some(OfficeFormat::Html),
             "rtf" => Some(OfficeFormat::Rtf),
             "md" | "markdown" => Some(OfficeFormat::Markdown),
+            "xml" => Some(OfficeFormat::Xml),
             _ => None,
         }
     }
@@ -1142,8 +1146,9 @@ impl crate::Document {
     /// [`Self::export_office`], and the pages whose text it had to leave out
     /// ([`OfficeExport::truncated_pages`]).
     pub fn export_office_checked(&self, format: OfficeFormat) -> OfficeExport {
-        // Markdown leaves pictures out.
-        let (pages, truncated_pages) = self.export_pages_checked(!matches!(format, OfficeFormat::Markdown), MAX_EXPORT_IMAGE_BYTES);
+        // Markdown and XML leave pictures out.
+        let (pages, truncated_pages) =
+            self.export_pages_checked(!matches!(format, OfficeFormat::Markdown | OfficeFormat::Xml), MAX_EXPORT_IMAGE_BYTES);
         self.office_file(format, pages, truncated_pages)
     }
 
@@ -1155,7 +1160,7 @@ impl crate::Document {
         for page in found.iter().filter(|p| !p.words.is_empty()) {
             crate::ocr::layer::add_text(&mut cos, page.page, &page.words).map_err(|e| e.to_string())?;
         }
-        let images = !matches!(format, OfficeFormat::Markdown);
+        let images = !matches!(format, OfficeFormat::Markdown | OfficeFormat::Xml);
         let mut work = pdfcraft_cos::ImageBudget::new(&cos);
         let (pages, truncated_pages) = self.export_pages_from(&cos, images, MAX_EXPORT_IMAGE_BYTES, &mut work);
         Ok(self.office_file(format, pages, truncated_pages))
@@ -1179,6 +1184,7 @@ impl crate::Document {
                 rtf.into_bytes()
             }
             OfficeFormat::Markdown => pdfcraft_export::markdown(&pages).into_bytes(),
+            OfficeFormat::Xml => pdfcraft_export::xml(&pages, &title, language.as_deref()).into_bytes(),
         };
         OfficeExport { bytes, truncated_pages }
     }
