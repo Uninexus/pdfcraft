@@ -23,7 +23,7 @@ pub(super) fn combinable_in(dir: &std::path::Path, recursive: bool) -> (Vec<std:
                 if recursive && !hidden && depth < MAX_FOLDER_DEPTH {
                     folders.push((path, depth + 1));
                 }
-            } else if path.extension().is_some_and(|e| combinable(&e.to_string_lossy())) && path.is_file() {
+            } else if path.extension().is_some_and(|e| swept(&e.to_string_lossy())) && path.is_file() {
                 if found.len() >= MAX_FOLDER_FILES {
                     more = true;
                     break 'walk;
@@ -34,6 +34,13 @@ pub(super) fn combinable_in(dir: &std::path::Path, recursive: bool) -> (Vec<std:
     }
     found.sort_by(|a, b| craft::docpath::names::natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
     (found, more)
+}
+
+/// Whether adding a folder takes a file with extension `ext`. Markdown is added only when chosen:
+/// a folder's README and notes are seldom meant to be part of the combined document.
+#[cfg(not(target_arch = "wasm32"))]
+fn swept(ext: &str) -> bool {
+    combinable(ext) && !pdfcraft_engine::MARKDOWN_EXTENSIONS.iter().any(|m| ext.eq_ignore_ascii_case(m))
 }
 
 /// Whether a file with extension `ext` can join the list: a PDF, an image or text file that

@@ -5,6 +5,8 @@
 use pdfcraft_cos::{Dict, Document, ObjRef, Object, PdfString, Stream, serialize};
 
 mod extract;
+mod markdown;
+pub use markdown::{MAX_MARKDOWN_BYTES, from_markdown};
 mod text_font;
 mod upright_image;
 #[cfg(test)]
@@ -68,6 +70,14 @@ impl Pages {
             page.set(b"Contents".to_vec(), Object::Ref(s));
         }
         self.kids.push(Object::Ref(doc.add(page)));
+    }
+
+    /// The page added last.
+    fn last(&self) -> Option<ObjRef> {
+        match self.kids.last() {
+            Some(Object::Ref(page)) => Some(*page),
+            _ => None,
+        }
     }
 
     /// Writes the pages added into the tree.
@@ -589,6 +599,7 @@ pub enum SourceKind {
     Pdf,
     Image,
     Text,
+    Markdown,
     /// A Word, Excel, PowerPoint or OpenDocument file, converted through LibreOffice.
     Office,
 }
@@ -599,9 +610,13 @@ pub const IMAGE_EXTENSIONS: [&str; 11] = ["png", "jpg", "jpeg", "tif", "tiff", "
 /// File extensions of the plain-text files Create converts to PDF.
 pub const TEXT_EXTENSIONS: [&str; 2] = ["txt", "text"];
 
-/// File extensions Create converts to PDF itself: [`IMAGE_EXTENSIONS`] and [`TEXT_EXTENSIONS`]
+/// File extensions of the Markdown files Create converts to PDF.
+pub const MARKDOWN_EXTENSIONS: [&str; 2] = ["md", "markdown"];
+
+/// File extensions Create converts to PDF itself: [`IMAGE_EXTENSIONS`], [`TEXT_EXTENSIONS`] and
+/// [`MARKDOWN_EXTENSIONS`]
 /// (Office documents go through LibreOffice, [`OFFICE_EXTENSIONS`]).
-pub const CONVERTIBLE: [&str; 13] = ["png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "jp2", "j2k", "jpx", "pcx", "txt", "text"];
+pub const CONVERTIBLE: [&str; 15] = ["png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "jp2", "j2k", "jpx", "pcx", "txt", "text", "md", "markdown"];
 
 /// A PCX file: its manufacturer byte, a version (1 was never used), run-length coding and 1 or 8
 /// bits per plane. `pcx` says when the rest of the header isn't one it can read.
@@ -633,7 +648,7 @@ fn is_image(bytes: &[u8]) -> bool {
 }
 
 /// Whether `bytes` named `name` is a PDF, an image Create can embed, plain text (a `.txt` or
-/// `.text` file) or an Office document ([`is_office`]). `None` for anything else.
+/// `.text` file), Markdown (a `.md` or `.markdown` file) or an Office document ([`is_office`]). `None` for anything else.
 pub fn source_kind(name: &str, bytes: &[u8]) -> Option<SourceKind> {
     let head = bytes.get(..bytes.len().min(1024)).unwrap_or_default();
     if head.windows(5).any(|w| w == b"%PDF-") {
@@ -646,6 +661,9 @@ pub fn source_kind(name: &str, bytes: &[u8]) -> Option<SourceKind> {
         return Some(SourceKind::Office);
     }
     let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".md") || lower.ends_with(".markdown") {
+        return Some(SourceKind::Markdown);
+    }
     (lower.ends_with(".txt") || lower.ends_with(".text")).then_some(SourceKind::Text)
 }
 

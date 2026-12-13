@@ -19180,3 +19180,20 @@ fn a_checkpoint_is_added_restored_and_deleted_by_name() {
     assert_eq!(ok(&mut a, "checkpoint_delete", json!({ "doc": doc, "name": "as opened" }))["checkpoints"], json!([]));
     assert!(matches!(err(&mut a, "checkpoint_restore", json!({ "doc": doc, "name": "as opened" })), ToolError::InvalidArgs(_)));
 }
+
+#[test]
+fn creating_from_markdown_makes_headed_pages_with_bookmarks() {
+    let dir = workdir("create-markdown");
+    std::fs::write(dir.join("notes.md"), "# Minutes\n\n## Actions\n\n- **Ada** writes the [report](https://example.org)\n").unwrap();
+    let mut a = auto(&dir);
+    let made = ok(&mut a, "doc_create", json!({ "from": "markdown", "path": "notes.md" }));
+    let doc = made["doc"].as_u64().unwrap();
+    let text = page_text(&mut a, doc).join("\n");
+    assert!(text.contains("Minutes") && text.contains("Ada writes the report") && !text.contains("**"), "{text}");
+    let info = ok(&mut a, "doc_info", json!({ "doc": doc })).to_string();
+    assert!(info.contains("Actions"), "the headings are bookmarks: {info}");
+    let typed = ok(&mut a, "doc_create", json!({ "from": "markdown", "text": "plain *words*" }))["doc"].as_u64().unwrap();
+    assert_eq!(page_text(&mut a, typed), ["plain words"]);
+    assert!(matches!(a.call("doc_create", &json!({ "from": "markdown" })), Err(ToolError::InvalidArgs(_))));
+    assert!(matches!(a.call("doc_create", &json!({ "from": "markdown", "text": "漢" })), Err(ToolError::InvalidArgs(_))));
+}
