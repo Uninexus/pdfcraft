@@ -1,5 +1,6 @@
 # Where PdfCraft falls short of Acrobat Pro
 
+> **Last reviewed:** 2026-12-13 | **Last updated:** 2026-12-13 | **Change:** patch (features and fixes since 0.23.1 recorded; estimates unchanged)
 > **Last reviewed:** 2026-12-01 | **Last updated:** 2026-12-01 | **Change:** patch (an export of one file asks for its name; estimates unchanged)
 > **Last reviewed:** 2026-12-01 | **Last updated:** 2026-12-01 | **Change:** patch (Set status and the checkmark act on every selected comment; estimates unchanged)
 > **Last reviewed:** 2026-12-01 | **Last updated:** 2026-12-01 | **Change:** patch (the accessibility checker records review decisions; estimates unchanged)
@@ -312,7 +313,7 @@ update the numbers.
 ### 8. Office export weak, Office import basic
 
 - **Missing:** Word export that keeps layout; Excel and PowerPoint export; creating PDFs from HTML,
-  web pages and PostScript; SVG/XML/EPS/PS/JPEG 2000 export. Office documents open from File ▸ Open,
+  web pages and PostScript; SVG/EPS/PS/JPEG 2000 export (XML export writes headings, paragraphs and tables). Office documents open from File ▸ Open,
   and Insert pages, Combine files and Create ▸ Multiple files take them too (desktop, through an
   installed LibreOffice, converted on a worker thread); headlessly `doc_create` from `office` makes a
   PDF from one document. Create ▸ Single file already converts one Office file in the app; there is no Create ▸ From Office menu entry, conversion settings or progress yet.
