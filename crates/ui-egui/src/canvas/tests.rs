@@ -1,5 +1,5 @@
 use super::area::{MARK_SIDE_SHARE, mark_anchor, verdict_mark_rect};
-use super::cache::grayscale;
+use super::cache::{black_only, grayscale};
 use super::*;
 use craft::pages::ui::PlacedPage;
 use craft::ui::primitives::textures::{LoadFailure, Revision, TextureState, TextureStore, TextureStoreOptions};
@@ -217,6 +217,14 @@ fn black_white_and_transparents_are_preserved_by_grayscale() {
     assert_eq!(gray.pixels[0].to_array(), [0, 0, 0, 255]);
     assert_eq!(gray.pixels[1].to_array(), [255, 255, 255, 255]);
     assert_eq!(gray.pixels[2].to_array(), [0, 0, 0, 0]);
+}
+
+#[test]
+fn black_only_preview_keeps_paper_white_and_blackens_the_rest() {
+    let pale_yellow = Color32::from_rgb(255, 255, 220);
+    let img = egui::ColorImage::new([4, 1], vec![Color32::TRANSPARENT, Color32::WHITE, pale_yellow, Color32::from_rgba_premultiplied(0, 0, 0, 40)]);
+    let shown = black_only(img);
+    assert_eq!(shown.pixels, vec![Color32::WHITE, Color32::WHITE, Color32::BLACK, Color32::BLACK]);
 }
 
 #[test]
