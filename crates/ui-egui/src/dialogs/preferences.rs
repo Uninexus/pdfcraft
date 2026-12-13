@@ -1115,6 +1115,8 @@ impl PreferencesModel for Prefs<'_> {
         let system_dark = craft::ui::runtime::env::system_appearance(self.ctx).appearance.mode == Some(craft::theme::Mode::Dark);
         AppearancePage::new(&suite, Bind::bound(&mut *self.selection))
             .can_favorite(false)
+            .hidden_light(crate::app::hidden_themes(false))
+            .hidden_dark(crate::app::hidden_themes(true))
             .size(false)
             .text_size(false)
             .contrast(false)

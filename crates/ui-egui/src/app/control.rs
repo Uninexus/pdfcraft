@@ -90,14 +90,17 @@ impl PdfCraftApp {
                 self.set_theme_preference(preference);
             }
             ("theme_light" | "theme_dark", _) => {
-                let theme = super::prefs::theme_from_id(value).ok_or_else(|| {
-                    let ids: Vec<&str> = craft::theme::builtins().iter().map(|theme| theme.id.as_str()).collect();
+                let dark = key == "theme_dark";
+                let theme = super::prefs::theme_from_id(value, dark).ok_or_else(|| {
+                    let hidden = super::prefs::hidden_themes(dark);
+                    let ids: Vec<&str> =
+                        craft::theme::builtins().iter().filter(|theme| !hidden.contains(&theme.id)).map(|theme| theme.id.as_str()).collect();
                     format!("{key} must be one of {}", ids.join(", "))
                 })?;
-                if key == "theme_light" {
-                    self.theme_light = theme;
-                } else {
+                if dark {
                     self.theme_dark = theme;
+                } else {
+                    self.theme_light = theme;
                 }
             }
             ("show_page_edge_shadows", _) => {
