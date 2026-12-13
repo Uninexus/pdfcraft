@@ -67,6 +67,7 @@ pub(crate) const PANELS: &[(RightPanel, &str, &str)] = &[
     (RightPanel::Compare, "compare", "Compare"),
     (RightPanel::Destinations, "destinations", "Destinations"),
     (RightPanel::Articles, "articles", "Articles"),
+    (RightPanel::History, "history", "Undo history"),
 ];
 
 /// The English titles of the menus and submenus, for the bar's mnemonics in languages whose
@@ -136,6 +137,7 @@ const EDIT: &[&str] = &[
     "edit.undo",
     "edit.redo",
     "edit.history",
+    "edit.checkpoint",
     SEP,
     CUT,
     "edit.copy",

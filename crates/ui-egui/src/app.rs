@@ -520,6 +520,7 @@ impl PdfCraftApp {
             js_dialog: None,
             a11y: a11y_ui::A11yState::default(),
             tags_state: Default::default(),
+            history_panel: Default::default(),
             a11y_skipped: Default::default(),
             os_key_store_ids: false,
             cert_viewer: None,

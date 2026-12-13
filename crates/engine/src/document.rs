@@ -1094,6 +1094,11 @@ impl Document {
         (e.undo.iter().rev().map(|(l, ..)| l).collect(), e.redo.iter().rev().map(|(l, ..)| l).collect())
     }
 
+    /// The names of the [checkpoints](Session::add_checkpoint), oldest first.
+    pub fn checkpoints(&self) -> Vec<&str> {
+        self.editor.as_ref().map_or_else(Vec::new, |e| e.checkpoints.iter().map(|s| s.name.as_str()).collect())
+    }
+
     pub fn editable(&self) -> bool {
         self.editor.is_some()
     }

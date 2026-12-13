@@ -237,6 +237,9 @@ const ALL_COMMANDS: &[CommandSpec] = &[
     ct("edit.undo", "Undo", EDIT, Some(Shortcut::cmd("Z")), Undo, "undo"),
     ct("edit.redo", "Redo", EDIT, Some(Shortcut::cmd_shift("Z")), Redo, "redo"),
     c("edit.history", "Undo history…", EDIT, None, Document, "list_numbered"),
+    c("edit.checkpoint", "Add checkpoint", EDIT, None, Document, "list_numbered"),
+    c("edit.checkpoint_restore", "Restore selected checkpoint", None, None, Document, "rotate_ccw"),
+    c("edit.checkpoint_delete", "Delete selected checkpoint", None, None, Document, "trash"),
     c("edit.find", "Find…", EDIT, Some(Shortcut::cmd("F")), Document, "search"),
     // Find and replace, in Edit text mode (the Find box's Replace row). Not ⌘H/Ctrl+H: macOS
     // takes ⌘H to hide the app, and Ctrl+H is Read mode on Windows and Linux (as in Acrobat).

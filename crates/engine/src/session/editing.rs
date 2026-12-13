@@ -113,7 +113,7 @@ fn icon_changed(previous: &pdfcraft_cos::Document, restored: &pdfcraft_cos::Docu
     false
 }
 
-fn sync_script_history(doc: &Document, previous: &pdfcraft_cos::Document, restored: &pdfcraft_cos::Document) {
+pub(super) fn sync_script_history(doc: &Document, previous: &pdfcraft_cos::Document, restored: &pdfcraft_cos::Document) {
     if let Ok(mut runtime) = doc.js_runtime.lock() {
         let mut budget = 250_000;
         runtime.retire_changed_icons(|id| {
@@ -620,6 +620,7 @@ impl Session {
         // A refused signer label leaves the redo steps as they were.
         let redo_kept = (signed && contains_field_signer(&edit)).then(|| editor.redo.clone());
         editor.redo.clear();
+        let removes_content = editor.undo.last().is_some_and(|step| step.0.removes_content);
         Self::adopt_keys(doc);
         let refreshed = guard(|| if scope == Scope::Content { Self::refresh_content(doc, Some(&edit)) } else { Self::refresh_scoped(doc, scope) })
             .unwrap_or_else(|m| Err(EditError::Reopen(m)));
@@ -645,6 +646,9 @@ impl Session {
             return Err(EditError::Invalid(why));
         }
         doc.dirty = true;
+        if removes_content && let Some(ed) = doc.editor.as_mut() {
+            ed.checkpoints.clear();
+        }
         if let Ok(mut runtime) = doc.js_runtime.lock() {
             runtime.sync_field_ids(doc.form.iter().map(|f| crate::js::field_object_id(f.obj)));
         }
@@ -694,6 +698,11 @@ impl Session {
             }
             return Err(e);
         }
+        if label.removes_content
+            && let Some(ed) = doc.editor.as_mut()
+        {
+            ed.checkpoints.clear();
+        }
         doc.edit_notices.clear();
         Self::sync_dirty(doc);
         if let Some(editor) = doc.editor.as_ref()
@@ -740,6 +749,11 @@ impl Session {
                 Self::show_released(doc);
             }
             return Err(e);
+        }
+        if label.removes_content
+            && let Some(ed) = doc.editor.as_mut()
+        {
+            ed.checkpoints.clear();
         }
         doc.edit_notices.clear();
         Self::sync_dirty(doc);
@@ -799,7 +813,7 @@ impl Session {
     /// full save, which renumbers the objects, so the graph may name the layers by other numbers
     /// than the open document's: the user's layer choices then follow their layers by name, as
     /// after the save itself, and the layer list is read again whatever `scope` was.
-    fn refresh_restored(doc: &mut Document, scope: Scope) -> Result<(), EditError> {
+    pub(super) fn refresh_restored(doc: &mut Document, scope: Scope) -> Result<(), EditError> {
         let renumbered =
             !doc.info.layers.is_empty() && doc.editor.as_ref().is_some_and(|e| layer_ids(&e.cos).iter().ne(doc.info.layers.iter().map(|l| &l.id)));
         if renumbered { Self::refresh_renumbered(doc) } else { Self::refresh_scoped(doc, scope) }

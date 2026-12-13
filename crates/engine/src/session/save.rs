@@ -144,7 +144,8 @@ impl Session {
         reopen_as_owner(&editor.cos, &mut editor.keys);
         // Other states with the same restricted access are unlocked too; states opened with
         // other passwords (protection changed and saved since) stay as they are.
-        for (_, cos, keys, _) in editor.undo.iter_mut().chain(editor.redo.iter_mut()) {
+        let steps = editor.undo.iter_mut().chain(editor.redo.iter_mut()).map(|(_, cos, keys, _)| (cos, keys));
+        for (cos, keys) in steps.chain(editor.checkpoints.iter_mut().map(|s| (&mut s.cos, &mut s.keys))) {
             if cos.permissions().is_some_and(|p| !p.owner) && cos.unlock(password).is_ok() {
                 reopen_as_owner(cos, keys);
             }
@@ -172,6 +173,7 @@ impl Session {
         editor.keys = keys;
         editor.undo.clear();
         editor.redo.clear();
+        editor.checkpoints.clear();
         Self::adopt_keys(doc);
         Self::sync_dirty(doc);
         // The changes whose exits ran are gone with the rest: skip no exit.
@@ -445,6 +447,7 @@ impl Session {
         if let Some(e) = doc.editor.as_mut() {
             e.undo.clear();
             e.redo.clear();
+            e.checkpoints.clear();
         }
         Ok(())
     }

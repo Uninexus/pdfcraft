@@ -18486,3 +18486,52 @@ fn a_date_typed_without_its_year_is_filled_with_this_year() {
     assert_eq!(value(&s), ["1/5/2025"], "a year typed stays as typed");
     assert!(s.apply(id, Edit::SetFieldValue { name: "due".into(), value: FieldValue::Text("13/2".into()) }).is_err());
 }
+
+#[test]
+fn a_checkpoint_brings_a_state_back_as_an_undoable_step() {
+    let mut s = Session::new();
+    let id = s.open("a.pdf", None, fixture(3).into(), None).unwrap();
+    assert_eq!(s.add_checkpoint(id, "  as received ").unwrap(), 0);
+    assert!(s.add_checkpoint(id, "as received").is_err(), "a name is used once");
+    assert!(s.add_checkpoint(id, " ").is_err());
+    assert!(s.add_checkpoint(id, "two\nlines").is_err());
+    assert!(s.get(id).unwrap().can_undo().is_none(), "naming a state changes nothing");
+    s.apply(id, Edit::DeletePages { pages: vec![0] }).unwrap();
+    s.apply(id, Edit::MovePages { pages: vec![1], to: 0 }).unwrap();
+    let edited = page_texts(&s, id);
+    assert_eq!(edited.len(), 2);
+    let label = s.restore_checkpoint(id, 0).unwrap();
+    assert_eq!(label.as_str(), "Restore checkpoint as received");
+    assert_eq!(page_texts(&s, id).len(), 3);
+    assert_eq!(s.undo(id).unwrap(), label);
+    assert_eq!(page_texts(&s, id), edited);
+    s.redo(id).unwrap();
+    assert_eq!(page_texts(&s, id).len(), 3);
+    assert_eq!(s.get(id).unwrap().checkpoints(), ["as received"], "it stays after being used");
+    assert_eq!(s.remove_checkpoint(id, 0).unwrap(), "as received");
+    assert!(s.remove_checkpoint(id, 0).is_err());
+    assert!(s.restore_checkpoint(id, 0).is_err());
+}
+
+#[test]
+fn checkpoints_are_bounded_and_go_with_revert_and_with_content_being_removed() {
+    let mut s = Session::new();
+    let id = s.open("a.pdf", None, fixture(2).into(), None).unwrap();
+    for n in 0..MAX_CHECKPOINTS {
+        s.add_checkpoint(id, &n.to_string()).unwrap();
+    }
+    assert!(s.add_checkpoint(id, "one more").is_err(), "a checkpoint is never dropped to make room");
+    s.revert(id).unwrap();
+    assert!(s.get(id).unwrap().checkpoints().is_empty());
+
+    // Applying, undoing and redoing a step that takes content out each discard them.
+    s.add_checkpoint(id, "before").unwrap();
+    s.apply(id, Edit::Sanitize).unwrap();
+    assert!(s.get(id).unwrap().checkpoints().is_empty());
+    s.add_checkpoint(id, "sanitized").unwrap();
+    s.undo(id).unwrap();
+    assert!(s.get(id).unwrap().checkpoints().is_empty());
+    s.add_checkpoint(id, "back").unwrap();
+    s.redo(id).unwrap();
+    assert!(s.get(id).unwrap().checkpoints().is_empty());
+}

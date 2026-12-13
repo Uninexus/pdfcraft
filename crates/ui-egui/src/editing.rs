@@ -171,6 +171,9 @@ fn form_edit_pages(
 }
 
 /// Whether the history step `label` takes content out of a document or adds a password.
+/// Said when an edit, or undoing or redoing one, dropped the document's checkpoints.
+const CHECKPOINTS_DISCARDED: &str = "Checkpoints were discarded: this change takes content out or changes the security";
+
 fn outdates_recovery(label: &pdfcraft_engine::Label) -> bool {
     [Edit::ApplyRedactions { pages: None }, Edit::Sanitize, Edit::RemoveHidden { which: Vec::new() }, Edit::Protect(Default::default())]
         .iter()
@@ -231,8 +234,13 @@ impl PdfCraftApp {
             }
             _ => Vec::new(),
         };
+        let had_checkpoints = self.checkpoint_count() > 0;
         match self.session.apply(id, edit.clone()) {
             Ok(()) => {
+                // Before the edit's own notices, which matter more.
+                if had_checkpoints && self.checkpoint_count() == 0 {
+                    self.notify_tr(CHECKPOINTS_DISCARDED);
+                }
                 let Some(doc) = self.session.get(id) else { return Ok(()) };
                 let info = &doc.info;
                 let view = &mut self.views[i];
@@ -430,9 +438,52 @@ impl PdfCraftApp {
     /// One Undo or Redo of the active document; true when it was done. `announce` says so in a
     /// notice (a jump of several steps says it once itself); a failure is always said.
     pub(crate) fn history_step(&mut self, ctx: &egui::Context, undo: bool, announce: bool) -> bool {
-        let Some((i, id)) = self.active_ids() else { return false };
+        let had = self.checkpoint_count();
+        let Some(label) = self.travel(ctx, |session, id| if undo { session.undo(id) } else { session.redo(id) }) else { return false };
+        let Some((i, id)) = self.active_ids() else { return true };
+        // Redone, an edit that takes content out or adds a password leaves the last
+        // recovery copy holding what was there, as the first time.
+        if !undo && outdates_recovery(&label) {
+            self.renew_recovery(id);
+        }
+        if label == (Edit::ApplyRedactions { pages: None }).label() {
+            let view = &mut self.views[i];
+            let (applied, undone) = (view.redactions_applied, view.redactions_undone_after_save);
+            // Undo past the last save counts as undone; Redo first takes those back.
+            match (undo, applied, undone) {
+                (true, 0, _) => view.redactions_undone_after_save = undone.saturating_add(1),
+                (true, _, _) => view.redactions_applied = applied.saturating_sub(1),
+                (false, _, 0) => view.redactions_applied = applied.saturating_add(1),
+                (false, _, _) => view.redactions_undone_after_save = undone.saturating_sub(1),
+            }
+        }
+        let label = crate::i18n::edit_label(&label);
+        if had > 0 && self.checkpoint_count() == 0 {
+            self.notify_tr(CHECKPOINTS_DISCARDED);
+        } else if announce && undo {
+            self.notify_fmt("Undid {label}", &[("label", &label)]);
+        } else if announce {
+            self.notify_fmt("Redid {label}", &[("label", &label)]);
+        }
+        true
+    }
+
+    /// How many checkpoints the active document has.
+    pub(crate) fn checkpoint_count(&self) -> usize {
+        self.active_ids().and_then(|(_, id)| self.session.get(id)).map_or(0, |d| d.checkpoints().len())
+    }
+
+    /// Move the active document to another of its states with `step` (Undo, Redo or restoring a
+    /// checkpoint) and bring the view up to date. Returns the step's label, `None` when nothing
+    /// moved (the user is told why).
+    pub(crate) fn travel(
+        &mut self,
+        ctx: &egui::Context,
+        step: impl FnOnce(&mut pdfcraft_engine::Session, pdfcraft_engine::DocId) -> Result<pdfcraft_engine::Label, pdfcraft_engine::EditError>,
+    ) -> Option<pdfcraft_engine::Label> {
+        let (i, id) = self.active_ids()?;
         if !self.close_text_editors(ctx, i, id) {
-            return false;
+            return None;
         }
         let target_image = self.views.get(i).and_then(|v| v.session.image_selection.as_ref()).and_then(|s| {
             let doc = self.session.get(id)?;
@@ -443,14 +494,8 @@ impl PdfCraftApp {
             Some((s.page, target, ambiguous))
         });
         let had_selection = self.views.get(i).and_then(|v| v.session.image_selection.as_ref()).is_some();
-        let result = if undo { self.session.undo(id) } else { self.session.redo(id) };
-        match result {
+        match step(&mut self.session, id) {
             Ok(label) => {
-                // Redone, an edit that takes content out or adds a password leaves the last
-                // recovery copy holding what was there, as the first time.
-                if !undo && outdates_recovery(&label) {
-                    self.renew_recovery(id);
-                }
                 if let Some(doc) = self.session.get(id)
                     && let Some(view) = self.views.get_mut(i)
                 {
@@ -466,28 +511,11 @@ impl PdfCraftApp {
                 if let Some(view) = self.views.get_mut(i) {
                     view.session.comments.history_stepped();
                 }
-                if label == (Edit::ApplyRedactions { pages: None }).label() {
-                    let view = &mut self.views[i];
-                    let (applied, undone) = (view.redactions_applied, view.redactions_undone_after_save);
-                    // Undo past the last save counts as undone; Redo first takes those back.
-                    match (undo, applied, undone) {
-                        (true, 0, _) => view.redactions_undone_after_save = undone.saturating_add(1),
-                        (true, _, _) => view.redactions_applied = applied.saturating_sub(1),
-                        (false, _, 0) => view.redactions_applied = applied.saturating_add(1),
-                        (false, _, _) => view.redactions_undone_after_save = undone.saturating_sub(1),
-                    }
-                }
-                let label = crate::i18n::edit_label(&label);
-                if announce && undo {
-                    self.notify_fmt("Undid {label}", &[("label", &label)]);
-                } else if announce {
-                    self.notify_fmt("Redid {label}", &[("label", &label)]);
-                }
-                true
+                Some(label)
             }
             Err(e) => {
                 self.notify_error(e);
-                false
+                None
             }
         }
     }

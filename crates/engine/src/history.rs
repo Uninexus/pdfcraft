@@ -137,6 +137,21 @@ pub(crate) fn scope_of(edit: &Edit) -> Scope {
 /// One undo/redo step: its label, the document state, its passwords, and what it changed.
 pub(crate) type Snapshot = (Label, pdfcraft_cos::Document, Keys, Scope);
 
+/// A document state the user named, to go back to later. Unlike an undo step it stays until it
+/// is removed or [discarded](Editor::checkpoints).
+#[derive(Clone)]
+pub(crate) struct Checkpoint {
+    pub(crate) name: String,
+    pub(crate) cos: pdfcraft_cos::Document,
+    pub(crate) keys: Keys,
+}
+
+/// How many checkpoints a document keeps.
+pub const MAX_CHECKPOINTS: usize = 20;
+
+/// The longest name of a checkpoint, in characters.
+pub const MAX_CHECKPOINT_NAME_CHARS: usize = 100;
+
 /// Editing state of a document (absent when the document cannot be edited yet, e.g. encrypted).
 #[derive(Clone)]
 pub(crate) struct Editor {
@@ -152,6 +167,11 @@ pub(crate) struct Editor {
     pub(crate) unsaved_file: bool,
     pub(crate) undo: Vec<Snapshot>,
     pub(crate) redo: Vec<Snapshot>,
+    /// The checkpoints, oldest first. Revert and signing drop them, as they drop the undo
+    /// history. So does applying, undoing or redoing a step that takes content out or changes
+    /// the security: going back across one of those is left to Undo, which the interface
+    /// follows to stop a save writing redacted content back over the redacted file.
+    pub(crate) checkpoints: Vec<Checkpoint>,
     pub(crate) keys: Keys,
     /// Display appearances built for annotations without any, reused while no annotation edit
     /// runs (content edits leave every annotation dictionary alone). Cleared on any refresh
@@ -223,17 +243,19 @@ pub struct Label {
     /// What the document supplies, when the wording has a hole for it.
     pub value: Option<String>,
     text: String,
+    /// The step takes content out or changes the security ([`Editor::checkpoints`]).
+    pub(crate) removes_content: bool,
 }
 
 impl Label {
     /// A wording with nothing to fill in.
     pub fn of(wording: &'static str) -> Self {
-        Self { wording, value: None, text: wording.to_string() }
+        Self { wording, value: None, text: wording.to_string(), removes_content: false }
     }
 
     /// A wording whose hole the document fills in.
     pub fn with(wording: &'static str, value: impl Into<String>) -> Self {
-        let mut label = Self { wording, value: Some(value.into()), text: String::new() };
+        let mut label = Self { wording, value: Some(value.into()), text: String::new(), removes_content: false };
         label.text = label.said(wording);
         label
     }
