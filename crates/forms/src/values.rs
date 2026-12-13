@@ -262,7 +262,11 @@ fn recalculate_values(
             let prefix = format!("{n}.");
             let named = || all.iter().filter(|x| x.name == n || x.name.starts_with(&prefix));
             read_unread.set(read_unread.get() || named().any(|x| x.value_omitted));
-            named().flat_map(|x| x.value.first().cloned()).collect()
+            // A blank field is a value of its own, worth 0; a push button or signature has none.
+            named()
+                .filter(|x| !matches!(x.kind, FieldKind::PushButton | FieldKind::Signature))
+                .map(|x| x.value.first().cloned().unwrap_or_default())
+                .collect()
         };
         let current = f.value.first().cloned().unwrap_or_default();
         let v = if let Some(js) = &f.actions.scripts.calculate {

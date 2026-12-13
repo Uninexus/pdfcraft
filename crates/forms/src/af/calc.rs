@@ -624,8 +624,8 @@ pub fn calculate(c: &Calculate, values: &dyn Fn(&str) -> Vec<String>) -> Option<
         // A custom script is the JavaScript engine's to run.
         Calculate::None | Calculate::Custom(_) => None,
         // A product of no values is 0, as an empty sum, average, minimum or maximum is, not the
-        // empty product 1: a blank quantity × price row reads 0, and a total over the rows
-        // doesn't count it as 1. (The form's `values` leaves out a field that has no value.)
+        // empty product 1: names that match no field don't count as 1. A blank field is not
+        // "no value": `values` gives it as empty text, which reads as 0.
         Calculate::Simple { op: CalcOp::Product, fields } if fields.iter().all(|f| values(f).is_empty()) => Some("0".into()),
         Calculate::Simple { op, fields } => {
             // The values are folded as they are read, never collected: a group name listed many
