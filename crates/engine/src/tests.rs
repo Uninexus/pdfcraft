@@ -18468,3 +18468,21 @@ fn an_image_comment_stays_on_the_page_it_was_put_on() {
     assert!(session.apply(id, comment([f64::NAN, 10.0])).is_err());
     assert_eq!(session.get(id).unwrap().info.annotations.len(), count, "nothing was added");
 }
+
+/// A date typed without its year into a date field takes the current year, as in Acrobat.
+#[test]
+fn a_date_typed_without_its_year_is_filled_with_this_year() {
+    let (s, id) = session_with(1);
+    // 2026-12-31T23:30:00Z: still 2026 five hours west, already 2027 an hour east.
+    let mut s = s.with_wall_clock(|| 1_798_759_800, || -5 * 3600);
+    s.apply(id, Edit::AddField { page: 0, rect: [20.0, 200.0, 180.0, 222.0], kind: NewField::Text { multiline: false }, name: Some("due".into()) })
+        .unwrap();
+    let props = FieldProps { format: Some(pdfcraft_forms::af::Format::Date("mm/dd/yyyy".into())), ..Default::default() };
+    s.apply(id, Edit::SetFieldProps { name: "due".into(), props: Box::new(props) }).unwrap();
+    let value = |s: &Session| s.get(id).unwrap().form[0].value.clone();
+    s.apply(id, Edit::SetFieldValue { name: "due".into(), value: FieldValue::Text("10/2".into()) }).unwrap();
+    assert_eq!(value(&s), ["10/02/2026"]);
+    s.apply(id, Edit::SetFieldValue { name: "due".into(), value: FieldValue::Text("1/5/2025".into()) }).unwrap();
+    assert_eq!(value(&s), ["1/5/2025"], "a year typed stays as typed");
+    assert!(s.apply(id, Edit::SetFieldValue { name: "due".into(), value: FieldValue::Text("13/2".into()) }).is_err());
+}

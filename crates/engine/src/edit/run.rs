@@ -992,6 +992,13 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             // the 18th of October 2016, not a day of 2018).
             let laid_out = pdfcraft_xfa::xfa_shape(doc).is_some_and(|s| s.laid_out);
             let typed = if laid_out { xfa::typed_date(doc, cx.xfa.as_deref(), name, value) } else { None };
+            // A date typed without its year takes this year.
+            let typed = typed.or_else(|| {
+                let FieldValue::Text(text) = value else { return None };
+                let field = pdfcraft_forms::fields(doc).into_iter().find(|f| f.name == *name)?;
+                let year = i32::try_from(cx.today.0).ok()?;
+                field.actions.with_year(text, year).map(FieldValue::Text)
+            });
             set(doc, typed.as_ref().unwrap_or(value))?;
         }
         Edit::ApplyScriptChanges { changes } => match cx.js.as_mut() {
