@@ -1,7 +1,10 @@
 //! Print production ▸ Convert colours (Acrobat's Convert Colors): the target
 //! space, what to convert, the pages. Convert counts first and says what changed.
 
-use pdfcraft_engine::{ColourTarget, ConvertColours, DocId, Edit};
+use std::sync::Arc;
+
+use pdfcraft_engine::convert_colours_job::ConvertColoursDone;
+use pdfcraft_engine::{ColourTarget, ConvertColours, DocId, EditError};
 
 use craft::pages::PageRange;
 use craft::pages::ui::{PageRangeChoices, PageRangeOptions};
@@ -11,6 +14,8 @@ use craft::ui::patterns::form_dialogs::{DialogFields, HostedParamDialog, Param, 
 use craft::ui::runtime::env::Label;
 
 use crate::PdfCraftApp;
+use crate::notices::{self, ProgressKey, ProgressNotice};
+use crate::workflows::job_count::JobCount;
 
 /// The dialog's key.
 const KEY: &str = "prepress.convert_colors";
@@ -21,6 +26,11 @@ pub struct ConvertColoursDraft {
     pub range: PageRange,
     /// The document `range` was chosen for.
     pub doc: Option<DocId>,
+}
+
+/// A running conversion: the count the job and the progress card share.
+pub struct ConvertColoursRun {
+    progress: Arc<JobCount>,
 }
 
 impl ConvertColoursDraft {
@@ -114,19 +124,100 @@ impl PdfCraftApp {
         self.convert_colours(ctx);
     }
 
-    /// Convert: count first (the edit refuses when nothing changes), then apply and say.
+    /// Convert, in the background: heavy artwork and large pictures can take many seconds.
     pub(crate) fn convert_colours(&mut self, ctx: &egui::Context) {
         let Some((i, id)) = self.active_ids() else { return };
+        if self.convert_colours_run.is_some() {
+            self.notify_tr("Colours are already being converted");
+            return;
+        }
+        // What's typed in a form field is part of the document (#166).
+        if !self.commit_form_typing(ctx) {
+            return;
+        }
         let count = self.session.get(id).map(|d| d.info.pages.len()).unwrap_or(0);
         let pages = self.convert_colours_draft.range.pages(count, self.views[i].current(), &[]);
         let settings = self.convert_colours_draft.settings.clone();
-        let found = self.session.count_colours(id, &pages, &settings);
-        if found.colours == 0 && found.images == 0 {
-            self.notify_tr("Nothing on those pages needed converting");
+        let total = pages.len();
+        let job = match self.session.convert_colours_job(id, pages, settings) {
+            Ok(Some(job)) => job,
+            Ok(None) => return,
+            Err(e) => return self.notify(e.to_string()),
+        };
+        let progress = Arc::new(JobCount::default());
+        progress.set(0, total);
+        let (count, wake) = (progress.clone(), self.wake.clone());
+        self.convert_colours_jobs.submit(id, Default::default(), move |_| {
+            pdfcraft_engine::guard(|| {
+                job.run(|done, total| {
+                    // Asked often inside a page: the app is woken only when the count moves.
+                    if count.read() != (done, total) {
+                        count.set(done, total);
+                        wake.wake();
+                    }
+                    !count.cancelled()
+                })
+            })
+            .unwrap_or_else(|message| Err(EditError::Invalid(message)))
+        });
+        self.convert_colours_run = Some(ConvertColoursRun { progress });
+        self.post_convert_colours_progress();
+    }
+
+    /// Stop a running conversion (nothing changes).
+    pub(crate) fn cancel_convert_colours(&mut self) {
+        let Some(run) = &self.convert_colours_run else { return };
+        run.progress.cancel();
+        self.post_convert_colours_progress();
+    }
+
+    /// Shows the run's progress card.
+    fn post_convert_colours_progress(&mut self) {
+        let Some(run) = &self.convert_colours_run else { return };
+        let (done, total) = run.progress.read();
+        let cancelling = run.progress.cancelled();
+        let label = if cancelling {
+            tl!("Cancelling…").to_string()
+        } else {
+            crate::i18n::fmt(
+                tl!("Converting colours… page {d} of {t}"),
+                &[("d", &(done + 1).min(total.max(1)).to_string()), ("t", &total.max(1).to_string())],
+            )
+        };
+        let fraction = if total == 0 { 1.0 } else { done.min(total) as f32 / total as f32 };
+        notices::set_progress(self, ProgressKey::ConvertColours, ProgressNotice { label, fraction, cancellable: !cancelling });
+    }
+
+    /// Show progress; apply the result once the job is done.
+    pub(crate) fn poll_convert_colours(&mut self) {
+        let Some(run) = self.convert_colours_run.as_ref() else { return };
+        let progress = run.progress.clone();
+        let Some(finished) = self.convert_colours_jobs.try_recv() else {
+            if progress.take_change().is_some() {
+                self.post_convert_colours_progress();
+            }
             return;
-        }
-        if self.apply_edit(ctx, Edit::ConvertColours { pages, settings }) {
-            self.notify(converted_message(found.colours, found.images, found.pages));
+        };
+        notices::end_progress(self, ProgressKey::ConvertColours);
+        self.convert_colours_run = None;
+        // Cancel pressed after the last look still counts.
+        let result = if progress.cancelled() { Err(EditError::Cancelled) } else { finished.result };
+        self.land_convert_colours(finished.key, result);
+    }
+
+    /// Applies a finished run to `doc` as one undoable step and says what it did.
+    fn land_convert_colours(&mut self, doc: DocId, result: Result<ConvertColoursDone, EditError>) {
+        match result.and_then(|done| self.session.apply_convert_colours(doc, done)) {
+            Ok(found) if found.colours == 0 && found.images == 0 => self.notify_tr("Nothing on those pages needed converting"),
+            Ok(found) => {
+                // The page rasters, tiles and thumbnails show the old colours at the same scale.
+                for v in self.views.iter_mut().filter(|v| v.id == doc) {
+                    v.invalidate_content();
+                }
+                self.notify(converted_message(found.colours, found.images, found.pages));
+            }
+            Err(EditError::Cancelled) => self.notify_tr("Converting colours was cancelled"),
+            Err(e) => self.notify(e.to_string()),
         }
     }
 }

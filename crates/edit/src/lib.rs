@@ -75,7 +75,7 @@ mod colour;
 pub mod convert_colours;
 pub mod hairlines;
 mod page_streams;
-pub use convert_colours::{ColourTarget, ConvertColours, Converted as ColoursConverted, ImageRecolour, convert_colours};
+pub use convert_colours::{ColourTarget, ConvertColours, Converted as ColoursConverted, ImageRecolour, convert_colours, convert_colours_watched};
 pub use hairlines::{Fixed as HairlinesFixed, Hairlines, fix_hairlines, fix_hairlines_watched};
 pub mod ink_aliases;
 pub use ink_aliases::{Aliased as InksAliased, Ink as SpotInk, InkAliases, InkList, alias_inks, list_inks, preview_aliases};

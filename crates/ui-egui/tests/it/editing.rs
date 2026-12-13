@@ -10217,14 +10217,58 @@ fn convert_colours_from_the_dialog() {
     h.get_by_label("Grayscale");
     // The mode bar has a "Convert" too: the dialog's button is the last one.
     h.query_all_by_label("Convert").last().unwrap().click();
-    h.run_steps(3);
-    assert_eq!(support::shown_notice(&h).unwrap(), "Converted 2 colours and 0 pictures on 1 page");
+    h.run_steps(2);
+    assert!(
+        support::step_until(&mut h, |h| support::shown_notice(h).as_deref() == Some("Converted 2 colours and 0 pictures on 1 page")),
+        "{:?}",
+        support::shown_notice(&h)
+    );
     assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Convert colours"));
     assert!(h.execute("prepress.convert_colors"));
     h.run_steps(2);
     h.query_all_by_label("Convert").last().unwrap().click();
+    h.run_steps(2);
+    assert!(
+        support::step_until(&mut h, |h| support::shown_notice(h).as_deref() == Some("Nothing on those pages needed converting")),
+        "{:?}",
+        support::shown_notice(&h)
+    );
+}
+
+/// Convert colours runs in the background with a card that can stop it; a stopped run changes
+/// nothing.
+#[test]
+fn convert_colours_can_be_cancelled() {
+    let mut doc = pdfcraft_cos::Document::open(std::sync::Arc::new(fixture(1))).unwrap();
+    let page = pdfcraft_model::pages(&doc).remove(0);
+    let cs = doc.add(pdfcraft_cos::Object::Stream(pdfcraft_cos::Stream::flate(pdfcraft_cos::Dict::new(), b"1 0 0 rg 10 10 50 50 re f")));
+    doc.update_dict(page.obj, |d| d.set(b"Contents".to_vec(), pdfcraft_cos::Object::Ref(cs))).unwrap();
+    let bytes = pdfcraft_cos::write_full(&doc, &Default::default()).unwrap();
+    let jobs = std::sync::Arc::new(craft::host::ManualJobs::new());
+    let app = support::held_app(jobs.clone());
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        {
+            let mut app = app;
+            app.set_option(&egui::Context::default(), "language", "en").unwrap();
+            app.open_bytes(&egui::Context::default(), "colours.pdf", None, bytes).expect("opens");
+            app
+        }
+    });
+    h.run_steps(4);
+    support::settle_held(&mut h, &jobs);
+    let id = h.state().views[0].id;
+    assert!(h.execute("prepress.convert_colors"));
+    h.run_steps(2);
+    h.query_all_by_label("Convert").last().unwrap().click();
+    h.run_steps(2);
+    h.get_by_label("Converting colours");
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    jobs.run_all();
     h.run_steps(3);
-    assert_eq!(support::shown_notice(&h).unwrap(), "Nothing on those pages needed converting");
+    assert_eq!(support::shown_notice(&h).unwrap(), "Converting colours was cancelled");
+    assert_eq!(h.state().session.get(id).unwrap().can_undo(), None);
 }
 
 /// Print production ▸ Fix hairlines: the dialog widens zero-width and too-thin

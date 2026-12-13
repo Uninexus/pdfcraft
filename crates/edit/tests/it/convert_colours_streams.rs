@@ -3,7 +3,7 @@
 //! set in one stream holds in the next, and a page with an unreadable stream is left alone.
 
 use pdfcraft_cos::{Document, ObjRef, Object, Stream};
-use pdfcraft_edit::{ColourTarget, ConvertColours, convert_colours};
+use pdfcraft_edit::{ColourTarget, ConvertColours, convert_colours, convert_colours_watched};
 use std::sync::Arc;
 
 /// A document of `objs` (object k is `k + 1 0 obj`; object 1 is the catalog). A `{stream:...}`
@@ -97,4 +97,26 @@ fn a_page_with_an_unreadable_stream_is_left_alone() {
     let done = convert_colours(&mut doc, &[0], &ConvertColours::default(), &mut no_images).unwrap();
     assert_eq!(done.colours, 0);
     assert_eq!(contents(&doc, 0), before, "no stream is dropped");
+}
+
+/// A long run is asked inside a stream too, and stops when told to.
+#[test]
+fn a_run_can_be_stopped_part_way_through_a_stream() {
+    let body = "1 0 0 rg 0 0 1 1 re f\n".repeat(20_000);
+    let fills = format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len());
+    let asked = std::cell::Cell::new(0usize);
+    let watch = |done: usize, total: usize| {
+        assert_eq!((done, total), (0, 1));
+        asked.set(asked.get() + 1);
+        asked.get() < 3
+    };
+    let settings = ConvertColours::default();
+    let mut doc = page_with(&[&fills]);
+    assert!(convert_colours_watched(&mut doc, &[0], &settings, &mut no_images, &watch).unwrap().is_none());
+    // Refused once: never asked again.
+    assert_eq!(asked.get(), 3);
+
+    let mut doc = page_with(&[&fills]);
+    let all = convert_colours_watched(&mut doc, &[0], &settings, &mut no_images, &|_, _| true).unwrap().expect("not stopped");
+    assert_eq!((all.colours, all.pages), (20_000, 1));
 }

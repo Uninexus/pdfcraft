@@ -956,15 +956,7 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             pdfcraft_organize::set_associated_relationship(doc, *index, relationship)?;
         }
         Edit::ConvertColours { pages, settings } => {
-            let mut recolour = |doc: &pdfcraft_cos::Document, s: &pdfcraft_cos::Stream, t: pdfcraft_edit::ColourTarget| {
-                let target = match t {
-                    pdfcraft_edit::ColourTarget::Gray => pdfcraft_optimize::ImageTarget::Gray,
-                    pdfcraft_edit::ColourTarget::Rgb => pdfcraft_optimize::ImageTarget::Rgb,
-                    pdfcraft_edit::ColourTarget::Cmyk => pdfcraft_optimize::ImageTarget::Cmyk,
-                };
-                pdfcraft_optimize::recolour_image(doc, s, target)
-            };
-            let done = pdfcraft_edit::convert_colours(doc, pages, settings, &mut recolour)?;
+            let done = pdfcraft_edit::convert_colours(doc, pages, settings, &mut crate::convert_colours_job::recolour_for)?;
             if done.colours == 0 && done.images == 0 {
                 return Err(EditError::Edit(pdfcraft_edit::EditError::Invalid("nothing on those pages needed converting".into())));
             }

@@ -43,6 +43,7 @@ pub mod redact_folder;
 pub mod redact_keep;
 pub use copy_image::{PagePicture, picture_at};
 mod arrange;
+pub mod convert_colours_job;
 pub mod dates;
 mod document;
 mod edit;

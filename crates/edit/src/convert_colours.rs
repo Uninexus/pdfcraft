@@ -21,6 +21,7 @@
 
 use pdfcraft_content::{Op, parse, serialize_ops};
 use pdfcraft_cos::{Dict, Document, ObjRef, Object, Stream};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use crate::colour::{Space, rgb, space_of};
@@ -133,7 +134,14 @@ struct State {
 /// Rewrite one content stream's colour operators, starting from `state` and leaving in it the
 /// state at the stream's end. `cs_res` is its `/ColorSpace` resource dictionary. Returns the
 /// new bytes when anything changed, and how many operators.
-fn rewrite(data: &[u8], state: &mut State, doc: &Document, cs_res: &Dict, settings: &ConvertColours) -> (Option<Vec<u8>>, usize) {
+fn rewrite(
+    data: &[u8],
+    state: &mut State,
+    doc: &Document,
+    cs_res: &Dict,
+    settings: &ConvertColours,
+    go_on: &dyn Fn() -> bool,
+) -> (Option<Vec<u8>>, usize) {
     let mut ops: Vec<Op> = parse(data).ops;
     let mut count = 0usize;
     let mut out: Vec<Op> = Vec::with_capacity(ops.len());
@@ -142,7 +150,11 @@ fn rewrite(data: &[u8], state: &mut State, doc: &Document, cs_res: &Dict, settin
     let convert = |c: [f64; 3], is_stroke: bool| -> Op {
         Op::new(op_for(settings.target, is_stroke), components(settings.target, c, settings.preserve_black).into_iter().map(r3).collect())
     };
-    for op in ops.drain(..) {
+    for (at, op) in ops.drain(..).enumerate() {
+        // Stopped part way: the run is thrown away, so what is left is not converted.
+        if at % OPS_PER_CHECK == 0 && !go_on() {
+            break;
+        }
         match op.op.as_slice() {
             b"q" => {
                 stack.push((fill.clone(), stroke.clone()));
@@ -263,10 +275,15 @@ fn cs_resources(doc: &Document, resources: Option<&Dict>) -> Dict {
     resources.and_then(|r| r.get(b"ColorSpace")).map(|c| doc.resolve(c)).and_then(|c| c.as_dict().cloned()).unwrap_or_default()
 }
 
+/// Content operators converted between two looks at whether to go on.
+const OPS_PER_CHECK: usize = 1 << 14;
+
 /// What a run keeps across pages: each XObject already handled, and the object that now
 /// stands for it (itself, or the converted copy made because a page not being converted draws
 /// it too); and the XObjects those other pages draw.
-struct Run {
+struct Run<'a> {
+    /// Asks whether to go on; `false` stops the run.
+    go_on: &'a dyn Fn() -> bool,
     done: HashMap<ObjRef, ObjRef>,
     shared: HashSet<ObjRef>,
 }
@@ -318,7 +335,7 @@ fn drawn_elsewhere(doc: &Document, pages: &[usize]) -> HashSet<ObjRef> {
 
 /// Store a converted XObject: in place, or, when another page draws `r` too, as a new object
 /// the caller points to instead. Returns the object that now stands for `r`.
-fn put(doc: &mut Document, run: &mut Run, r: ObjRef, obj: Object) -> ObjRef {
+fn put(doc: &mut Document, run: &mut Run<'_>, r: ObjRef, obj: Object) -> ObjRef {
     let to = if run.shared.contains(&r) {
         doc.add(obj)
     } else {
@@ -339,7 +356,7 @@ fn convert_xobjects(
     resources: Option<&Dict>,
     settings: &ConvertColours,
     recolour: &mut ImageRecolour<'_>,
-    run: &mut Run,
+    run: &mut Run<'_>,
     result: &mut Converted,
     may_copy: bool,
 ) -> Option<Dict> {
@@ -355,6 +372,9 @@ fn convert_xobjects(
             }
             continue;
         }
+        if !(run.go_on)() {
+            break;
+        }
         if !may_copy && run.shared.contains(&r) {
             continue;
         }
@@ -366,7 +386,7 @@ fn convert_xobjects(
                 let res = s.dict.get(b"Resources").map(|x| doc.resolve(x)).and_then(|x| x.as_dict().cloned());
                 let cs = cs_resources(doc, res.as_ref());
                 let (new, n) = match s.decoded() {
-                    Ok(data) => rewrite(&data, &mut State::default(), doc, &cs, settings),
+                    Ok(data) => rewrite(&data, &mut State::default(), doc, &cs, settings, run.go_on),
                     Err(_) => (None, 0),
                 };
                 let inner = convert_xobjects(doc, res.as_ref(), settings, recolour, run, result, true);
@@ -420,11 +440,38 @@ pub fn convert_colours(
     settings: &ConvertColours,
     recolour: &mut ImageRecolour<'_>,
 ) -> Result<Converted, EditError> {
+    Ok(convert_colours_watched(doc, pages, settings, recolour, &|_, _| true)?.unwrap_or_default())
+}
+
+/// [`convert_colours`] that reports how far it is and can be stopped. `progress(done, total)`, in
+/// pages, is asked before each page, before each picture or form, and every so often inside a
+/// content stream; `false` stops the run, which then gives `None` and leaves `doc` part changed,
+/// to be thrown away.
+pub fn convert_colours_watched(
+    doc: &mut Document,
+    pages: &[usize],
+    settings: &ConvertColours,
+    recolour: &mut ImageRecolour<'_>,
+    progress: &dyn Fn(usize, usize) -> bool,
+) -> Result<Option<Converted>, EditError> {
     let all = page_list(doc);
     check(pages, all.len())?;
     let mut result = Converted::default();
-    let mut run = Run { done: HashMap::new(), shared: drawn_elsewhere(doc, pages) };
-    for &i in pages {
+    // Once refused, every later look refuses too, so no part of the run carries on.
+    let stopped = Cell::new(false);
+    let done_pages = Cell::new(0usize);
+    let go_on = || {
+        if !stopped.get() && !progress(done_pages.get(), pages.len()) {
+            stopped.set(true);
+        }
+        !stopped.get()
+    };
+    let mut run = Run { go_on: &go_on, done: HashMap::new(), shared: drawn_elsewhere(doc, pages) };
+    for (n, &i) in pages.iter().enumerate() {
+        done_pages.set(n);
+        if !go_on() {
+            return Ok(None);
+        }
         let Some(page) = all.get(i).map(|p| page_now(doc, p)) else { continue };
         let resources = page.dict.get(b"Resources").map(|r| doc.resolve(r)).and_then(|r| r.as_dict().cloned());
         let cs = cs_resources(doc, resources.as_ref());
@@ -435,7 +482,7 @@ pub fn convert_colours(
             let mut state = State::default();
             let mut new: Vec<Option<Vec<u8>>> = Vec::with_capacity(streams.data.len());
             for data in &streams.data {
-                let (bytes, n) = rewrite(data, &mut state, doc, &cs, settings);
+                let (bytes, n) = rewrite(data, &mut state, doc, &cs, settings, run.go_on);
                 result.colours += n;
                 new.push(bytes);
             }
@@ -488,5 +535,5 @@ pub fn convert_colours(
             result.pages += 1;
         }
     }
-    Ok(result)
+    Ok((!stopped.get()).then_some(result))
 }
