@@ -65,11 +65,25 @@ pub(crate) struct Copier<'a> {
     pub(super) kept: Option<Rc<HashSet<ObjRef>>>,
     /// The source's named destinations, read once however many links name one.
     pub(super) dests: DestIndex,
+    /// The pages are copied within their own document (Duplicate Pages), so what a link or button
+    /// points at beyond them is still there to point at.
+    pub(super) own_document: bool,
 }
 
 impl<'a> Copier<'a> {
     pub(crate) fn new(src: &'a Document, map: HashMap<ObjRef, ObjRef>, pages: HashMap<ObjRef, ObjRef>) -> Self {
-        Copier { src, depth: 0, map, pages, annots: Vec::new(), fields: Vec::new(), ocgs: Vec::new(), kept: None, dests: DestIndex::default() }
+        Copier {
+            src,
+            depth: 0,
+            map,
+            pages,
+            annots: Vec::new(),
+            fields: Vec::new(),
+            ocgs: Vec::new(),
+            kept: None,
+            dests: DestIndex::default(),
+            own_document: false,
+        }
     }
 
     /// Copy an indirect object (once), returning its destination reference.
@@ -250,6 +264,7 @@ impl<'a> Copier<'a> {
                 let resolved = self.src.resolve(&dest);
                 match self.map_dest(&resolved) {
                     Some(nd) => d.set(b"Dest".to_vec(), nd),
+                    None if self.own_document => {}
                     None => {
                         d.remove(b"Dest");
                     }
@@ -267,10 +282,13 @@ impl<'a> Copier<'a> {
                                 na.set(b"D".to_vec(), nd);
                                 d.set(b"A".to_vec(), Object::Dict(na));
                             }
+                            None if self.own_document => {}
                             None => {
                                 d.remove(b"A");
                             }
                         }
+                    } else if self.own_document {
+                        // The action stands as it is: everything it names is in this document.
                     } else if self.acts_on_none(&action) {
                         d.remove(b"A");
                     } else {

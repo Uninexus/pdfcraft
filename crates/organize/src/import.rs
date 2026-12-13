@@ -81,8 +81,25 @@ pub fn import_pages_with(
     at: usize,
     conflicts: FieldConflicts,
 ) -> Result<ImportOutcome, OrganizeError> {
+    import_shared(dst, src, src_pages, at, conflicts, false)
+}
+
+/// [`import_pages`] for pages of `dst` itself (`src` is a copy of it): their links and buttons
+/// keep pointing at the pages and fields that were not copied.
+pub(crate) fn import_own_pages(dst: &mut Document, src: &Document, src_pages: &[usize], at: usize) -> Result<(), OrganizeError> {
+    import_shared(dst, src, src_pages, at, FieldConflicts::Merge, true).map(|_| ())
+}
+
+fn import_shared(
+    dst: &mut Document,
+    src: &Document,
+    src_pages: &[usize],
+    at: usize,
+    conflicts: FieldConflicts,
+    own_document: bool,
+) -> Result<ImportOutcome, OrganizeError> {
     let before: HashSet<u32> = dst.object_numbers().into_iter().collect();
-    let imported = match import_pages_mapped(dst, src, src_pages, at, conflicts) {
+    let imported = match import_pages_mapped(dst, src, src_pages, at, conflicts, own_document) {
         Ok(imported) => imported,
         Err(e) => {
             // A refusal while copying (a source too deep to follow) has only added objects:
@@ -123,7 +140,7 @@ pub fn insert_file_pages(
 ) -> Result<ImportOutcome, OrganizeError> {
     let before: HashSet<u32> = dst.object_numbers().into_iter().collect();
     let mut tags = structure::Tags::open(dst);
-    let imported = import_pages_mapped(dst, src, src_pages, at, conflicts)?;
+    let imported = import_pages_mapped(dst, src, src_pages, at, conflicts, false)?;
     // Before sharing resources: a form with tags of its own is not another file's.
     let whole = src_pages.iter().collect::<HashSet<_>>().len() == crate::page_count(src)?;
     if let Some(tags) = &mut tags {
@@ -228,6 +245,7 @@ fn import_pages_mapped(
     src_pages: &[usize],
     at: usize,
     conflicts: FieldConflicts,
+    own_document: bool,
 ) -> Result<Imported, OrganizeError> {
     let source = walk(src)?;
     if let Some(bad) = src_pages.iter().find(|i| **i >= source.len()) {
@@ -236,6 +254,7 @@ fn import_pages_mapped(
     let mut existing = walk(dst)?;
     let root = pages_root(dst)?;
     let mut copier = Copier::new(src, HashMap::new(), HashMap::new());
+    copier.own_document = own_document;
     // Allocate every destination page first, so destinations between copied pages resolve.
     let targets: Vec<(ObjRef, ObjRef, Dict)> = src_pages
         .iter()
@@ -265,6 +284,7 @@ fn import_pages_mapped(
             let mut c = Copier::new(src, HashMap::new(), copier.pages.clone());
             c.kept = copier.kept.clone();
             c.dests = copier.dests.clone();
+            c.own_document = own_document;
             c
         });
         let src_dict = src.get(page).as_dict().cloned().unwrap_or_default();
