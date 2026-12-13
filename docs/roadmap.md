@@ -5,6 +5,7 @@
 - 2026-11-04 (M6, PR #5699 reset estimate): Charge expanded-name scans and field-name copy/comparison bytes; add three negative regressions and byte-exact refusal checks.
 # PdfCraft roadmap: milestones and what's next
 
+> **Last reviewed:** 2026-12-13 | **Last updated:** 2026-12-13 | **Change:** patch (features and fixes since 0.23.1 recorded; estimates unchanged)
 > **Last reviewed:** 2026-11-04 | **Last updated:** 2026-11-04 | **Change:** minor (M7: paragraph boundaries respect row typography and page-wide filled panels; estimates unchanged)
 
 > **Last reviewed:** 2026-11-18 · **Last updated:** 2026-11-18 · **Change:** patch (M7 #7687: PDF-page watermarks use the visible source bounds; estimates unchanged)
@@ -347,6 +348,8 @@ M2 (renderer), M7 (content editing), M10 (OCR and Office), M11 (Preflight and st
 - Unmeasured fidelity: without an Acrobat comparison harness, quality gaps surface as user reports.
 
 ## Revision history
+
+**2026-12-13 · patch:** Since 0.23.1: search all/any words and Boolean, proximity and word-form search; Undo history panel with checkpoints; comment pop-up text size; Markdown to PDF; Pan and zoom; Export to XML; form, page, export, OCR, signing and dialog fixes. Estimates unchanged.
 
 **2026-11-18 · patch:** #7704 review: distinguish shipped file watermarks from picture-preview, edge-positioning and print/screen visibility limitations. Estimates unchanged.
 
