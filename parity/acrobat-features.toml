@@ -7419,8 +7419,8 @@ milestone = "M10"
 status = "shipped"
 commands = ["create.file"]
 tools = ["doc_create"]
-evidence = ["crates/create/src/markdown.rs::headings_lists_tables_code_and_links_are_laid_out", "crates/create/src/markdown.rs::long_text_runs_on_to_more_pages_and_long_words_are_broken", "crates/automation/tests/it/automation.rs::creating_from_markdown_makes_headed_pages_with_bookmarks", "crates/ui-egui/tests/it/create.rs::opening_a_markdown_file_makes_a_pdf_of_it"]
-notes = "CommonMark headings (also bookmarks), bold, italic, strikethrough, code, lists, quotes, tables, rules and web or mail links on US Letter; pictures are named, not embedded; no syntax colouring, HTML layout or diagrams; a letter outside WinAnsi sets the whole document in Inter (no bold, italic or fixed width), and one Inter lacks is refused"
+evidence = ["crates/create/src/markdown.rs::headings_lists_tables_code_and_links_are_laid_out", "crates/create/src/markdown.rs::long_text_runs_on_to_more_pages_and_long_words_are_broken", "crates/automation/tests/it/automation.rs::creating_from_markdown_makes_headed_pages_with_bookmarks", "crates/ui-egui/tests/it/create.rs::opening_a_markdown_file_makes_a_pdf_of_it", "crates/create/src/markdown.rs::supplied_pictures_are_embedded_once_and_fitted_to_the_page", "crates/automation/tests/it/automation.rs::markdown_pictures_are_read_from_the_files_folder_only"]
+notes = "CommonMark headings (also bookmarks), bold, italic, strikethrough, code, lists, quotes, tables, rules and web or mail links on US Letter; PNG and JPEG pictures named by a relative path inside a .md file's own folder are embedded when it is opened, converted by the batch step or given to doc_create by path, and any other picture is named; no syntax colouring, HTML layout or diagrams; a letter outside WinAnsi sets the whole document in Inter (no bold, italic or fixed width), and one Inter lacks is refused"
 
 [[feature]]
 id = "create.from-clipboard"

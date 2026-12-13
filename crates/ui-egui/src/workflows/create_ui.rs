@@ -93,7 +93,7 @@ impl PdfCraftApp {
     /// `bytes` is not something Create understands (the caller then tries to open it as a PDF).
     /// An Office document blocks while LibreOffice runs: File ▸ Open converts it on the open
     /// worker instead ([`Self::open_converted_pdf`]), leaving this for startup and inline opens.
-    pub(crate) fn open_converted(&mut self, name: &str, bytes: &[u8]) -> Option<Result<(), String>> {
+    pub(crate) fn open_converted(&mut self, name: &str, path: Option<&str>, bytes: &[u8]) -> Option<Result<(), String>> {
         use pdfcraft_engine::SourceKind;
         if !matches!(
             pdfcraft_engine::source_kind(name, bytes),
@@ -101,7 +101,13 @@ impl PdfCraftApp {
         ) {
             return None;
         }
-        let created = self.session.convert_to_pdf(name, &Arc::new(bytes.to_vec())).map(|(_, pdf)| pdf);
+        let bytes = Arc::new(bytes.to_vec());
+        // A Markdown file opened from disk finds the pictures beside it.
+        let created = match path {
+            Some(path) => self.session.convert_file_to_pdf(name, std::path::Path::new(path), &bytes),
+            None => self.session.convert_to_pdf(name, &bytes),
+        }
+        .map(|(_, pdf)| pdf);
         Some(self.open_converted_pdf(name, created.map_err(|e| e.to_string())))
     }
 

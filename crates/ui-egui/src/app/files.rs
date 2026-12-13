@@ -126,7 +126,7 @@ impl PdfCraftApp {
         self.apply_status_captions(i18n::Lang::from_pref(&self.language));
         // Images and text files become new, unsaved PDFs (Create a PDF).
         let active = self.active;
-        if let Some(r) = self.open_converted(name, &bytes) {
+        if let Some(r) = self.open_converted(name, path.as_deref(), &bytes) {
             if !activate {
                 self.active = active;
             }
@@ -263,7 +263,7 @@ impl PdfCraftApp {
             open_worker::ResultKind::Failed(reason) => {
                 self.notify_fmt("Couldn't open {name}: {reason}", &[("name", &pending.name), ("reason", &reason)]);
             }
-            open_worker::ResultKind::Conversion(bytes) => match self.open_converted(&pending.name, &bytes) {
+            open_worker::ResultKind::Conversion(bytes) => match self.open_converted(&pending.name, pending.path.as_deref(), &bytes) {
                 Some(Ok(())) => {
                     if let Some(idx) = self.active {
                         self.attach_tab_to_target_group(idx, pending.target_group);

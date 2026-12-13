@@ -5,15 +5,19 @@
 //!
 //! The text is set in the standard Helvetica and Courier faces. A document with a letter they
 //! can't draw is set whole in the bundled Inter face, which has no bold, italic or fixed width
-//! here; a letter Inter lacks too is refused. Pictures are never read from disk or the network:
-//! each one's description stands where it was, after "Picture not included". Web and mail links can be followed; other links are plain text.
+//! here; a letter Inter lacks too is refused.
+//!
+//! This module reads nothing from disk or the network. A PNG or JPEG named by a path is embedded
+//! when the caller supplies its bytes ([`from_markdown_with`]), on its own line and no larger
+//! than the page; any other picture's description stands where it was, after "Picture not
+//! included". Web and mail links can be followed; other links are plain text.
 
 use craft_flow::{FBlock, FTable, Fmt, Inline, Kind, Para};
 use pdfcraft_cos::{Dict, Document, ObjRef, Object, PdfString};
 use pdfcraft_fonts::Std14;
 
 use crate::text_font::{self, TextFont};
-use crate::{CreateError, Pages, set_title};
+use crate::{CreateError, Pages, image_xobject, set_title};
 
 /// The largest Markdown text laid out.
 pub const MAX_MARKDOWN_BYTES: usize = 4 * 1024 * 1024;
@@ -32,6 +36,12 @@ const LINE: f64 = 1.3;
 const INDENT: f64 = 18.0;
 const CELL_PAD: f64 = 4.0;
 const LINK_BLUE: &str = "0 0.27 0.68";
+/// The most different pictures one file embeds, their most bytes together and most pixels.
+const MAX_PICTURES: usize = 500;
+const MAX_PICTURE_BYTES: usize = 100 * 1024 * 1024;
+const MAX_PICTURE_PIXELS: i64 = 200_000_000;
+/// The first of the private-use characters that stand for pictures.
+const FIRST_MARKER: u32 = 0xF_0000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Face {
@@ -125,6 +135,7 @@ struct Layout {
     /// The next line's top, from the page's bottom.
     y: f64,
     headings: Vec<Heading>,
+    pictures: Vec<Picture>,
 }
 
 impl Layout {
@@ -277,6 +288,19 @@ impl Layout {
         lines
     }
 
+    /// Picture `n` at `left`, shrunk to the room there and to a page's height, never enlarged.
+    fn picture(&mut self, n: usize, left: f64) -> Result<(), CreateError> {
+        let Some(&Picture { size: (w, h), .. }) = self.pictures.get(n) else { return Ok(()) };
+        let (room_w, room_h) = ((MARGIN + self.width() - left).max(1.0), (self.top() - MARGIN).max(1.0));
+        let scale = (room_w / w.max(1.0)).min(room_h / h.max(1.0)).min(1.0);
+        let (w, h) = (w * scale, h * scale);
+        self.room(h)?;
+        let bottom = self.y - h;
+        self.draw(&format!("q {w:.2} 0 0 {h:.2} {left:.2} {bottom:.2} cm /Im{n} Do Q"));
+        self.y = bottom - 4.0;
+        Ok(())
+    }
+
     /// A heading, paragraph, list item, quoted line or rule.
     fn paragraph(&mut self, para: &Para, number: Option<u32>) -> Result<(), CreateError> {
         if para.kind == Kind::Rule {
@@ -305,7 +329,15 @@ impl Layout {
         let quote = if para.kind == Kind::Quote { INDENT } else { 0.0 };
         let list = para.list.map_or(0.0, |l| INDENT * (f64::from(l.level.min(8)) + 1.0));
         let left = MARGIN + (quote + list).min(self.width() - 72.0).max(0.0);
-        let lines = self.wrap(&spans, size, MARGIN + self.width() - left);
+        // Text is wrapped into lines; each picture stands between them.
+        let width = MARGIN + self.width() - left;
+        let mut lines: Vec<Result<Vec<Piece>, usize>> = Vec::new();
+        for part in parts(&spans) {
+            match part {
+                Ok(run) => lines.extend(self.wrap(&run, size, width).into_iter().map(Ok)),
+                Err(n) => lines.push(Err(n)),
+            }
+        }
         let step = size * LINE;
         if level.is_some() {
             self.gap(size * 0.6);
@@ -314,13 +346,16 @@ impl Layout {
         } else {
             self.gap(if para.list.is_some() || para.kind == Kind::Quote { 2.0 } else { 6.0 });
         }
-        for (i, pieces) in lines.iter().enumerate() {
-            self.room(step)?;
+        for (i, line) in lines.iter().enumerate() {
+            if line.is_ok() {
+                self.room(step)?;
+            }
             if i == 0 {
                 if let Some(level) = level
                     && self.headings.len() < MAX_BOOKMARKS
                 {
-                    let title: String = spans.iter().map(|s| s.text.as_str()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+                    let all: String = spans.iter().flat_map(|s| s.text.chars()).filter(|&c| marked(c).is_none()).collect();
+                    let title = all.split_whitespace().collect::<Vec<_>>().join(" ");
                     if !title.is_empty() {
                         self.headings.push(Heading { level, title, page: self.sheets.len().saturating_sub(1), top: self.y });
                     }
@@ -336,6 +371,13 @@ impl Layout {
                     self.line(&[piece], left - width - 5.0, self.y - size, size)?;
                 }
             }
+            let pieces = match line {
+                Ok(pieces) => pieces,
+                Err(n) => {
+                    self.picture(*n, left)?;
+                    continue;
+                }
+            };
             if para.kind == Kind::Quote {
                 let (x, bottom) = (left - 10.0, self.y - step);
                 self.draw(&format!("0.75 0.75 0.75 rg {x:.2} {bottom:.2} 2.5 {step:.2} re f"));
@@ -429,7 +471,17 @@ impl Layout {
                                 if !all.is_empty() {
                                     all.push(Span { text: "\n".into(), face: Face::Regular, strike: false, link: None });
                                 }
-                                all.extend(spans(&p.inlines, cell.header));
+                                // A table cell holds text only.
+                                all.extend(spans(&p.inlines, cell.header).into_iter().map(|mut span| {
+                                    if span.text.chars().any(|c| marked(c).is_some()) {
+                                        span.text = span
+                                            .text
+                                            .chars()
+                                            .map(|c| if marked(c).is_some() { "[picture]".to_string() } else { c.to_string() })
+                                            .collect();
+                                    }
+                                    span
+                                }));
                             }
                         }
                         (all, cell.header)
@@ -557,7 +609,36 @@ fn append(line: &mut Vec<Piece>, span: Span, x: f64, width: f64) {
     line.push(Piece { span, x, width });
 }
 
-/// The styled text of a block's content; a picture is named where it stood.
+/// Runs of text and, between them, the pictures their markers stand for.
+fn parts(spans: &[Span]) -> Vec<Result<Vec<Span>, usize>> {
+    let mut out = Vec::new();
+    let mut run: Vec<Span> = Vec::new();
+    for span in spans {
+        let mut from = 0;
+        for (at, c) in span.text.char_indices() {
+            let Some(n) = marked(c) else { continue };
+            let before = span.text.get(from..at).unwrap_or_default();
+            if !before.trim().is_empty() {
+                run.push(Span { text: before.to_string(), ..span.clone() });
+            }
+            if !run.is_empty() {
+                out.push(Ok(std::mem::take(&mut run)));
+            }
+            out.push(Err(n));
+            from = at + c.len_utf8();
+        }
+        let rest = span.text.get(from..).unwrap_or_default();
+        if !rest.is_empty() && (from == 0 || !rest.trim().is_empty()) {
+            run.push(Span { text: rest.to_string(), ..span.clone() });
+        }
+    }
+    if !run.is_empty() {
+        out.push(Ok(run));
+    }
+    out
+}
+
+/// The styled text of a block's content; a picture carried in the file is named where it stood.
 fn spans(inlines: &[Inline], bold: bool) -> Vec<Span> {
     let span = |text: String, fmt: &Fmt| {
         let face = match (fmt.code, bold || fmt.bold, fmt.italic) {
@@ -584,10 +665,75 @@ fn spans(inlines: &[Inline], bold: bool) -> Vec<Span> {
         .collect()
 }
 
-/// `text` with "Picture not included" put in front of each picture's description, outside code.
-/// The parser keeps only the description of a picture it can't carry, which would read as the
-/// author's own words.
-fn mark_pictures(text: &str) -> String {
+/// A picture embedded in the document.
+struct Picture {
+    object: ObjRef,
+    /// Its natural size in points.
+    size: (f64, f64),
+}
+
+/// The character standing for picture `n` in the text between parsing and layout.
+fn marker(n: usize) -> Option<char> {
+    u32::try_from(n).ok().filter(|_| n < MAX_PICTURES).and_then(|n| char::from_u32(FIRST_MARKER + n))
+}
+
+/// The picture a character stands for.
+fn marked(c: char) -> Option<usize> {
+    u32::from(c).checked_sub(FIRST_MARKER).map(|n| n as usize).filter(|&n| n < MAX_PICTURES)
+}
+
+/// `%20` and the like decoded; `None` when the result isn't UTF-8.
+fn percent_decode(text: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&b, after)) = rest.split_first() {
+        let escaped = after.get(..2).filter(|_| b == b'%').and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+        match escaped {
+            Some(byte) => {
+                out.push(byte);
+                rest = after.get(2..).unwrap_or_default();
+            }
+            None => {
+                out.push(b);
+                rest = after;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The picture at the start of `after` (what follows `![`), written `alt](path)` with an optional
+/// title: the path when it names a PNG or JPEG file without a URL scheme, and what follows.
+fn local_reference(after: &str) -> Option<(String, &str)> {
+    let close = after.find("](")?;
+    if after.get(..close)?.contains(['[', ']']) {
+        return None;
+    }
+    let target = after.get(close + 2..)?.trim_start_matches(' ');
+    let (path, tail) = match target.strip_prefix('<') {
+        Some(inside) => inside.split_once('>')?,
+        None => target.split_at(target.find([' ', ')', '\n'])?),
+    };
+    let tail = tail.trim_start_matches(' ');
+    let rest = match tail.strip_prefix(')') {
+        Some(rest) => rest,
+        None => {
+            let quote = tail.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+            let (_, after_title) = tail.get(1..)?.split_once(quote)?;
+            after_title.trim_start_matches(' ').strip_prefix(')')?
+        }
+    };
+    let path = percent_decode(path)?;
+    let lower = path.to_ascii_lowercase();
+    let picture = [".png", ".jpg", ".jpeg"].iter().any(|ext| lower.ends_with(ext));
+    (picture && !path.contains(':')).then_some((path, rest))
+}
+
+/// `text` with each picture the caller can supply replaced by its marker, and "Picture not
+/// included" put in front of every other picture's description, outside code. The parser keeps
+/// only the description of a picture it can't carry, which would read as the author's own words.
+/// `embed` answers the number of a picture it could embed.
+fn mark_pictures(text: &str, embed: &mut dyn FnMut(&str) -> Option<usize>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut fence: Option<char> = None;
     for line in text.split_inclusive('\n') {
@@ -617,8 +763,16 @@ fn mark_pictures(text: &str) -> String {
                 && !escaped
                 && (after.contains("](") || after.contains("]["))
             {
-                out.push_str("![Picture not included: ");
-                rest = after;
+                match local_reference(after).and_then(|(path, rest)| Some((embed(&path).and_then(marker)?, rest))) {
+                    Some((picture, following)) => {
+                        out.push(picture);
+                        rest = following;
+                    }
+                    None => {
+                        out.push_str("![Picture not included: ");
+                        rest = after;
+                    }
+                }
             } else {
                 out.push('!');
                 rest = from.get(1..).unwrap_or_default();
@@ -635,7 +789,7 @@ fn drawn_text(blocks: &[FBlock], out: &mut String) {
         match block {
             FBlock::Para(p) => {
                 for s in spans(&p.inlines, false) {
-                    out.extend(s.text.chars().filter(|c| !matches!(c, '\n' | '\t')));
+                    out.extend(s.text.chars().filter(|&c| !matches!(c, '\n' | '\t') && marked(c).is_none()));
                 }
             }
             FBlock::Table(t) => t.rows.iter().flatten().for_each(|cell| drawn_text(&cell.blocks, out)),
@@ -725,15 +879,54 @@ fn outline(doc: &mut Document, headings: &[Heading], pages: &[ObjRef]) -> Result
 }
 
 /// The Markdown `text` set on pages of `page` size with 1-inch margins. `title` is the document's
-/// title when the text opens with no first-level heading.
+/// title when the text opens with no first-level heading. No pictures are embedded.
 pub fn from_markdown(title: &str, text: &str, page: (f64, f64)) -> Result<Document, CreateError> {
+    from_markdown_with(title, text, page, &mut |_| None)
+}
+
+/// [`from_markdown`], embedding each PNG or JPEG whose bytes `supply` returns for the path as
+/// the text writes it (percent-decoded). The path is the file's author's: `supply` decides what
+/// may be read.
+pub fn from_markdown_with(
+    title: &str,
+    text: &str,
+    page: (f64, f64),
+    supply: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+) -> Result<Document, CreateError> {
     if text.len() > MAX_MARKDOWN_BYTES {
         return Err(CreateError::Invalid(format!("the Markdown file is larger than {} MiB", MAX_MARKDOWN_BYTES / (1024 * 1024))));
     }
-    let flow = craft_markdown::parse(&mark_pictures(text));
+    let mut doc = Document::new_empty();
+    let mut pictures: Vec<Picture> = Vec::new();
+    // Each path asked for once, so a picture used twice is one object.
+    let mut seen: std::collections::HashMap<String, Option<usize>> = std::collections::HashMap::new();
+    let (mut bytes_left, mut pixels_left) = (MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS);
+    let mut embed = |path: &str| {
+        if let Some(&known) = seen.get(path) {
+            return known;
+        }
+        let picture = supply(path).filter(|_| pictures.len() < MAX_PICTURES && pixels_left > 0).and_then(|bytes| {
+            let png_or_jpeg = bytes.starts_with(&[0xFF, 0xD8]) || bytes.starts_with(b"\x89PNG\r\n\x1a\n");
+            bytes_left = bytes_left.checked_sub(bytes.len()).filter(|_| png_or_jpeg)?;
+            // Image decoders read untrusted bytes: a bad picture is named, not fatal.
+            let (object, size) = image_xobject(&mut doc, path, &bytes).ok()?;
+            let dict = doc.get(object);
+            let pixels = match &*dict {
+                Object::Stream(stream) => stream.dict.int(b"Width").unwrap_or(0).saturating_mul(stream.dict.int(b"Height").unwrap_or(0)),
+                _ => 0,
+            };
+            pixels_left = pixels_left.saturating_sub(pixels);
+            pictures.push(Picture { object, size });
+            Some(pictures.len() - 1)
+        });
+        seen.insert(path.to_string(), picture);
+        picture
+    };
+    // The file's own private-use characters must not pass for markers.
+    let own: String = text.chars().filter(|&c| marked(c).is_none()).collect();
+    let flow = craft_markdown::parse(&mark_pictures(&own, &mut embed));
     let mut drawn = String::new();
     drawn_text(&flow.blocks, &mut drawn);
-    let mut doc = Document::new_empty();
     let fonts = if pdfcraft_fonts::first_undrawable(&drawn).is_none() {
         Fonts { standard: FACES.iter().map(|(face, std, _)| (*face, TextFont::standard(&mut doc, *std))).collect(), inter: None }
     } else {
@@ -744,11 +937,18 @@ pub fn from_markdown(title: &str, text: &str, page: (f64, f64)) -> Result<Docume
         }
         Fonts { standard: Vec::new(), inter: Some(TextFont::inter(&mut doc)?) }
     };
-    let mut layout = Layout { fonts, size: page, sheets: Vec::new(), y: 0.0, headings: Vec::new() };
+    let mut layout = Layout { fonts, size: page, sheets: Vec::new(), y: 0.0, headings: Vec::new(), pictures };
     layout.new_page()?;
     layout.blocks(&flow.blocks)?;
 
-    let resources = layout.fonts.resources();
+    let mut resources = layout.fonts.resources();
+    if !layout.pictures.is_empty() {
+        let mut images = Dict::new();
+        for (n, picture) in layout.pictures.iter().enumerate() {
+            images.set(format!("Im{n}").into_bytes(), Object::Ref(picture.object));
+        }
+        resources.set(b"XObject".to_vec(), Object::Dict(images));
+    }
     let mut tree = Pages::of(&doc)?;
     let mut pages = Vec::new();
     for sheet in &layout.sheets {
@@ -818,7 +1018,7 @@ mod tests {
         let text = shown(&doc, &pages[0]);
         assert!(!text.contains("chart.png"), "{text}");
         assert_eq!(
-            mark_pictures("a ![x](y) `![x](y)` \\![x](y)\n```\n![x](y)\n```"),
+            mark_pictures("a ![x](y) `![x](y)` \\![x](y)\n```\n![x](y)\n```", &mut |_| Some(0)),
             "a ![Picture not included: x](y) `![x](y)` \\![x](y)\n```\n![x](y)\n```"
         );
         for said in [
@@ -843,6 +1043,33 @@ mod tests {
         let outlines = doc.get(catalog.as_dict().unwrap().reference(b"Outlines").unwrap());
         let first = doc.get(outlines.as_dict().unwrap().reference(b"First").unwrap());
         assert!(first.as_dict().unwrap().get(b"First").is_some(), "Items is under Report");
+    }
+
+    #[test]
+    fn supplied_pictures_are_embedded_once_and_fitted_to_the_page() {
+        let wide = craft_image_codecs::Image::from_u8(1000, 100, craft_image_codecs::ChannelLayout::Rgb, vec![90u8; 1000 * 100 * 3]).unwrap();
+        let png = craft_image_codecs::encode(&wide, craft_image_codecs::Format::Png, &craft_image_codecs::EncodeOptions::default()).unwrap();
+        let mut asked = Vec::new();
+        let text = "# A ![x](a%20b.png)\n\nbefore ![x](<a b.png> \"t\") after\n\n| ![x](a%20b.png) |\n|---|\n\n![gone](none.png) ![web](https://e.org/w.png) ![bad](bad.jpg)";
+        let doc = from_markdown_with("t", text, LETTER, &mut |path| {
+            asked.push(path.to_string());
+            match path {
+                "a b.png" => Some(png.clone()),
+                "bad.jpg" => Some(vec![0xFF, 0xD8, 0xFF]),
+                _ => None,
+            }
+        })
+        .unwrap();
+        assert_eq!(asked, ["a b.png", "none.png", "bad.jpg"]);
+        let page = &pages(&doc)[0];
+        let shown = shown(&doc, page);
+        assert_eq!(shown.matches("/Im0 Do").count(), 2, "{shown}");
+        assert!(shown.contains("(before)") && shown.contains("after") && shown.contains("[picture]") && !shown.contains("/Im1"), "{shown}");
+        for name in ["gone", "web", "bad"] {
+            assert!(shown.contains(&format!("Picture not included: {name}")), "{shown}");
+        }
+        // Wider than the page's text: shrunk to it, keeping its shape.
+        assert!(shown.contains("q 468.00 0 0 46.80 72.00 "), "{shown}");
     }
 
     #[test]

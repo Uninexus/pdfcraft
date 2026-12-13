@@ -1,3 +1,6 @@
+use std::io::Read as _;
+use std::path::{Component, Path};
+
 use super::{
     Arc, CombineSource, Combined, DataFormat, DocId, EditError, Hairlines, HairlinesFixed, Hidden, ImagePage, ImageResolution,
     LOW_RESOLUTION_PRINT_DPI, OptimizeReport, SaveOptions, Session, SourceKind, SplitPart, decode_text, guard, open_source, open_source_with,
@@ -14,6 +17,26 @@ const MARKS_AS_PICTURES: &str = "printer marks print with the pages as they are,
 enum Office {
     Convert,
     Refuse,
+}
+
+/// The largest picture a Markdown file brings in.
+const MAX_PICTURE_FILE: u64 = 20 * 1024 * 1024;
+
+/// The bytes of the picture `path` names inside `folder`. The path comes from the document, so
+/// only a relative one that stays in the folder (links resolved) is read.
+fn local_picture(folder: &Path, path: &str) -> Option<Vec<u8>> {
+    let relative = Path::new(path);
+    if !relative.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) {
+        return None;
+    }
+    let root = folder.canonicalize().ok()?;
+    let file = root.join(relative).canonicalize().ok()?;
+    if !file.starts_with(&root) || !file.metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_PICTURE_FILE) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(file).ok()?.take(MAX_PICTURE_FILE).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
 }
 
 /// The most bytes of PDFs one converting insert holds at once.
@@ -133,7 +156,27 @@ impl Session {
 
     /// A PDF laid out from Markdown (see [`pdfcraft_create::from_markdown`]).
     pub fn create_from_markdown(&self, title: &str, text: &str) -> Result<Arc<Vec<u8>>, EditError> {
-        self.write_new(&pdfcraft_create::from_markdown(title, text, pdfcraft_create::LETTER)?)
+        self.create_from_markdown_in(title, text, None)
+    }
+
+    /// [`Self::create_from_markdown`] for a file in `folder`: the PNG and JPEG pictures it names
+    /// by a relative path inside that folder are embedded.
+    pub fn create_from_markdown_in(&self, title: &str, text: &str, folder: Option<&Path>) -> Result<Arc<Vec<u8>>, EditError> {
+        let mut supply = |path: &str| folder.and_then(|folder| local_picture(folder, path));
+        self.write_new(&pdfcraft_create::from_markdown_with(title, text, pdfcraft_create::LETTER, &mut supply)?)
+    }
+
+    /// [`Self::convert_to_pdf`] for the file at `file`, so a Markdown file finds the pictures
+    /// beside it ([`Self::create_from_markdown_in`]).
+    pub fn convert_file_to_pdf(&self, name: &str, file: &Path, bytes: &Arc<Vec<u8>>) -> Result<(SourceKind, Arc<Vec<u8>>), EditError> {
+        if source_kind(name, bytes) != Some(SourceKind::Markdown) {
+            return self.convert_to_pdf(name, bytes);
+        }
+        let folder = file.parent().map(|p| if p.as_os_str().is_empty() { Path::new(".") } else { p });
+        let title = name.rsplit_once('.').map_or(name, |(s, _)| s);
+        let created = guard(|| self.create_from_markdown_in(title, &decode_text(bytes), folder))
+            .map_err(|_| EditError::Source(format!("{name}: the file could not be read")))?;
+        Ok((SourceKind::Markdown, created?))
     }
 
     /// [`Self::create_from_text`] for a report PdfCraft writes from documents (comment summaries,

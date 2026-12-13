@@ -6,7 +6,7 @@ use pdfcraft_cos::{Dict, Document, ObjRef, Object, PdfString, Stream, serialize}
 
 mod extract;
 mod markdown;
-pub use markdown::{MAX_MARKDOWN_BYTES, from_markdown};
+pub use markdown::{MAX_MARKDOWN_BYTES, from_markdown, from_markdown_with};
 mod text_font;
 mod upright_image;
 #[cfg(test)]
