@@ -321,3 +321,20 @@ fn documents_open_with_the_text_cursor_when_asked() {
     h.run_steps(3);
     assert!(!caret(&h, 0), "the one already open is unchanged");
 }
+
+#[test]
+fn searching_preferences_leaves_only_the_matching_settings() {
+    let mut h = harness();
+    h.state_mut().set_option(&egui::Context::default(), "dialog", "preferences").unwrap();
+    h.run_steps(6);
+    // The row itself, not the label beside it, and only while it is on the page.
+    let shown = |h: &H, name: &str| {
+        h.query_all_by(|n| !n.is_hidden() && n.role() != egui::accesskit::Role::Label && n.label().as_deref() == Some(name)).next().is_some()
+    };
+    let (units, caret) = ("Units", "Turn on the keyboard text cursor when a document opens");
+    assert!(shown(&h, units) && shown(&h, caret), "both settings show before a search");
+    type_into(&mut h, "Search settings", "keyboard text cursor");
+    assert!(shown(&h, caret) && !shown(&h, units), "only the match stays");
+    type_into(&mut h, "Search settings", "units");
+    assert!(shown(&h, units) && !shown(&h, caret), "a new search replaces the old one");
+}

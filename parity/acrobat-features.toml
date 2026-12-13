@@ -10697,11 +10697,11 @@ title = "Preferences: search"
 area = "N"
 tier = "P2"
 milestone = "M14"
-status = "planned"
+status = "shipped"
 commands = []
 tools = []
-evidence = []
-notes = ""
+evidence = ["crates/ui-egui/tests/it/preferences.rs::searching_preferences_leaves_only_the_matching_settings"]
+notes = "The search field at the top of Preferences (from the shared preferences window) filters settings as you type. Automation (control channel): open with ui.command app.preferences, then ui.type into Search settings"
 
 [[feature]]
 id = "misc.prefs-signatures"
