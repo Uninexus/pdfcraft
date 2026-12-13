@@ -359,6 +359,8 @@ impl PdfCraftApp {
             toolbar_tools_open: true,
             keyboard_last: false,
             pan_zoom_keys: Vec::new(),
+            pan_zoom_turn: None,
+            pan_zoom_turned: false,
             focus_before_dialog: None,
             dialog_return: None,
             panel_focus: None,
