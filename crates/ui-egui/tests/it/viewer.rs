@@ -1711,6 +1711,78 @@ fn all_open_documents_can_require_all_of_the_words() {
 }
 
 #[test]
+fn advanced_search_reads_boolean_queries_and_other_word_forms() {
+    let mut h = harness();
+    let i = h.state().active.unwrap();
+    assert!(h.execute("edit.advanced_search"));
+    h.run_steps(2);
+    let count = |h: &mut egui_kittest::Harness<'static, PdfCraftApp>, query: &str| {
+        h.state_mut().views[i].find.as_mut().unwrap().query = query.into();
+        h.run_steps(5);
+        h.state().views[i].find.as_ref().unwrap().matches.len()
+    };
+    // Each of the shown document's two pages says "pages" once; waiting for both reads it to the end.
+    h.state_mut().views[i].find.as_mut().unwrap().query = "pages".into();
+    assert!(crate::support::step_until(&mut h, |h| h.state().views[i].find.as_ref().unwrap().matches.len() == 2), "searched");
+    let pages = count(&mut h, "pages");
+    h.get_by_label("Boolean query (AND, OR, NOT)").click();
+    h.run_steps(2);
+    assert_eq!(count(&mut h, "pages AND zyzzyva"), 0, "one term is nowhere in the document");
+    assert_eq!(count(&mut h, "pages AND NOT zyzzyva"), pages);
+    assert_eq!(count(&mut h, "pages NOT pages"), 0);
+    // A query that can't be read says why.
+    assert_eq!(count(&mut h, "pages AND"), 0);
+    assert!(h.query_by_label("AND, OR and NOT each need words to work on").is_some());
+    h.get_by_label("Boolean query (AND, OR, NOT)").click();
+    h.run_steps(2);
+    let plain = count(&mut h, "page");
+    let exact = {
+        h.get_by_label("Whole words only").click();
+        h.run_steps(2);
+        count(&mut h, "page")
+    };
+    h.get_by_label("Other forms of English words").click();
+    h.run_steps(2);
+    let stemmed = count(&mut h, "page");
+    assert!(stemmed > exact && stemmed <= plain, "{exact} exact, {stemmed} stemmed, {plain} inside words");
+    // The find bar has neither choice and drops both.
+    h.state_mut().choose_right_panel(None);
+    h.run_steps(3);
+    let find = h.state().views[i].find.as_ref().unwrap();
+    assert!(!find.stemming && !find.boolean);
+}
+
+#[test]
+fn all_open_documents_can_keep_only_words_near_each_other() {
+    let mut h = harness();
+    assert!(h.execute("edit.advanced_search"));
+    h.run_steps(2);
+    h.get_by_label("Search all open documents").click();
+    h.run_steps(2);
+    h.get_by_label("Match all of the words").click();
+    h.run_steps(2);
+    let i = h.state().active.unwrap();
+    let listed = |h: &mut egui_kittest::Harness<'static, PdfCraftApp>| {
+        h.run_steps(3);
+        assert!(crate::support::step_until(h, |h| h.state().open_docs_search.done()), "searched");
+        h.state().open_docs_search.found()
+    };
+    // Every page says "Page N pages PAGE": the two capitalisations stand three words apart.
+    h.get_by_label("Case-sensitive").click();
+    h.run_steps(2);
+    h.state_mut().views[i].find.as_mut().unwrap().query = "Page PAGE".into();
+    let anywhere = listed(&mut h);
+    assert!(anywhere > 0);
+    h.get_by_label("Only words near each other").click();
+    h.run_steps(2);
+    assert_eq!(listed(&mut h), anywhere, "within the ten words offered first");
+    h.state_mut().views[i].find.as_mut().unwrap().distance = 2;
+    assert_eq!(listed(&mut h), 0);
+    h.state_mut().views[i].find.as_mut().unwrap().distance = 3;
+    assert_eq!(listed(&mut h), anywhere);
+}
+
+#[test]
 fn optimizer_audits_space_usage() {
     let mut h = harness();
     assert!(h.execute("optimize.advanced"));

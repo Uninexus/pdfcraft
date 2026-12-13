@@ -1,8 +1,8 @@
 //! Search the text of every PDF in a folder (Edit > Advanced search, scope Folder).
 //!
 //! One walk, one matcher: each page's text is extracted by the renderer and searched with
-//! [`PageText::find_opts_limited`], the same matcher the find bar, Advanced search and the
-//! `text_find` tool use, so case-sensitive and whole-word searches agree with them. A file that
+//! [`Query`], the same matcher the find bar, Advanced search and the
+//! `text_find` tool use, so their options agree. A file that
 //! cannot be read is reported as skipped and never stops the search. Folders are never followed
 //! through links. With [`Options::comments`] or [`Options::bookmarks`], a file's matching comments and bookmark
 //! titles follow its page matches.
@@ -11,7 +11,10 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use pdfcraft_render::{DocInfo, OpenError, OutlineItem, PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind, inspect};
+use pdfcraft_render::{
+    DocInfo, OpenError, OutlineItem, PageRenderer, PageText, Query, QueryError, QueryMode, QueryRules, RenderConfig, RenderRequest, RequestKind,
+    inspect,
+};
 
 /// Most PDFs one search reads (the first ones, in path order); the rest are counted as `files_found`.
 pub const MAX_FILES: usize = 2000;
@@ -62,6 +65,12 @@ pub struct Options {
     /// List a file only when it holds every word of the query (in its pages, or in the comments
     /// and bookmarks searched); the matches of each word are listed, as with `any_word`.
     pub all_words: bool,
+    /// Read the query as words joined by `AND`, `OR` and `NOT` ([`QueryMode::Boolean`]).
+    pub boolean: bool,
+    /// Also match the other forms of English words.
+    pub stemming: bool,
+    /// With `all_words`: the words must stand within this many words of each other.
+    pub proximity: Option<usize>,
     /// Search comments too.
     pub comments: bool,
     /// Search bookmark titles too.
@@ -92,6 +101,9 @@ impl Options {
             whole_words: false,
             any_word: false,
             all_words: false,
+            boolean: false,
+            stemming: false,
+            proximity: None,
             comments: false,
             bookmarks: false,
             recursive: false,
@@ -103,6 +115,29 @@ impl Options {
             #[cfg(test)]
             fail_page: None,
         }
+    }
+}
+
+impl Options {
+    /// The query these options ask for, ready to run.
+    pub fn compile(&self) -> Result<Query, QueryError> {
+        let mode = if self.boolean {
+            QueryMode::Boolean
+        } else if self.all_words {
+            QueryMode::AllWords
+        } else if self.any_word {
+            QueryMode::AnyWord
+        } else {
+            QueryMode::Phrase
+        };
+        let rules = QueryRules {
+            mode,
+            case_sensitive: self.case_sensitive,
+            whole_words: self.whole_words,
+            stemming: self.stemming,
+            proximity: self.proximity,
+        };
+        Query::new(&self.query, rules)
     }
 }
 
@@ -250,6 +285,7 @@ pub fn search_folder(folder: &Path, options: &Options, cancel: &dyn Fn() -> bool
     if options.query.trim().is_empty() {
         return Err("the search text must not be blank".into());
     }
+    let query = options.compile().map_err(|e| e.english().to_string())?;
     let listing = list_pdfs(folder, options, cancel)?;
     let max_files = options.max_files.clamp(1, MAX_FILES);
     let limit = options.max_results.clamp(1, MAX_RESULTS);
@@ -281,7 +317,7 @@ pub fn search_folder(folder: &Path, options: &Options, cancel: &dyn Fn() -> bool
         }
         let remaining = limit.saturating_sub(summary.match_count);
         let budget = options.max_total_bytes.saturating_sub(bytes_read);
-        let done = match crate::guard(|| search_file(&root, &path, options, remaining, budget, cancel)) {
+        let done = match crate::guard(|| search_file(&root, &path, options, &query, remaining, budget, cancel)) {
             Ok(done) => done,
             Err(panic) => Err(Fail::Skip(SkipReason::Failed(panic))),
         };
@@ -409,7 +445,15 @@ struct Searched {
     bytes: u64,
 }
 
-fn search_file(root: &Path, path: &Path, options: &Options, allowance: usize, budget: u64, cancel: &dyn Fn() -> bool) -> Result<Searched, Fail> {
+fn search_file(
+    root: &Path,
+    path: &Path,
+    options: &Options,
+    query: &Query,
+    allowance: usize,
+    budget: u64,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Searched, Fail> {
     let bytes = read_capped(root, path, options.max_file_bytes, budget)?;
     let len = bytes.len() as u64;
     let bytes = Arc::new(bytes);
@@ -424,9 +468,8 @@ fn search_file(root: &Path, path: &Path, options: &Options, allowance: usize, bu
         }));
     }
     let mut out = Searched { pages, pages_failed: 0, pages_truncated: 0, matches: Vec::new(), more: false, cancelled: false, bytes: len };
-    // "All of the words": the ones this file has not shown yet.
-    let mut missing = if options.all_words { pdfcraft_render::text::query_words(&options.query) } else { Vec::new() };
-    let each_word = options.any_word || options.all_words;
+    // The query's terms this file has shown so far.
+    let mut seen = 0u64;
     for page in 0..pages {
         if cancel() {
             out.cancelled = true;
@@ -442,54 +485,47 @@ fn search_file(root: &Path, path: &Path, options: &Options, allowance: usize, bu
             continue;
         };
         out.pages_truncated += usize::from(text.truncated);
-        missing.retain(|word| text.find_opts_limited(word, options.case_sensitive, options.whole_words, 1).is_empty());
-        if !out.more {
-            // One past the allowance proves that more exist.
-            let room = allowance.saturating_sub(out.matches.len());
-            let found = text.find_words(&options.query, options.case_sensitive, options.whole_words, each_word, room.saturating_add(1));
-            for (k, range) in found.into_iter().enumerate() {
-                if k >= room {
-                    out.more = true;
-                    break;
-                }
-                out.matches.push(snippet(&text, page, range));
+        // One past the allowance proves that more exist; after that, pages only say which words they hold.
+        let room = allowance.saturating_sub(out.matches.len());
+        let hits = query.find_in_page(&text, if out.more { 0 } else { room.saturating_add(1) });
+        seen |= hits.found;
+        for (k, range) in hits.ranges.into_iter().enumerate() {
+            if k >= room {
+                out.more = true;
+                break;
             }
+            out.matches.push(snippet(&text, page, range));
         }
-        // Past the allowance, pages are read on only until every word has turned up.
-        if out.more && missing.is_empty() {
+        // Past the allowance, pages are read on only until the file's verdict can't change.
+        if out.more && query.settled(seen) {
             return Ok(out);
         }
     }
     if (options.comments || options.bookmarks) && !out.cancelled {
         // The pages were read, so the document opens; one that does not has nothing more to list.
         if let Ok(info) = inspect(bytes, None) {
-            for found in listed(&info, options) {
+            let (listed, found) = listed(&info, options, query);
+            seen |= found;
+            for found in listed {
                 if out.matches.len() >= allowance {
                     out.more = true;
                     break;
                 }
                 out.matches.push(found);
             }
-            missing.retain(|word| {
-                let one = Options { query: (*word).to_string(), any_word: false, all_words: false, ..options.clone() };
-                listed(&info, &one).is_empty()
-            });
         }
     }
-    if !missing.is_empty() {
+    if !query.accepts(seen) {
         out.matches.clear();
         out.more = false;
     }
     Ok(out)
 }
 
-/// The comments, then the bookmarks, of one document that hold the query, as the options ask. A comment is matched
-/// with its replies (not its status changes) as one thread, and listed once.
-fn listed(info: &DocInfo, options: &Options) -> Vec<Match> {
-    let terms = if options.any_word || options.all_words { pdfcraft_render::text::query_words(&options.query) } else { vec![options.query.as_str()] };
-    let holds = |text: &str| {
-        terms.iter().any(|term| !pdfcraft_render::text::find_in_text(text, term, options.case_sensitive, options.whole_words, 1).is_empty())
-    };
+/// The comments, then the bookmarks, of one document that hold the query, as the options ask, and which of the query's
+/// terms they hold. A comment is matched with its replies (not its status changes) as one thread, and listed once.
+fn listed(info: &DocInfo, options: &Options, query: &Query) -> (Vec<Match>, u64) {
+    let mut seen = 0u64;
     let shown = |text: &str| {
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut short: String = flat.chars().take(SHOWN_CHARS).collect();
@@ -512,22 +548,36 @@ fn listed(info: &DocInfo, options: &Options) -> Vec<Match> {
             }
         }
         for a in info.annotations.iter().filter(|a| a.is_comment() && !a.is_group_member()) {
-            if let Some(thread) = threads.get(&(a.page, a.index)).filter(|t| holds(t)) {
+            let Some(thread) = threads.get(&(a.page, a.index)) else { continue };
+            let hits = query.find_in_text(thread, 1);
+            seen |= hits.found;
+            if let Some(first) = hits.ranges.first() {
                 // A match across two lines has no single line to show: the thread's first stands for it.
-                let line = thread.lines().find(|line| holds(line)).or_else(|| thread.lines().next());
+                let line = thread.lines().find(|line| !query.find_in_text(line, 1).ranges.is_empty()).or_else(|| {
+                    thread.get(..first.start).map(|before| before.lines().count().saturating_sub(1)).and_then(|at| thread.lines().nth(at))
+                });
                 found.push(entry(Found::Comment, a.page, line.unwrap_or_default()));
             }
         }
         found.sort_by_key(|m| m.page);
     }
     if options.bookmarks {
-        bookmarks(&info.outline, 0, &holds, &mut |page, title| found.push(entry(Found::Bookmark, page, title)));
+        bookmarks(
+            &info.outline,
+            0,
+            &mut |title| {
+                let hits = query.find_in_text(title, 1);
+                seen |= hits.found;
+                !hits.ranges.is_empty()
+            },
+            &mut |page, title| found.push(entry(Found::Bookmark, page, title)),
+        );
     }
-    found
+    (found, seen)
 }
 
 /// Every bookmark that goes to a page of this document and whose title `holds`, in outline order.
-fn bookmarks(items: &[OutlineItem], depth: usize, holds: &dyn Fn(&str) -> bool, found: &mut dyn FnMut(usize, &str)) {
+fn bookmarks(items: &[OutlineItem], depth: usize, holds: &mut dyn FnMut(&str) -> bool, found: &mut dyn FnMut(usize, &str)) {
     if depth >= MAX_BOOKMARK_DEPTH {
         return;
     }
@@ -716,6 +766,28 @@ mod tests {
         assert_eq!(found("needle absent", 500), (0, 0, false));
         // The cap cuts the list, not the test for the other words.
         assert_eq!(found("needle haystack", 1), (1, 1, true));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn boolean_stemmed_and_near_queries_choose_the_files() {
+        let d = folder("advanced");
+        std::fs::write(d.join("b.pdf"), pdf("needles lost far away from any stack of hay")).unwrap();
+        let found = |options: Options| {
+            let report = search_folder_report(&d, &options, &|| false).unwrap();
+            (report.files.len(), report.summary.match_count)
+        };
+        let boolean = |query: &str| Options { boolean: true, ..Options::new(query) };
+        assert_eq!(found(boolean("needle NOT haystack")), (1, 1));
+        // An excluded word past the result cap still excludes its file.
+        assert_eq!(found(Options { max_results: 1, ..boolean("needle NOT haystack") }), (1, 1));
+        assert_eq!(found(boolean("haystack OR stack")), (3, 3));
+        assert_eq!(found(Options { whole_words: true, ..Options::new("needle") }), (2, 2));
+        assert_eq!(found(Options { whole_words: true, stemming: true, ..Options::new("needle") }), (3, 3));
+        let near = |distance| Options { all_words: true, proximity: Some(distance), ..Options::new("needle hay") };
+        assert_eq!(found(near(3)).0, 2, "three words apart in a.pdf and c.pdf, eight in b.pdf");
+        assert_eq!(found(near(20)).0, 3);
+        assert!(search_folder_report(&d, &boolean("needle AND"), &|| false).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 

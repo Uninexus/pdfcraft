@@ -166,6 +166,8 @@ impl PdfCraftApp {
         let (case_sensitive, whole_words) = (find.options.match_case, find.options.whole_word);
         let (comments, bookmarks) = (find.include_comments, find.include_bookmarks);
         let (any_word, all_words) = (find.any_word, find.all_words);
+        let (boolean, stemming) = (find.boolean, find.stemming);
+        let proximity = (find.near && find.all_words).then_some(find.distance);
         // A result nobody took (an earlier search that was dropped) is not this search's.
         while self.folder_search_jobs.try_recv().is_some() {}
         self.folder_search.clear();
@@ -175,6 +177,9 @@ impl PdfCraftApp {
             whole_words,
             any_word,
             all_words,
+            boolean,
+            stemming,
+            proximity,
             comments,
             bookmarks,
             recursive,

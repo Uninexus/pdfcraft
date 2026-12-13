@@ -264,3 +264,49 @@ fn bookmarks_are_listed_when_asked() {
     assert_eq!(with["files"][0]["matches"][0]["page"], 1);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// The options `text_find` and `text_find_folder` share: Boolean queries, other word forms, nearness.
+#[test]
+fn boolean_stemmed_and_near_searches_work_in_one_file_and_in_a_folder() {
+    let dir = folder("advanced");
+    let mut a = Automation::new().with_root(&dir).unwrap();
+    let r = ok(&mut a, json!({ "folder": ".", "query": "invoice NOT quarterly", "boolean": true }));
+    assert_eq!(names(&r, "files"), ["b.PDF"], "{r}");
+    let r = ok(&mut a, json!({ "folder": ".", "query": "invoice due", "all_words": true, "proximity": 1 }));
+    assert_eq!(r["count"], 0, "\"invoice is due\": two words apart: {r}");
+    let r = ok(&mut a, json!({ "folder": ".", "query": "invoice due", "all_words": true, "proximity": 2 }));
+    assert_eq!(names(&r, "files"), ["a.pdf"], "{r}");
+    let wrong = [
+        json!({ "query": "invoice AND", "boolean": true }),
+        json!({ "query": "invoice", "boolean": true, "any_word": true }),
+        json!({ "query": "invoice due", "proximity": 3 }),
+        json!({ "query": "invoice due", "all_words": true, "proximity": 0 }),
+    ];
+    for mut args in wrong.clone() {
+        args["folder"] = json!(".");
+        err(&mut a, args);
+    }
+
+    let doc = a.call("doc_open", &json!({ "path": dir.join("b.PDF") })).unwrap();
+    let Content::Json(doc) = &doc[0] else { panic!("expected JSON") };
+    let doc = doc["doc"].clone();
+    let mut count = |args: Value| {
+        let mut args = args;
+        args["doc"] = doc.clone();
+        match a.call("text_find", &args).map(|mut c| c.remove(0)) {
+            Ok(Content::Json(v)) => v["count"].as_u64(),
+            _ => None,
+        }
+    };
+    // The document says "Invoice number 42", "Nothing here" and "Another Invoice", one line a page.
+    assert_eq!(count(json!({ "query": "invoice AND here", "boolean": true })), Some(3), "found on different pages");
+    assert_eq!(count(json!({ "query": "invoice NOT here", "boolean": true })), Some(0), "an excluded word on any page");
+    assert_eq!(count(json!({ "query": "invoice zyzzyva", "all_words": true })), Some(0));
+    assert_eq!(count(json!({ "query": "invoice zyzzyva", "any_word": true })), Some(2));
+    assert_eq!(count(json!({ "query": "invoices", "stemming": true })), Some(2));
+    assert_eq!(count(json!({ "query": "invoice", "case_sensitive": true })), Some(0));
+    assert_eq!(count(json!({ "query": "invoice number", "all_words": true, "proximity": 1 })), Some(2), "page 1's two words only");
+    for args in wrong {
+        assert_eq!(count(args.clone()), None, "{args}");
+    }
+}

@@ -10,10 +10,9 @@ use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::Text;
 use craft::ui::layout_components::Row;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use pdfcraft_render::text::TextQuery;
-use pdfcraft_render::{DestView, OutlineItem};
+use pdfcraft_render::{DestView, OutlineItem, Query, QueryError, QueryMode, QueryRules};
 
 use super::{DocView, Rect, ViewAction};
 
@@ -27,6 +26,8 @@ const BOOKMARK_PAGE_BASE: usize = COMMENT_PAGE_BASE + usize::MAX / 4;
 /// The most bookmarks one search lists, and the deepest it reads.
 const MAX_BOOKMARK_HITS: usize = 2000;
 const MAX_BOOKMARK_DEPTH: usize = 256;
+/// "Only words near each other" starts at this many words apart.
+pub(crate) const NEAR_WORDS: usize = 10;
 /// The most characters of a found bookmark's title or comment's line shown.
 const SHOWN_CHARS: usize = 80;
 
@@ -88,6 +89,21 @@ pub struct Find {
     pub any_word: bool,
     /// The panel's "Match all of the words": open documents and folders only.
     pub all_words: bool,
+    /// The panel's "Boolean query": words joined by `AND`, `OR` and `NOT`. The find bar drops it.
+    pub boolean: bool,
+    /// The panel's "Other forms of English words". The find bar drops it.
+    pub stemming: bool,
+    /// The panel's "Only words near each other", for "all of the words" in open documents and folders.
+    pub near: bool,
+    /// How many words apart they may stand.
+    pub distance: usize,
+    /// The query's terms found on each page, in the comments and in the bookmarks, for a Boolean query's
+    /// verdict on the whole document.
+    page_seen: BTreeMap<usize, u64>,
+    comment_seen: u64,
+    bookmark_seen: u64,
+    /// Whether the matches are listed: a Boolean query lists none until the document satisfies it.
+    holds: bool,
     /// Find and replace (in Edit text mode): the Replace row shows, with what replaces a match.
     pub replacing: bool,
     pub replacement: String,
@@ -115,7 +131,43 @@ impl Find {
             Find { seen: choices, include_comments: choices.include_comments, include_bookmarks: choices.include_bookmarks, ..Default::default() };
         find.options.match_case = choices.match_case;
         find.options.whole_word = choices.whole_word;
+        find.distance = NEAR_WORDS;
         find
+    }
+
+    /// The query for the active document's pages, comments and bookmarks. ("All of the words" and
+    /// nearness are about several documents, so they do not apply here.)
+    fn query_for(&self, text: &str) -> Result<Query, QueryError> {
+        let mode = if self.boolean {
+            QueryMode::Boolean
+        } else if self.any_word {
+            QueryMode::AnyWord
+        } else {
+            QueryMode::Phrase
+        };
+        let rules = QueryRules {
+            mode,
+            case_sensitive: self.options.match_case,
+            whole_words: self.options.whole_word,
+            stemming: self.stemming,
+            proximity: None,
+        };
+        Query::new(text, rules)
+    }
+
+    /// Why the Boolean query in the field can't be run.
+    pub(crate) fn query_error(&self) -> Option<QueryError> {
+        (self.boolean && !self.query.trim().is_empty()).then(|| self.query_for(&self.query).err()).flatten()
+    }
+
+    /// Whether the document, as far as it has been read, satisfies a Boolean query. Other searches
+    /// list what they find as they find it.
+    fn verdict(&self, query: &Query, all_read: bool) -> bool {
+        if !self.boolean {
+            return true;
+        }
+        let seen = self.page_seen.values().fold(self.comment_seen | self.bookmark_seen, |all, page| all | page);
+        query.accepts(seen) && (all_read || !query.excludes())
     }
 
     /// The choices as they stand, when they changed since the last call.
@@ -198,15 +250,28 @@ impl DocView {
         f.matches = FindMatches::new(from);
         // The new matches hold no comments or bookmarks: the next sync adds them again.
         f.forget_listed_hits();
+        f.page_seen.clear();
+        (f.comment_seen, f.bookmark_seen, f.holds) = (0, 0, false);
         if f.case_query.trim().is_empty() {
             return;
         }
+        let Ok(query) = f.query_for(&f.case_query) else { return };
         let mut pages: Vec<usize> = self.session.texts.keys().copied().collect();
         pages.sort();
-        let mut reveal = false;
+        let mut found = Vec::new();
         for &p in &pages {
             if let Some(text) = self.session.texts.get(&p) {
-                reveal |= f.matches.set_page(p, text.find_words(&f.case_query, f.options.match_case, f.options.whole_word, f.any_word, usize::MAX));
+                let hits = query.find_in_page(text, usize::MAX);
+                f.page_seen.insert(p, hits.found);
+                found.push((p, hits.ranges));
+            }
+        }
+        let all_read = self.session.texts.len() + self.session.text_failed.len() >= self.page_sizes.len();
+        f.holds = f.verdict(&query, all_read);
+        let mut reveal = false;
+        if f.holds {
+            for (p, ranges) in found {
+                reveal |= f.matches.set_page(p, ranges);
             }
         }
         let target = f.matches.current_match().map(|m| m.page).filter(|_| reveal);
@@ -220,10 +285,54 @@ impl DocView {
         if f.case_query.trim().is_empty() {
             return;
         }
-        let reveal = f.matches.set_page(page, text.find_words(&f.case_query, f.options.match_case, f.options.whole_word, f.any_word, usize::MAX));
+        let Ok(query) = f.query_for(&f.case_query) else { return };
+        let hits = query.find_in_page(text, usize::MAX);
+        f.page_seen.insert(page, hits.found);
+        let held = f.holds;
+        let all_read = self.session.texts.len() + self.session.text_failed.len() >= self.page_sizes.len();
+        f.holds = f.verdict(&query, all_read);
+        let mut reveal = f.holds == held && f.holds && f.matches.set_page(page, hits.ranges);
+        if f.holds != held {
+            reveal = self.place_matches(&query);
+        }
+        let Some(f) = self.find.as_mut() else { return };
         let target = f.matches.current_match().map(|m| m.page).filter(|_| reveal);
         if let Some(p) = target {
             self.flash_match(p);
+        }
+    }
+
+    /// Lists the page matches again, or none, after the document's verdict on a Boolean query changed.
+    fn place_matches(&mut self, query: &Query) -> bool {
+        let Some(f) = self.find.as_mut() else { return false };
+        let mut pages: Vec<usize> = self.session.texts.keys().copied().collect();
+        pages.sort();
+        let mut reveal = false;
+        for p in pages {
+            if let Some(text) = self.session.texts.get(&p) {
+                let ranges = if f.holds { query.find_in_page(text, usize::MAX).ranges } else { Vec::new() };
+                reveal |= f.matches.set_page(p, ranges);
+            }
+        }
+        reveal
+    }
+
+    /// Takes up a verdict that the comments, the bookmarks or the last unreadable page changed.
+    fn settle_find(&mut self) {
+        let all_read = self.session.texts.len() + self.session.text_failed.len() >= self.page_sizes.len();
+        let Some(f) = self.find.as_mut() else { return };
+        if !f.boolean || f.case_query.trim().is_empty() {
+            return;
+        }
+        let Ok(query) = f.query_for(&f.case_query) else { return };
+        let holds = f.verdict(&query, all_read);
+        if holds != f.holds {
+            f.holds = holds;
+            if self.place_matches(&query)
+                && let Some(p) = self.find.as_ref().and_then(|f| f.matches.current_match()).map(|m| m.page)
+            {
+                self.flash_match(p);
+            }
         }
     }
 
@@ -233,7 +342,12 @@ impl DocView {
         let Some(f) = self.find.as_mut() else { return };
         // The Search panel lists them also in Edit text mode, where only the find bar (with Replace) leaves them out.
         let on = f.include_comments && (f.in_panel || !editing) && !f.case_query.trim().is_empty();
-        let hits = if on { find_comment_hits(doc, &f.case_query, &f.options, f.any_word) } else { Vec::new() };
+        let query = on.then(|| f.query_for(&f.case_query).ok()).flatten();
+        let (hits, seen) = query.map(|query| find_comment_hits(doc, &query)).unwrap_or_default();
+        f.comment_seen = seen;
+        self.settle_find();
+        let Some(f) = self.find.as_mut() else { return };
+        let hits = if f.boolean && !f.holds { Vec::new() } else { hits };
         if hits == f.comment_hits {
             return;
         }
@@ -250,7 +364,12 @@ impl DocView {
     pub(super) fn sync_find_bookmarks(&mut self, doc: &pdfcraft_engine::Document, editing: bool) {
         let Some(f) = self.find.as_mut() else { return };
         let on = f.include_bookmarks && (f.in_panel || !editing) && !f.case_query.trim().is_empty();
-        let hits = if on { find_bookmark_hits(&doc.info.outline, &f.case_query, &f.options, f.any_word) } else { Vec::new() };
+        let query = on.then(|| f.query_for(&f.case_query).ok()).flatten();
+        let (hits, seen) = query.map(|query| find_bookmark_hits(&doc.info.outline, &query)).unwrap_or_default();
+        f.bookmark_seen = seen;
+        self.settle_find();
+        let Some(f) = self.find.as_mut() else { return };
+        let hits = if f.boolean && !f.holds { Vec::new() } else { hits };
         if hits == f.bookmark_hits {
             return;
         }
@@ -377,26 +496,13 @@ impl DocView {
     }
 }
 
-/// The matcher for comments and bookmark titles: page search's rules ([`TextQuery`]), so match case and whole words
-/// apply and a phrase of any length is searched for whole. The craft-libs `FindPattern` is not used: it refuses a long
-/// phrase and reads `^` as a code, which page search does not.
-fn listed_query(query: &str, options: &FindOptions, any_word: bool) -> Vec<TextQuery> {
-    let terms = if any_word { pdfcraft_render::text::query_words(query) } else { vec![query] };
-    terms.into_iter().map(|term| TextQuery::new(term, options.match_case, options.whole_word)).collect()
-}
-
-/// Whether `text` holds any of `queries`.
-fn holds(queries: &[TextQuery], text: &str) -> bool {
-    queries.iter().any(|query| !query.find_in(text, 1).is_empty())
-}
-
-/// The comments whose text, or a reply's, holds `query` under the find `options` ([`listed_query`]), in page order.
-/// Nothing while comments are hidden; a comment of a hidden type is skipped.
-fn find_comment_hits(doc: &pdfcraft_engine::Document, query: &str, options: &FindOptions, any_word: bool) -> Vec<CommentHit> {
+/// The comments whose text, or a reply's, holds `query` (matched as page text is), in page order, and which of the
+/// query's terms the comments hold. Nothing while comments are hidden; a comment of a hidden type is skipped.
+fn find_comment_hits(doc: &pdfcraft_engine::Document, query: &Query) -> (Vec<CommentHit>, u64) {
+    let mut seen = 0u64;
     if doc.comments_hidden() {
-        return Vec::new();
+        return (Vec::new(), seen);
     }
-    let pattern = listed_query(query, options, any_word);
     let info = &doc.info;
     let hidden = doc.hidden_comment_types();
     // Each thread's text: the comment's and its replies' (not status changes).
@@ -418,18 +524,21 @@ fn find_comment_hits(doc: &pdfcraft_engine::Document, query: &str, options: &Fin
         .filter(|a| a.is_comment() && !a.is_group_member() && !hidden.contains(&a.subtype))
         .filter_map(|a| {
             let text = texts.get(&(a.page, a.index))?;
-            if !holds(&pattern, text) {
-                return None;
-            }
-            // A match across two lines has no single line to show: the thread's first stands for it.
-            let line = text.lines().find(|line| holds(&pattern, line)).or_else(|| text.lines().next());
+            let found = query.find_in_text(text, 1);
+            seen |= found.found;
+            let first = found.ranges.first()?;
+            // A match across two lines has no single line to show: the line it starts on stands for it.
+            let line = text
+                .lines()
+                .find(|line| !query.find_in_text(line, 1).ranges.is_empty())
+                .or_else(|| text.get(..first.start).and_then(|before| text.lines().nth(before.matches('\n').count())));
             let rect = a.shown_rect(info.pages.get(a.page).map_or(0, |p| p.rotation));
             Some(CommentHit { key: (a.page, a.index), rect, excerpt: shortened(line.unwrap_or_default()) })
         })
         .collect();
     hits.sort_by_key(|h| h.key);
     hits.truncate(MAX_COMMENT_HITS);
-    hits
+    (hits, seen)
 }
 
 /// `text` as one line the bar or the panel can show.
@@ -441,10 +550,10 @@ fn shortened(text: &str) -> String {
     shown
 }
 
-/// The bookmarks whose title holds `query` under the find `options`, in outline order. A bookmark that goes to no
-/// page of this document (a web address, another file) is left out: finding it must not run it.
-fn find_bookmark_hits(outline: &[OutlineItem], query: &str, options: &FindOptions, any_word: bool) -> Vec<BookmarkHit> {
-    fn walk(items: &[OutlineItem], depth: usize, pattern: &[TextQuery], out: &mut Vec<BookmarkHit>) {
+/// The bookmarks whose title holds `query`, in outline order, and which of the query's terms the titles hold. A
+/// bookmark that goes to no page of this document (a web address, another file) is left out: finding it must not run it.
+fn find_bookmark_hits(outline: &[OutlineItem], query: &Query) -> (Vec<BookmarkHit>, u64) {
+    fn walk(items: &[OutlineItem], depth: usize, query: &Query, out: &mut Vec<BookmarkHit>, seen: &mut u64) {
         if depth >= MAX_BOOKMARK_DEPTH {
             return;
         }
@@ -452,42 +561,45 @@ fn find_bookmark_hits(outline: &[OutlineItem], query: &str, options: &FindOption
             if out.len() >= MAX_BOOKMARK_HITS {
                 return;
             }
-            if let Some(page) = item.page
-                && holds(pattern, &item.title)
-            {
-                out.push(BookmarkHit { title: item.title.clone(), page, view: item.view });
+            if let Some(page) = item.page {
+                let found = query.find_in_text(&item.title, 1);
+                *seen |= found.found;
+                if !found.ranges.is_empty() {
+                    out.push(BookmarkHit { title: item.title.clone(), page, view: item.view });
+                }
             }
-            walk(&item.children, depth + 1, pattern, out);
+            walk(&item.children, depth + 1, query, out, seen);
         }
     }
-    let mut hits = Vec::new();
-    walk(outline, 0, &listed_query(query, options, any_word), &mut hits);
-    hits
+    let (mut hits, mut seen) = (Vec::new(), 0);
+    walk(outline, 0, query, &mut hits, &mut seen);
+    (hits, seen)
 }
 
 /// The comments and bookmarks of `doc` that hold `query`, for a list of results: where each is and what it says,
-/// labelled as the Search panel labels them.
+/// labelled as the Search panel labels them; and which of the query's terms they hold.
 pub(crate) fn listed_matches(
     doc: &pdfcraft_engine::Document,
-    query: &str,
-    options: &FindOptions,
-    any_word: bool,
+    query: &Query,
     comments: bool,
     bookmarks: bool,
-) -> Vec<pdfcraft_engine::folder_search::Match> {
+) -> (Vec<pdfcraft_engine::folder_search::Match>, u64) {
     let listed = |page, kind: &str, text| {
         let from = pdfcraft_engine::folder_search::Found::Page;
         pdfcraft_engine::folder_search::Match { from, page, before: format!("{kind}:"), text, after: String::new() }
     };
-    let mut found = Vec::new();
+    let (mut found, mut seen) = (Vec::new(), 0);
     if comments {
-        found.extend(find_comment_hits(doc, query, options, any_word).into_iter().map(|hit| listed(hit.key.0, tl!("Comment"), hit.excerpt)));
+        let (hits, terms) = find_comment_hits(doc, query);
+        seen |= terms;
+        found.extend(hits.into_iter().map(|hit| listed(hit.key.0, tl!("Comment"), hit.excerpt)));
     }
     if bookmarks {
-        let hits = find_bookmark_hits(&doc.info.outline, query, options, any_word);
+        let (hits, terms) = find_bookmark_hits(&doc.info.outline, query);
+        seen |= terms;
         found.extend(hits.into_iter().map(|hit| listed(hit.page, tl!("Bookmark"), shortened(&hit.title))));
     }
-    found
+    (found, seen)
 }
 
 /// The find bar at the page view's top edge, end-aligned. In Edit text mode (`editing`) it offers a
@@ -496,7 +608,10 @@ pub(crate) fn listed_matches(
 pub(super) fn find_bar(view: &mut DocView, doc: &pdfcraft_engine::Document, area: Rect, editing: bool, ui: &mut egui::Ui) {
     let pages = doc.info.pages.len();
     // The search is back in the bar, which only searches for the phrase.
-    if view.find.as_mut().is_some_and(|f| !f.in_panel && std::mem::take(&mut f.any_word)) {
+    if view.find.as_mut().is_some_and(|f| !f.in_panel && (f.any_word || f.boolean || f.stemming)) {
+        if let Some(f) = view.find.as_mut() {
+            (f.any_word, f.boolean, f.stemming) = (false, false, false);
+        }
         view.rerun_find();
     }
     view.sync_find_comments(doc, editing);
