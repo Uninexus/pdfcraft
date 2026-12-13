@@ -966,6 +966,16 @@ pub fn find(pattern: Pattern, text: &[char]) -> Vec<Range<usize>> {
         Pattern::FrNir => fr_nir,
         Pattern::EsId => es_id,
     };
+    // Word processors write numbers with no-break spaces, non-breaking hyphens and dashes. These
+    // matchers read them as the plain ones (the others take the separators they allow themselves).
+    // One character for one, so the ranges still fit `text`.
+    let plain: Vec<char>;
+    let text = if matches!(pattern, Pattern::Phone | Pattern::Ssn | Pattern::CreditCard | Pattern::Ein) {
+        plain = text.iter().copied().map(plain_separator).collect();
+        plain.as_slice()
+    } else {
+        text
+    };
     let mut out = Vec::new();
     let mut i = 0;
     while i < text.len() {
@@ -978,6 +988,15 @@ pub fn find(pattern: Pattern, text: &[char]) -> Vec<Range<usize>> {
         }
     }
     out
+}
+
+/// A no-break or figure space as a space, and a typographic hyphen or short dash as a hyphen.
+fn plain_separator(c: char) -> char {
+    match c {
+        '\u{a0}' | '\u{2007}' | '\u{202f}' => ' ',
+        '\u{2010}'..='\u{2013}' | '\u{2212}' => '-',
+        _ => c,
+    }
 }
 
 /// The most entries a word list may have (Find Text ▸ Multiple words or phrases).
@@ -1704,6 +1723,27 @@ mod tests {
             let digit = example[at..=at].parse::<u32>().unwrap_or(0);
             let changed = format!("{}{}{}", &example[..at], (digit + 1) % 10, &example[at + 1..]);
             assert_eq!(found(Pattern::Iban, &changed), Vec::<String>::new(), "{changed}");
+        }
+    }
+
+    /// A Social Security number or phone number typed with Word's non-breaking space or hyphen
+    /// was left unmarked, so it stayed readable in the redacted file.
+    #[test]
+    fn typographic_spaces_and_hyphens_separate_digit_groups() {
+        for (pattern, number) in [
+            (Pattern::Phone, "604\u{2011}555\u{2011}1234"),
+            (Pattern::Phone, "604\u{2013}555\u{2013}1234"),
+            (Pattern::Phone, "(604)\u{a0}555\u{2010}1234"),
+            (Pattern::Phone, "1\u{202f}800\u{202f}555\u{202f}1234"),
+            (Pattern::Ssn, "123\u{2011}45\u{2011}6789"),
+            (Pattern::Ssn, "123\u{2013}45\u{2013}6789"),
+            (Pattern::Ssn, "123\u{a0}45\u{2007}6789"),
+            (Pattern::Ein, "12\u{2013}3456789"),
+            (Pattern::CreditCard, "4111\u{a0}1111\u{a0}1111\u{a0}1111"),
+            (Pattern::CreditCard, "4111\u{2011}1111\u{2011}1111\u{2011}1111"),
+        ] {
+            // The match is the text as the page has it, typographic characters and all.
+            assert_eq!(found(pattern, &format!("No. {number}.")), [number], "{number:?}");
         }
     }
 }
