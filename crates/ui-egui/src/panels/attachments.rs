@@ -90,7 +90,20 @@ impl ItemSource<usize> for Attached {}
 
 /// Whether an attachment is a PDF by its name; whether its bytes are is decided where it opens.
 fn is_pdf(a: &pdfcraft_render::Attachment) -> bool {
-    a.name.to_lowercase().ends_with(".pdf")
+    file_name_of(&a.name).to_lowercase().ends_with(".pdf")
+}
+
+/// The file name for the attachment listed as `name`. A second attachment of one name is listed
+/// as `report.pdf (2)`; as a file it is `report (2).pdf`, so it keeps its type.
+pub(crate) fn file_name_of(name: &str) -> String {
+    let renumbered = || {
+        let (base, number) = name.strip_suffix(')')?.rsplit_once(" (")?;
+        let (stem, extension) = base.rsplit_once('.')?;
+        let is_number = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+        let is_extension = (1..=8).contains(&extension.len()) && extension.bytes().all(|b| b.is_ascii_alphanumeric());
+        (is_number && is_extension && !stem.is_empty()).then(|| format!("{stem} ({number}).{extension}"))
+    };
+    renumbered().unwrap_or_else(|| name.to_string())
 }
 
 /// Show the Attachments panel for the active document.
@@ -249,4 +262,19 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>
         crate::dialogs::associated_files::open_relationship(app, &ctx, index, name, current);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_name_of;
+
+    #[test]
+    fn a_numbered_duplicate_keeps_its_extension_as_a_file() {
+        assert_eq!(file_name_of("report.pdf (2)"), "report (2).pdf");
+        assert_eq!(file_name_of("a.b.txt (12)"), "a.b (12).txt");
+        // Nothing to move: no number of ours, no extension, or only a leading dot.
+        for name in ["report.pdf", "report (2).pdf", "notes (2)", ".env (2)", "v1.2 final (2)", "a.txt (x)"] {
+            assert_eq!(file_name_of(name), name);
+        }
+    }
 }

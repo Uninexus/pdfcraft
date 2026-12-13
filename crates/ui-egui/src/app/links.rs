@@ -96,7 +96,12 @@ impl PdfCraftApp {
             self.notify_fmt("{name} isn't a PDF, so the link can't open it.", &[("name", &att.name)]);
             return;
         }
-        if let Err(e) = self.open_bytes(ctx, &craft::docpath::names::safe_file_name(&att.name, "attachment"), None, bytes) {
+        if let Err(e) = self.open_bytes(
+            ctx,
+            &craft::docpath::names::safe_file_name(&crate::panels::attachments::file_name_of(&att.name), "attachment"),
+            None,
+            bytes,
+        ) {
             self.notify_fmt("Couldn't open {name}: {e}", &[("name", &att.name), ("e", &e.to_string())]);
             return;
         }
