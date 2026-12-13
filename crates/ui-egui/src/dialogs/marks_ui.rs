@@ -33,11 +33,6 @@ use crate::PdfCraftApp;
 /// Below this window width three header or footer boxes side by side run past the dialog.
 const THREE_BOXES_WINDOW: f32 = 1000.0;
 
-/// Below this window width a dialog with a preview draws its buttons past its right edge once its
-/// rows scroll (the framework places them by the width the Preview check box's footer asks for), so
-/// there is no preview there: OK has to be reachable.
-const PREVIEW_WINDOW: f32 = 600.0;
-
 /// Below this window width the page range does not fit on one line.
 const RANGE_LINE_WINDOW: f32 = 800.0;
 
@@ -1398,7 +1393,7 @@ impl PdfCraftApp {
             let alone = draft.removed_alone(kind).is_some();
             let mut dialog = ParamDialog::new(dialog_key(kind), heading.clone(), rows(kind, &geometry, which.as_deref(), narrow))
                 .values(craft::ui::contract::Bind::bound(fields))
-                .previews(width >= PREVIEW_WINDOW)
+                .previews(true)
                 .ok_enabled(notes.ready)
                 .extra_buttons(if kind == MarkKind::HeaderFooter && !narrow {
                     vec![("insert.page".to_string(), tl!("Insert Page Number").into()), ("insert.date".to_string(), tl!("Insert Date").into())]
