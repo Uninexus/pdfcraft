@@ -460,10 +460,10 @@ impl PdfCraftApp {
         if let Some(preference) = s.theme {
             self.set_theme_preference(preference);
         }
-        if let Some(theme) = s.theme_light.as_deref().and_then(theme_from_id) {
+        if let Some(theme) = s.theme_light.as_deref().and_then(|id| theme_from_id(id, false)) {
             self.theme_light = theme;
         }
-        if let Some(theme) = s.theme_dark.as_deref().and_then(theme_from_id) {
+        if let Some(theme) = s.theme_dark.as_deref().and_then(|id| theme_from_id(id, true)) {
             self.theme_dark = theme;
         }
         if let Some(speed) = s.scroll_speed {
@@ -896,7 +896,29 @@ pub(crate) fn default_theme() -> craft::theme::ThemeId {
     craft::theme::ThemeId::parse("craft.graphite").unwrap_or_else(|_| craft::theme::ThemeId::suite_default())
 }
 
-/// The built-in theme called `id`, or `None` when this build has none by that name.
-pub(crate) fn theme_from_id(id: &str) -> Option<craft::theme::ThemeId> {
-    craft::theme::builtins().iter().find(|theme| theme.id.as_str() == id).map(|theme| theme.id.clone())
+/// The built-in theme called `id` that may be worn in dark (`dark`) or light mode, or `None` when
+/// this build has none by that name or it fails contrast there.
+pub(crate) fn theme_from_id(id: &str, dark: bool) -> Option<craft::theme::ThemeId> {
+    craft::theme::builtins().iter().find(|theme| theme.id.as_str() == id && !hidden_themes(dark).contains(&theme.id)).map(|theme| theme.id.clone())
+}
+
+/// The built-in themes PdfCraft doesn't offer for dark (`dark`) or light mode: those with a pair
+/// below the standard-contrast minimum there, by the theme's own rules with PdfCraft's colours.
+/// The default theme is always offered.
+pub(crate) fn hidden_themes(dark: bool) -> &'static [craft::theme::ThemeId] {
+    use craft::theme::{Appearance, Contrast, Mode, Size, TextSize};
+    static HIDDEN: std::sync::OnceLock<[Vec<craft::theme::ThemeId>; 2]> = std::sync::OnceLock::new();
+    let hidden = HIDDEN.get_or_init(|| {
+        let app = craft::theme::AppId::parse("pdfcraft").ok();
+        [Mode::Light, Mode::Dark].map(|mode| {
+            let appearance =
+                Appearance { mode, contrast: Contrast::Standard, size: Size::Comfortable, text_size: TextSize::default(), reduced_motion: false };
+            craft::theme::builtins()
+                .iter()
+                .filter(|theme| theme.id != default_theme() && !craft::theme::resolve(theme, appearance, app.as_ref()).warnings.is_empty())
+                .map(|theme| theme.id.clone())
+                .collect()
+        })
+    });
+    &hidden[usize::from(dark)]
 }

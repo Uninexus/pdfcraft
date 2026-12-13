@@ -268,34 +268,42 @@ fn preferences_theme_cards_and_use_system_setting_stay_in_sync() {
     assert_eq!(mode_shown(&h), "Dark");
 }
 
-/// Preferences ▸ Appearance: a theme picked for the light row is the one the window is drawn in,
-/// and it is saved.
+/// Preferences ▸ Appearance: each row offers only the themes that pass standard contrast in its
+/// mode, and a theme picked there is the one the window is drawn in and is saved.
 #[test]
 fn a_theme_picked_in_preferences_is_applied_and_saved() {
-    let (mut h, c) = harness_with(Some(r#"{"theme":"light"}"#), None, true);
+    let (mut h, c) = harness_with(Some(r#"{"theme":"dark"}"#), None, true);
     assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["theme_shown"], "craft.graphite");
-    h.get_by_label("Display theme: Light gray").click_secondary();
+    h.get_by_label("Display theme: Dark gray").click_secondary();
     h.run_steps(4);
     h.get_by_label("Appearance settings…").click();
     h.run_steps(10);
-    // The light row comes before the dark one.
-    h.get_all_by_label("Classic").next().expect("a Classic chip").scroll_to_me();
+    // Graphite passes in both modes; Classic fails in light, its only mode, and ArtCraft fails
+    // in light but passes in dark.
+    let chips = |h: &Harness<'static, PdfCraftApp>, name: &str| h.query_all_by_role_and_label(egui::accesskit::Role::RadioButton, name).count();
+    assert_eq!(chips(&h, "Graphite"), 2);
+    assert_eq!(chips(&h, "Classic"), 0);
+    assert_eq!(chips(&h, "ArtCraft"), 1);
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "ArtCraft").scroll_to_me();
     h.run_steps(3);
-    h.get_all_by_label("Classic").next().expect("a Classic chip").click();
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "ArtCraft").click();
     h.run_steps(3);
     h.get_by_label("OK").click();
     h.run_steps(6);
-    assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["theme_shown"], "craft.classic", "the window wears the picked theme");
-    assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["theme_light"], "craft.classic");
-    assert_eq!(h.state().settings_snapshot().layout.theme_light.as_deref(), Some("craft.classic"));
+    assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["theme_shown"], "craft.artcraft", "the window wears the picked theme");
+    assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["theme_dark"], "craft.artcraft");
+    assert_eq!(h.state().settings_snapshot().layout.theme_dark.as_deref(), Some("craft.artcraft"));
 }
 
-/// A saved theme this build lacks leaves the default, and `ui.set` refuses it.
+/// A saved theme this build lacks, or one that fails contrast in that mode, leaves the default,
+/// and `ui.set` refuses both.
 #[test]
 fn an_unknown_theme_name_keeps_the_default() {
-    let (mut h, c) = harness_with(Some(r#"{"theme_light":"craft.nope","theme_dark":"craft.soft"}"#), None, true);
+    let (mut h, c) = harness_with(Some(r#"{"theme_light":"craft.classic","theme_dark":"craft.artcraft"}"#), None, true);
     let state = ok(&mut h, &c, "ui.state", json!({}));
     assert_eq!(state["theme_light"], "craft.graphite");
-    assert_eq!(state["theme_dark"], "craft.soft");
-    assert!(call(&mut h, &c, "ui.set", json!({"key": "theme_light", "value": "craft.nope"})).is_err());
+    assert_eq!(state["theme_dark"], "craft.artcraft");
+    for (key, value) in [("theme_light", "craft.nope"), ("theme_light", "craft.classic"), ("theme_dark", "craft.soft")] {
+        assert!(call(&mut h, &c, "ui.set", json!({"key": key, "value": value})).is_err(), "{key}={value}");
+    }
 }
