@@ -353,6 +353,28 @@ pub struct Reading {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub circle: Option<circle::Circle>,
 }
+impl Reading {
+    /// The reading with `delta_x`, `delta_y` and `angle` as seen on a page shown turned `rotation`
+    /// degrees clockwise (a multiple of 90), x to the right and y up. Lengths, areas, a measured
+    /// angle and a circle's radius or diameter don't depend on it.
+    #[must_use]
+    pub fn turned(mut self, rotation: i64) -> Self {
+        if !matches!(self.kind, Kind::Distance | Kind::Perimeter | Kind::Area) {
+            return self;
+        }
+        let (x, y) = (self.delta_x, self.delta_y);
+        let (x, y) = match rotation.rem_euclid(360) {
+            90 => (y, -x),
+            180 => (-x, -y),
+            270 => (-y, x),
+            _ => return self,
+        };
+        // Adding zero turns -0.0 into 0.0, so a level line reads 0 and not -0 or 180.
+        (self.delta_x, self.delta_y) = (x + 0.0, y + 0.0);
+        self.angle = self.delta_y.atan2(self.delta_x).to_degrees();
+        self
+    }
+}
 /// Live reading allows incomplete paths; adding a saved annotation validates its vertex count.
 pub fn reading(kind: Kind, points: &[Point], scale: &Scale) -> Result<Reading> {
     check_points(points)?;
@@ -659,7 +681,7 @@ fn read_measurement(
         Some(scale) => scale,
         None => points.first().and_then(|at| scale_on(doc, p, *at, 1.0 / 72.0, "in").ok()).unwrap_or_default(),
     };
-    let reading = reading(kind, &points, &scale)?;
+    let reading = reading(kind, &points, &scale)?.turned(p.rotation(doc));
     Ok(Measurement {
         page,
         index,
