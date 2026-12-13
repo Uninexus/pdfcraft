@@ -165,8 +165,9 @@ fn page_mark_dialogs_fit_a_narrow_window() {
             h.state_mut().set_option(&ctx, "dialog", dialog).unwrap();
             h.run_steps(12);
             let card = h.get_by_role(Role::Dialog).rect();
-            for name in wanted.iter().chain(&["Cancel", "OK"]) {
+            for name in wanted.iter().chain(&["Preview", "Cancel", "OK"]) {
                 let role = match *name {
+                    "Preview" => Role::CheckBox,
                     "Subset" => Role::ComboBox,
                     "Right Header Text" => Role::MultilineTextInput,
                     _ => Role::Button,
