@@ -60,6 +60,8 @@ pub enum RightPanel {
     Articles,
     /// The undo history and the checkpoints.
     History,
+    /// The current page whole, with the part in the window framed.
+    PanZoom,
 }
 
 /// Quick-action bar tools (the vertical floating strip).

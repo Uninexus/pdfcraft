@@ -194,6 +194,7 @@ fn open(p: RightPanel) -> (Harness<'static, PdfCraftApp>, &'static str) {
         RightPanel::Destinations => "destinations",
         RightPanel::Articles => "articles",
         RightPanel::History => "history",
+        RightPanel::PanZoom => "panzoom",
         RightPanel::Accessibility => {
             let mut h = harness("none");
             assert!(h.execute("a11y.check"));
@@ -262,6 +263,7 @@ fn every_panel_matches_its_snapshot() {
             RightPanel::Destinations => "Destinations",
             RightPanel::Articles => "Articles",
             RightPanel::History => "Undo history",
+            RightPanel::PanZoom => "Pan and zoom",
             RightPanel::Search => "Search",
             RightPanel::Compare => "Compare",
         };

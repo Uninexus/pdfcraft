@@ -68,10 +68,14 @@ pub enum PanelId {
     Articles,
     /// [`RightPanel::History`].
     History,
+    /// [`RightPanel::PanZoom`].
+    PanZoom,
 }
 
+pub(crate) use super::pan_zoom::view_key as pan_zoom_key;
+
 /// The side panels, in the order the rail lists them.
-const SIDE: [PanelId; 14] = [
+const SIDE: [PanelId; 15] = [
     PanelId::Comments,
     PanelId::Bookmarks,
     PanelId::Pages,
@@ -86,6 +90,7 @@ const SIDE: [PanelId; 14] = [
     PanelId::Destinations,
     PanelId::Articles,
     PanelId::History,
+    PanelId::PanZoom,
 ];
 
 impl PanelId {
@@ -109,6 +114,7 @@ impl PanelId {
             Self::Destinations => "destinations",
             Self::Articles => "articles",
             Self::History => "history",
+            Self::PanZoom => "panzoom",
         }
     }
 
@@ -134,6 +140,7 @@ impl PanelId {
             Self::Destinations => RightPanel::Destinations,
             Self::Articles => RightPanel::Articles,
             Self::History => RightPanel::History,
+            Self::PanZoom => RightPanel::PanZoom,
             Self::Tools | Self::Toolbar | Self::Document => return None,
         })
     }
@@ -157,6 +164,7 @@ impl From<RightPanel> for PanelId {
             RightPanel::Destinations => Self::Destinations,
             RightPanel::Articles => Self::Articles,
             RightPanel::History => Self::History,
+            RightPanel::PanZoom => Self::PanZoom,
         }
     }
 }
@@ -415,6 +423,7 @@ pub(crate) fn side_label(panel: RightPanel) -> String {
         RightPanel::Destinations => "Destinations",
         RightPanel::Articles => "Articles",
         RightPanel::History => "Undo history",
+        RightPanel::PanZoom => "Pan and zoom",
     };
     crate::i18n::t(title).to_owned()
 }
@@ -436,6 +445,7 @@ fn side_icon(panel: RightPanel) -> &'static str {
         RightPanel::Destinations => "pin",
         RightPanel::Articles => "columns-3",
         RightPanel::History => "rotate_ccw",
+        RightPanel::PanZoom => "scan",
     }
 }
 
@@ -691,7 +701,9 @@ pub(crate) fn rail_anchor(app: &PdfCraftApp) -> Option<PanelId> {
         SIDE.contains(panel)
             && match panel {
                 PanelId::Accessibility => checked || open == Some(*panel),
-                PanelId::Search | PanelId::Compare | PanelId::Destinations | PanelId::Articles | PanelId::History => open == Some(*panel),
+                PanelId::Search | PanelId::Compare | PanelId::Destinations | PanelId::Articles | PanelId::History | PanelId::PanZoom => {
+                    open == Some(*panel)
+                }
                 _ => true,
             }
     })
@@ -757,7 +769,7 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
     let checked = app.active_ids().is_some_and(|(_, id)| app.a11y.report.as_ref().is_some_and(|(d, _)| *d == id));
     let listed = |panel: &PanelId| match panel {
         PanelId::Accessibility => checked || open == Some(*panel),
-        PanelId::Search | PanelId::Compare | PanelId::Destinations | PanelId::Articles | PanelId::History => open == Some(*panel),
+        PanelId::Search | PanelId::Compare | PanelId::Destinations | PanelId::Articles | PanelId::History | PanelId::PanZoom => open == Some(*panel),
         _ => true,
     };
     let inset = app.notice_inset + crate::canvas::rulers::top_room(app);

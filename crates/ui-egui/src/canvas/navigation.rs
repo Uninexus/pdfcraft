@@ -117,6 +117,30 @@ impl DocView {
         self.view.go_to_fraction(last, 1.0);
     }
 
+    /// The part of the current page the window showed in the last pass, as fractions of the page as
+    /// displayed. `None` when the page was not drawn.
+    pub(crate) fn visible_fraction(&self) -> Option<egui::Rect> {
+        let placed = self.session.placed.iter().find(|p| p.page == self.view.current)?.rect;
+        let shown = placed.intersect(self.viewport_rect());
+        if !(placed.width() > 0.0 && placed.height() > 0.0 && shown.is_positive()) {
+            return None;
+        }
+        let at = |p: egui::Pos2| egui::pos2((p.x - placed.left()) / placed.width(), (p.y - placed.top()) / placed.height());
+        Some(egui::Rect::from_min_max(at(shown.min), at(shown.max)))
+    }
+
+    /// Scroll the current page so the point at these fractions of it is at the window's centre,
+    /// keeping the zoom. `size` is the page's size in points as displayed. Panning is not a jump:
+    /// it adds nothing to Previous view.
+    pub(crate) fn centre_on(&mut self, x: f32, y: f32, size: (f32, f32)) {
+        if !(x.is_finite() && y.is_finite()) {
+            return;
+        }
+        self.end_find_following();
+        let at = point_of([Some(x.clamp(0.0, 1.0)), Some(y.clamp(0.0, 1.0))], size);
+        self.view.go_to_point(self.view.current, at, (0.5, 0.5));
+    }
+
     /// Reveal a user-space rectangle without changing zoom, centred where the scroll bounds allow.
     pub(crate) fn reveal_rect(&mut self, page: usize, rect: [f32; 4], info: &DocInfo) {
         let page = page.min(self.page_count.saturating_sub(1));

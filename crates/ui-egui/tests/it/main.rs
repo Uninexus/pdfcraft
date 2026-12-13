@@ -110,6 +110,7 @@ mod page_tool_choices;
 mod page_view;
 mod pageboxes;
 mod pages_panel_drop;
+mod pan_zoom;
 mod panel_snapshots;
 mod paragraph_spacing;
 mod paste_ownership;
