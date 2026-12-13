@@ -288,8 +288,25 @@ pub fn parse_reply(body: &str) -> Result<Reply> {
         _ => None,
     });
     match content {
-        Some(content) => Ok(Reply { content, model: v.get("model").and_then(Value::as_str).map(str::to_owned) }),
+        Some(content) if content.trim_start().starts_with(REASONING_OPEN) && !content.contains(REASONING_CLOSE) => {
+            Err(AiError::Request("the model's reply stopped before it got past its reasoning; ask again or use another model".into()))
+        }
+        Some(content) => Ok(Reply { content: without_reasoning(content), model: v.get("model").and_then(Value::as_str).map(str::to_owned) }),
         None => Err(AiError::Request("the server's answer has no reply text (no choices[0].message.content)".into())),
+    }
+}
+
+/// Reasoning models behind some local servers put their thinking in the reply text, ahead of
+/// the answer, between these.
+const REASONING_OPEN: &str = "<think>";
+const REASONING_CLOSE: &str = "</think>";
+
+/// `content` without the reasoning block it opens with, if it has one. The thinking would
+/// otherwise be shown as the answer, and a list or plan quoted in it read as the model's own.
+fn without_reasoning(content: String) -> String {
+    match content.trim_start().strip_prefix(REASONING_OPEN).and_then(|rest| rest.split_once(REASONING_CLOSE)) {
+        Some((_, answer)) => answer.trim_start().to_owned(),
+        None => content,
     }
 }
 

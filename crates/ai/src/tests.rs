@@ -97,6 +97,19 @@ fn replies_in_parts_or_errors_in_a_200_are_handled() {
 }
 
 #[test]
+fn a_models_reasoning_is_not_part_of_its_reply() {
+    let reply = |content: &str| parse_reply(&serde_json::json!({ "choices": [{ "message": { "content": content } }] }).to_string());
+    let r = reply("\n<think>Maybe [\"Contract\"]? No.</think>\n\n[\"Jane Example\"]").expect("reply");
+    assert_eq!(parse_passages(&r.content).expect("list"), ["Jane Example"]);
+    assert!(!r.content.contains("Maybe"));
+    // Only a block the reply opens with is reasoning; the tag quoted later is part of the answer.
+    let quoted = "The page shows <think>x</think> as code.";
+    assert_eq!(reply(quoted).expect("reply").content, quoted);
+    // A reply cut off while reasoning has no answer.
+    assert!(reply("<think>Let me see").is_err());
+}
+
+#[test]
 fn endpoint_accepts_pasted_full_addresses_and_rejects_bad_ones() {
     let mut c = cfg("http://localhost:11434/v1/");
     assert_eq!(c.endpoint("chat/completions").expect("url"), "http://localhost:11434/v1/chat/completions");
