@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use craft::automation::{ControlChannel, ControlRequest};
 use craft::host::{AppInfo, Host, ManualJobs, Picked, ScriptedFiles, Wake};
-use craft::platform::clipboard::{Clipboard, SystemClipboard};
+use craft::platform::clipboard::{Clipboard, MemoryClipboard};
 use craft::platform::open::{FileIntake, IntakeSender};
 use craft::platform::watch::FileWatch;
 use egui_kittest::Harness;
@@ -106,7 +106,7 @@ impl Rig {
                     .jobs(host_jobs.clone())
                     .files(host_files.clone())
                     .build();
-                let clipboard = Clipboard::new(SystemClipboard::new());
+                let clipboard = Clipboard::new(MemoryClipboard::default());
                 let services = AppServices::new(Wake::none(), clipboard, None, None, intake, FileWatch::new(Wake::none()).inline());
                 let mut app = PdfCraftApp::with_host(Arc::new(host), services);
                 app.set_option(&cc.egui_ctx, "language", "en").expect("language preference");

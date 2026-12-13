@@ -44,6 +44,7 @@ mod bookmarks_io;
 mod bulk_fields;
 mod buttons;
 mod camera;
+mod clipboard_isolation;
 mod column_select;
 mod combine_grid;
 mod commands;

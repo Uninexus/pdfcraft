@@ -37,7 +37,7 @@ pub(crate) fn services() -> AppServices {
 pub(crate) fn services_asking(update_source: Option<craft::update::updater::CheckSource>) -> AppServices {
     AppServices::new(
         Wake::none(),
-        craft::platform::clipboard::Clipboard::new(craft::platform::clipboard::SystemClipboard::new()),
+        craft::platform::clipboard::Clipboard::new(craft::platform::clipboard::MemoryClipboard::default()),
         None,
         update_source,
         FileIntake::new(Wake::none()).0,
