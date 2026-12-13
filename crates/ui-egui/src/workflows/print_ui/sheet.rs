@@ -12,7 +12,7 @@ use pdfcraft_engine::print::{self, Sheet};
 
 use super::draft::{Handling, PrintDraft};
 use super::preview_rasters;
-use crate::canvas::pictures::PrintPage;
+use crate::canvas::pictures::{PrintPage, PrintTone};
 
 fn lbl(text: impl AsRef<str>) -> Label {
     Label::from(text.as_ref().to_owned())
@@ -101,7 +101,14 @@ fn shown_sheet(
         let Some(&size) = sizes.get(page) else { continue };
         let priority = if on_sheet.contains(&page) { Priority::VISIBLE } else { Priority::NEAR };
         let request = ThumbRequest::for_cell(size.0.max(size.1) as f32 * scale / ppp, ppp);
-        let state = thumbs.state(ctx, source, &PrintPage { page, grayscale: d.grayscale }, &request, priority);
+        let tone = if d.black_only {
+            PrintTone::BlackOnly
+        } else if d.grayscale {
+            PrintTone::Grey
+        } else {
+            PrintTone::Colour
+        };
+        let state = thumbs.state(ctx, source, &PrintPage { page, tone }, &request, priority);
         states.entry(page).or_insert(state);
     }
 

@@ -216,6 +216,17 @@ pub(crate) fn texture_image(size: [usize; 2], pixels: pdfcraft_render::Pixels) -
     }
 }
 
+/// A preview for Print colours as black: the page over white paper, everything that isn't white
+/// solid black. The threshold is the print's (`print_raster::black_only` in the engine).
+pub(super) fn black_only(mut img: egui::ColorImage) -> egui::ColorImage {
+    for c in img.pixels.iter_mut() {
+        let gap = 255 - c.a();
+        let white = [c.r(), c.g(), c.b()].iter().all(|&v| v.saturating_add(gap) >= 250);
+        *c = if white { Color32::WHITE } else { Color32::BLACK };
+    }
+    img
+}
+
 /// A luminance preview for a monochrome print. `Color32` stores premultiplied pixels, so a
 /// non-opaque colour's alpha is restored after multiplying the unmultiplied RGB by its
 /// luminance. This uses the display gamma-space weights users expect in editors/print dialogs,

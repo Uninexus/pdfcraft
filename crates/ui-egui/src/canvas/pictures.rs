@@ -12,15 +12,24 @@ use pdfcraft_engine::{DocId, Session};
 use pdfcraft_render::DocInfo;
 use pdfcraft_render::{PRINT_TAG, PageRenderer, RenderConfig, RenderRequest, RenderWarning, RequestKind, Tile};
 
-use super::cache::{grayscale, texture_image};
+use super::cache::{black_only, grayscale, texture_image};
 
-/// A print preview picture: the page, in colour or as the monochrome print will be.
+/// The colours a print puts on paper.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub enum PrintTone {
+    Colour,
+    /// Luminance, as Print ▸ Print in grayscale prints it.
+    Grey,
+    /// Pure black and white, as Print colours as black prints it.
+    BlackOnly,
+}
+
+/// A print preview picture: the page, in the colours the print will have.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct PrintPage {
     /// The page, 0-based.
     pub page: usize,
-    /// Converted to luminance, as Print ▸ Print in grayscale prints it.
-    pub grayscale: bool,
+    pub tone: PrintTone,
 }
 
 /// Which generation of each page's picture is current: a base for the whole document and a bump per page. A picture's
@@ -172,14 +181,14 @@ impl<'a> DocPages<'a> {
         self
     }
 
-    fn revision_of(&self, page: usize, request: &ThumbRequest, print: Option<bool>) -> Revision {
+    fn revision_of(&self, page: usize, request: &ThumbRequest, print: Option<PrintTone>) -> Revision {
         let generation = self.revisions.map_or((self.generation, 0), |r| r.of(page));
         let region = request.region.map(|r| [r.min.x.to_bits(), r.min.y.to_bits(), r.max.x.to_bits(), r.max.y.to_bits()]);
         Revision::of(&(self.id, generation, request.side, region, self.rotation, print))
     }
 
-    /// The job making `page` at `request`; `print` is `Some(grayscale)` for a print preview.
-    fn render_page(&self, page: usize, request: &ThumbRequest, print: Option<bool>) -> ThumbRender {
+    /// The job making `page` at `request`; `print` is the print's colours for a print preview.
+    fn render_page(&self, page: usize, request: &ThumbRequest, print: Option<PrintTone>) -> ThumbRender {
         let reports = self.reports.clone();
         let Some(info) = self.info.and_then(|i| i.pages.get(page)) else {
             return ThumbRender::Later(Box::new(|_| Err(LoadFailure::Missing)));
@@ -237,7 +246,11 @@ impl<'a> DocPages<'a> {
                 return Err(LoadFailure::Unreadable);
             }
             let image = turned(texture_image(size, out.rgba), rotation);
-            Ok(LoadedPicture::Image(if print == Some(true) { grayscale(image) } else { image }))
+            Ok(LoadedPicture::Image(match print {
+                Some(PrintTone::Grey) => grayscale(image),
+                Some(PrintTone::BlackOnly) => black_only(image),
+                Some(PrintTone::Colour) | None => image,
+            }))
         }))
     }
 }
@@ -275,11 +288,11 @@ impl ThumbSource<usize> for DocPages<'_> {
 
 impl ThumbSource<PrintPage> for DocPages<'_> {
     fn revision(&self, key: &PrintPage, request: &ThumbRequest) -> Revision {
-        self.revision_of(key.page, request, Some(key.grayscale))
+        self.revision_of(key.page, request, Some(key.tone))
     }
 
     fn render(&self, key: &PrintPage, request: &ThumbRequest) -> ThumbRender {
-        self.render_page(key.page, request, Some(key.grayscale))
+        self.render_page(key.page, request, Some(key.tone))
     }
 }
 
