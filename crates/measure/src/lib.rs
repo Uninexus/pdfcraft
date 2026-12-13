@@ -859,7 +859,8 @@ pub fn csv(measurements: &[Measurement]) -> String {
         let prefix = if s.trim_start().starts_with(['=', '+', '-', '@']) || s.starts_with(['\t', '\r']) { "'" } else { "" };
         format!("\"{prefix}{}\"", s.replace('"', "\"\""))
     };
-    let mut out = "Page,Index,Type,Value,Unit,Label,Author,Scale\r\n".to_string();
+    // The byte order mark is how Excel knows the file is UTF-8 (the degree sign, accented names).
+    let mut out = "\u{feff}Page,Index,Type,Value,Unit,Label,Author,Scale\r\n".to_string();
     for m in measurements {
         out.push_str(&format!(
             "{},{},{},{},{},{},{},{}\r\n",
