@@ -113,6 +113,10 @@ pub struct Document {
     pub(crate) hidden_types: std::collections::BTreeSet<String>,
     /// Which parts of pictures with transparency show, for picking them ([`Document::image_shows_at`]).
     pub(crate) alpha: crate::image_alpha::AlphaCache,
+    /// What the last successful field rename rewrote in the document's scripts (`None`: the
+    /// last edit was not a rename, or it renamed nothing): how many scripts it rewrote to use
+    /// the new name, and how many read a name it builds at run time and so it couldn't check.
+    pub last_rename: Option<pdfcraft_forms::RenameReport>,
 }
 
 /// The annotation subtypes Comments ▸ Show comment types can hide, in the order a menu lists

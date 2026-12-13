@@ -456,6 +456,7 @@ impl Session {
             guides: Default::default(),
             hidden_types: Default::default(),
             alpha: Default::default(),
+            last_rename: None,
         }
     }
 }

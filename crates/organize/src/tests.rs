@@ -4250,6 +4250,35 @@ fn a_renamed_non_ascii_name_stays_readable() {
     assert_eq!(decoded_form_field_names(&dst), ["Förm", "Förm-1"]);
 }
 
+/// A calculating form combined with a copy of itself: the copy's scripts follow its renamed
+/// fields, and the first file's scripts stay as they were.
+#[test]
+fn a_renamed_copy_calculates_from_its_own_fields() {
+    let form = || {
+        open(build(
+            &[
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] >> >>".to_string(),
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 100 100] >>".to_string(),
+                "<< /Type /Page /Parent 2 0 R /Annots [4 0 R 5 0 R] >>".to_string(),
+                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (item) /Rect [0 0 10 10] >>".to_string(),
+                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (total) /Rect [0 20 10 30] /AA << /C << /S /JavaScript /JS (event.value = getField(\"item\").value;) >> >> >>".to_string(),
+            ],
+            "/Root 1 0 R",
+        ))
+    };
+    let mut dst = form();
+    import_pages_with(&mut dst, &form(), &[0], 1, FieldConflicts::Rename).unwrap();
+    let script = |name: &str| {
+        let fields = pdfcraft_forms::fields(&dst);
+        let field = fields.iter().find(|f| f.name == name).expect("field");
+        let aa = dst.get(field.obj).as_dict().and_then(|d| d.get(b"AA").map(|a| dst.resolve(a))).expect("actions");
+        let c = aa.as_dict().and_then(|a| a.get(b"C").map(|c| dst.resolve(c))).expect("calculate");
+        c.as_dict().and_then(|c| c.get(b"JS").map(|js| dst.resolve(js))).and_then(|js| js.as_string().map(|s| s.to_text())).expect("script")
+    };
+    assert!(script("total").contains("getField(\"item\")"), "{}", script("total"));
+    assert!(script("total-1").contains("getField(\"item-1\")"), "{}", script("total-1"));
+}
+
 /// A one-page document whose form holds one field tree: a root field `root` with one child
 /// field `kid` (a merged field-and-widget, as page tools make them).
 fn doc_with_tree(root: &str, kid: &str) -> Document {

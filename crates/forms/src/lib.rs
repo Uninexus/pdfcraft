@@ -29,9 +29,9 @@ mod submit;
 pub mod table;
 pub use actions::{FieldAction, Trigger, field_action_chains, field_actions, set_field_actions, widget_scripts};
 pub use author::{
-    BorderStyle, CheckStyle, FieldCopy, FieldFont, FieldProps, Look, LookPatch, MIN_FIELD_SIDE, NewField, add_field, check_style, copy_field,
-    copy_field_as, copy_field_to, copyable_widget, delete_field, delete_field_object, delete_widget, duplicate_field, look, paste_field,
-    redraw_field, redraw_fields, set_button_icon, set_button_icon_target, set_props,
+    BorderStyle, CheckStyle, FieldCopy, FieldFont, FieldProps, Look, LookPatch, MIN_FIELD_SIDE, NewField, RenameReport, add_field, check_style,
+    copy_field, copy_field_as, copy_field_to, copyable_widget, delete_field, delete_field_object, delete_widget, duplicate_field, look, paste_field,
+    redraw_field, redraw_fields, rename_in_scoped_scripts, set_button_icon, set_button_icon_target, set_props, set_props_report,
 };
 pub use calc_order::{CalculatedField, CalculationIssue, CalculationOrder, calculation_order, set_calculation_order};
 pub use js_inventory::{
