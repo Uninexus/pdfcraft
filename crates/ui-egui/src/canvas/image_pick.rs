@@ -340,7 +340,7 @@ pub(crate) fn safe_name(s: &str) -> String {
 /// `~/.cache/pdfcraft/clipboard` (others). Never the shared temporary folder, where another user
 /// could plant a link or a folder of their own.
 #[cfg(not(target_arch = "wasm32"))]
-fn clipboard_dir() -> Option<std::path::PathBuf> {
+pub(crate) fn clipboard_dir() -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
     if let Some(dir) = crate::settings::portable_dir() {
         return Some(dir.join("Clipboard"));
@@ -458,7 +458,7 @@ impl PdfCraftApp {
     /// previous copy, and puts that file on the system clipboard.
     #[cfg(not(target_arch = "wasm32"))]
     fn put_file_on_clipboard(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        let dir = clipboard_dir().ok_or("there is no folder for the copied file")?;
+        let dir = self.folders.clipboard.clone().ok_or("there is no folder for the copied file")?;
         let path = write_clipboard_file(&dir, name, bytes)?;
         // PLAN: assumed `PdfCraftApp.clipboard: craft::platform::clipboard::Clipboard` (pdf-hub-w1, the services given to `with_host`)
         self.clipboard.write(&[Flavor::files(&[path])]).map(|_| ()).map_err(|e| e.to_string())

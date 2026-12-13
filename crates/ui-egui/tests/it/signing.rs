@@ -4,12 +4,12 @@ use crate::support;
 use crate::support::AppHarness as _;
 use std::sync::Arc;
 
-use craft::host::{Picked, ScriptedFiles};
+use craft::host::{Host, Picked, ScriptedFiles};
 use egui::{Pos2, pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use pdfcraft_engine::SignatureStatus;
-use pdfcraft_ui_egui::{PdfCraftApp, QuickTool, RightPanel, SignStep};
+use pdfcraft_ui_egui::{AppServices, PdfCraftApp, QuickTool, RightPanel, SignStep};
 
 const FIXTURE: &[u8] = b"%PDF-1.7
 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
@@ -53,11 +53,16 @@ fn harness(dir: std::path::PathBuf) -> Harness<'static, PdfCraftApp> {
 fn harness_with(dir: std::path::PathBuf, pdf: &'static [u8]) -> Harness<'static, PdfCraftApp> {
     // Each signing asks where to save once: the file picker answers `contract_signed.pdf` in `dir`.
     let answers = std::iter::repeat_with(|| Picked::Paths(vec![dir.join("contract_signed.pdf")])).take(8);
+    // New digital IDs go in the test's own folder.
+    harness_over(crate::control::services().with_user_folders(&dir), answers.collect(), pdf)
+}
+
+fn harness_over(services: AppServices, answers: Vec<Picked>, pdf: &'static [u8]) -> Harness<'static, PdfCraftApp> {
     let files = Arc::new(ScriptedFiles::answering(answers));
     let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
         crate::support::install_runtime(&cc.egui_ctx);
         {
-            let mut app = crate::control::app_with_files(files);
+            let mut app = crate::control::app_over(Host::builder(crate::control::info()).files(files).build(), services);
             app.set_option(&egui::Context::default(), "language", "en").unwrap();
             app.open_bytes(&egui::Context::default(), "contract.pdf", None, pdf.to_vec()).expect("opens");
             app.set_option(&egui::Context::default(), "left", "closed").unwrap();
@@ -119,6 +124,16 @@ fn ctrl_alt_q_types_an_email_without_quitting() {
     assert!(h.state().sign_draft.is_some());
 }
 
+/// An app a test builds has no folder in the person's profile to write to unless the test names one:
+/// without that, creating an ID saves nothing, rather than a test ID among the person's own.
+#[test]
+fn a_digital_id_is_not_saved_when_the_app_was_given_no_folder() {
+    let mut h = harness_over(crate::control::services(), Vec::new(), FIXTURE);
+    fill_in_new_id(&mut h);
+    assert!(h.state().digital_ids.is_empty());
+    h.get_by_label_contains("There is no folder to save the digital ID in");
+}
+
 #[test]
 fn drawing_a_signature_creating_an_id_signing_and_trusting() {
     let dir = dir();
@@ -131,7 +146,8 @@ fn drawing_a_signature_creating_an_id_signing_and_trusting() {
     assert_trust_and_id_persist(&h);
 }
 
-fn create_signing_id(h: &mut Harness<'static, PdfCraftApp>) {
+/// Draws a signature box, fills in Configure New Digital ID and presses Save.
+fn fill_in_new_id(h: &mut Harness<'static, PdfCraftApp>) {
     assert!(h.execute("sign.digital"));
     assert_eq!(h.state().quick_tool, QuickTool::SignArea { certify: false });
     let (a, b) = (at(h, 40.0, 90.0), at(h, 220.0, 40.0));
@@ -154,6 +170,10 @@ fn create_signing_id(h: &mut Harness<'static, PdfCraftApp>) {
     // The toolbar has a Save too: the dialog's is the one.
     h.get_all_by_role(egui::accesskit::Role::Dialog).last().expect("the dialog").get_by_label("Save").click();
     h.run_steps(3);
+}
+
+fn create_signing_id(h: &mut Harness<'static, PdfCraftApp>) {
+    fill_in_new_id(h);
     assert_eq!(h.state().digital_ids.len(), 1);
     assert!(std::path::Path::new(&h.state().digital_ids[0].path).exists(), "saved as a .p12");
     h.get_by_label("Grace Hopper");

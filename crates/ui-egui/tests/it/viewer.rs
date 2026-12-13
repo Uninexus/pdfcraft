@@ -91,7 +91,9 @@ fn app_with_intake(files: Arc<ScriptedFiles>, written: &Written) -> (PdfCraftApp
         },
     ));
     let (intake, sender) = FileIntake::new(Wake::none());
-    let services = AppServices::new(Wake::none(), clipboard, None, None, intake, FileWatch::new(Wake::none()).inline());
+    // Copied files go in a folder of this test run, never the person's own.
+    let folders = std::env::temp_dir().join(format!("pdfcraft-viewer-ui-{}", std::process::id()));
+    let services = AppServices::new(Wake::none(), clipboard, None, None, intake, FileWatch::new(Wake::none()).inline()).with_user_folders(&folders);
     (PdfCraftApp::with_host(Arc::new(Host::builder(crate::control::info()).files(files).build()), services), sender)
 }
 

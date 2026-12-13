@@ -249,7 +249,7 @@ pub struct SignView {
 
 /// Where new digital IDs are saved: next to the recovery folder (`…/PdfCraft/Digital IDs`, or
 /// `PdfCraftData/Digital IDs` in portable mode).
-fn id_dir() -> Option<PathBuf> {
+pub(crate) fn id_dir() -> Option<PathBuf> {
     crate::recovery::default_dir().and_then(|d| d.parent().map(|p| p.join("Digital IDs")))
 }
 
@@ -479,7 +479,7 @@ impl PdfCraftApp {
     /// Configure New Digital ID ▸ Create: a self-signed ID saved as a .p12 next to the app data.
     /// Returns its list index.
     fn create_digital_id(&mut self) -> Result<usize, String> {
-        self.create_digital_id_in(id_dir())
+        self.create_digital_id_in(self.folders.digital_ids.clone())
     }
 
     /// [`Self::create_digital_id`], saving into `dir` (`None`: there is no folder to save in).
