@@ -8353,7 +8353,7 @@ fn compare_kinds_filter_the_report_and_the_marks() {
     // honest that images, annotations and formatting are not separate kinds.
     let r = s.compare_report_in_kinds(old, new, None, None, kinds(&["replaced"])).unwrap();
     let t = text_of(&mut s, r);
-    assert!(t.contains("1 changes: 1 replaced, 0 inserted, 0 deleted"), "{t}");
+    assert!(t.contains("1 change: 1 replaced, 0 inserted, 0 deleted"), "{t}");
     assert!(t.contains("Kinds of change shown: replaced") && t.contains("Hidden by the filter: 1 inserted, 1 deleted"), "{t}");
     assert!(t.contains("not told apart") && !t.contains("Visual differences"), "{t}");
     // Visual on: the report counts them.
@@ -8397,7 +8397,7 @@ fn compare_marks_and_report_follow_the_ignored_word_differences() {
     };
     let r = s.compare_report_in_options(old, new, None, None, all, both).unwrap();
     let t = text_of(&mut s, r);
-    assert!(t.contains("1 changes") && t.contains("Ignored in the text comparison: letter case, sentence punctuation"), "{t}");
+    assert!(t.contains("1 change:") && t.contains("Ignored in the text comparison: letter case, sentence punctuation"), "{t}");
     let r = s.compare_report_in_kinds(old, new, None, None, all).unwrap();
     let t = text_of(&mut s, r);
     assert!(t.contains("3 changes") && !t.contains("Ignored in the text comparison"), "{t}");
