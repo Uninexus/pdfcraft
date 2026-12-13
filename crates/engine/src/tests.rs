@@ -3486,6 +3486,27 @@ fn a_later_signature_leaves_need_appearances_forms_alone() {
     assert_eq!(s.get(id).unwrap().signatures.iter().filter(|x| x.signed).count(), 2);
 }
 
+/// Signing must not break what an earlier certification allows: a "no changes" certification takes
+/// no further signature, and only a document's first signature can certify it.
+#[test]
+fn signing_is_refused_when_it_would_break_a_certification() {
+    let p12 = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../sign/tests/data/ec-p256.p12")).unwrap();
+    let digital_id = sign::pkcs12::open(&p12, "test").unwrap();
+    let opts = |certify| SignOptions { rect: None, certify, ..SignOptions::default() };
+    let mut s = Session::new().with_clock(|| 1_800_000_000);
+    let form = s.open("form.pdf", None, Arc::new(need_appearances_form()), None).unwrap();
+    for (level, another) in [(1, false), (2, true), (3, true)] {
+        let certified = s.sign(form, &digital_id, opts(Some(level))).unwrap();
+        let id = s.open("certified.pdf", None, certified, None).unwrap();
+        assert_eq!(s.sign(id, &digital_id, opts(None)).is_ok(), another, "approval after P={level}");
+        assert!(s.sign(id, &digital_id, opts(Some(2))).is_err(), "certifying again after P={level}");
+    }
+    let approved = s.sign(form, &digital_id, opts(None)).unwrap();
+    let id = s.open("approved.pdf", None, approved, None).unwrap();
+    assert!(s.sign(id, &digital_id, opts(Some(2))).is_err(), "certifying after an approval signature");
+    assert!(s.sign(id, &digital_id, opts(None)).is_ok());
+}
+
 /// #3944: a value typed into an XFA `<passwordEdit/>` field stays in the open document (both the
 /// widget and the live XFA datasets, even across multiple edits and across Save + `mark_saved`),
 /// but is written to no file — neither on the widget nor in the XFA datasets stream.

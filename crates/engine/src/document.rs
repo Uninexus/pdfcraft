@@ -1070,6 +1070,24 @@ impl Document {
         }
     }
 
+    /// Refuses a new signature that would break what an earlier certification allows: a "no changes"
+    /// certification takes no further signature, and only a document's first signature can certify it
+    /// (`certify`). A signature that is already invalid holds nothing back.
+    pub fn check_certification_allows_signing(&self, certify: bool) -> Result<(), crate::EditError> {
+        let mut signed = self.signatures.iter().filter(|s| s.signed && !s.doc_timestamp);
+        if certify && signed.clone().next().is_some() {
+            return Err(crate::EditError::Invalid(
+                "only a document's first signature can certify it, and this one is already signed; sign without certifying. The document was not signed".into(),
+            ));
+        }
+        if signed.any(|s| s.certify == Some(1) && s.status != pdfcraft_sign::pdf::Status::Invalid) {
+            return Err(crate::EditError::Invalid(
+                "this document carries a certification that allows no changes, so another signature would invalidate it; the document was not signed".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Whether comments are hidden (Comments ▸ Hide all comments).
     pub fn comments_hidden(&self) -> bool {
         self.config.hide_comments
