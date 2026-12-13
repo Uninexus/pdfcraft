@@ -374,3 +374,14 @@ fn a_blank_page_is_on_the_system_regions_paper() {
         );
     }
 }
+
+#[test]
+fn opening_a_markdown_file_makes_a_pdf_of_it() {
+    let mut h = scripted(Arc::new(ScriptedFiles::new()), Arc::new(ManualJobs::new()), egui::vec2(1200.0, 800.0), |_| {});
+    let ctx = h.ctx.clone();
+    h.state_mut().open_bytes(&ctx, "notes.md", None, b"# Minutes\n\nBody".to_vec()).unwrap();
+    h.run_steps(3);
+    let docs = h.state().session.docs();
+    assert_eq!((docs.len(), docs[0].info.pages.len(), docs[0].dirty), (1, 1, true));
+    assert_eq!(docs[0].info.outline.len(), 1, "the heading is a bookmark");
+}

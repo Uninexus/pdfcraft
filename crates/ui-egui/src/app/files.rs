@@ -1152,6 +1152,7 @@ impl PdfCraftApp {
         #[cfg(not(target_arch = "wasm32"))]
         filters.push(FileFilter::new(tl!("Office documents").to_string(), pdfcraft_engine::OFFICE_EXTENSIONS));
         filters.push(FileFilter::new(tl!("Text").to_string(), &pdfcraft_engine::TEXT_EXTENSIONS));
+        filters.push(FileFilter::new("Markdown", &pdfcraft_engine::MARKDOWN_EXTENSIONS));
         #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
         filters.push(FileFilter::new(tl!("All files").to_string(), &["*"]));
         filters

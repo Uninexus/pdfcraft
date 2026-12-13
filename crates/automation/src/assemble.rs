@@ -69,6 +69,22 @@ impl Automation {
                 })?;
                 (format!("{title}.pdf"), bytes)
             }
+            "markdown" => {
+                let (title, text) = match (a.opt_str("text")?, a.opt_str("path")?) {
+                    (Some(t), _) => ("Markdown".to_string(), t.to_string()),
+                    (None, Some(p)) => {
+                        let path = self.resolve(p, false)?;
+                        let t = read_input(&path)?;
+                        (path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), pdfcraft_engine::decode_text(&t))
+                    }
+                    (None, None) => return Err(ToolError::InvalidArgs("markdown needs `text` or `path`".into())),
+                };
+                let bytes = self.session.create_from_markdown(&title, &text).map_err(|e| match e {
+                    pdfcraft_engine::EditError::Create(pdfcraft_engine::CreateError::Invalid(m)) => ToolError::InvalidArgs(m),
+                    e => failed(e),
+                })?;
+                (format!("{title}.pdf"), bytes)
+            }
             "office" => {
                 // One Word, Excel, PowerPoint, OpenDocument or RTF file, converted by the installed
                 // LibreOffice. A file's kind is decided by its bytes, so anything else is refused
@@ -319,10 +335,10 @@ impl Automation {
                 return Err(too_much());
             }
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            use pdfcraft_engine::SourceKind::{Image, Office, Pdf, Text};
-            if !matches!(pdfcraft_engine::source_kind(&name, &bytes), Some(Pdf | Image | Text | Office)) {
+            use pdfcraft_engine::SourceKind::{Image, Markdown, Office, Pdf, Text};
+            if !matches!(pdfcraft_engine::source_kind(&name, &bytes), Some(Pdf | Image | Text | Markdown | Office)) {
                 return Err(ToolError::InvalidArgs(format!(
-                    "{p} can't be inserted: use a PDF, a picture (PNG, JPEG, JPEG 2000, TIFF, GIF or BMP), a .txt file or a Word, Excel, PowerPoint, OpenDocument or RTF file"
+                    "{p} can't be inserted: use a PDF, a picture (PNG, JPEG, JPEG 2000, TIFF, GIF or BMP), a .txt or .md file or a Word, Excel, PowerPoint, OpenDocument or RTF file"
                 )));
             }
             sources.push((name, Arc::new(bytes)));

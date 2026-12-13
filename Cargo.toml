@@ -14,6 +14,7 @@ repository = "https://github.com/storytold/pdfcraft"
 [workspace.dependencies]
 # The framework facade: every framework crate is reached through it (contract head); its features pick the crates.
 craft = { git = "https://github.com/Uninexus/craft-libs", version = "0.1.0", rev = "ee5d571fbc9b3431a1bc3ce96869f5473accb380", default-features = false }
+craft-flow = { git = "https://github.com/Uninexus/craft-libs", version = "0.1.0", rev = "ee5d571fbc9b3431a1bc3ce96869f5473accb380" }
 craft-markdown = { version = "0.1.0", git = "https://github.com/Uninexus/craft-libs", rev = "ee5d571fbc9b3431a1bc3ce96869f5473accb380" }
 # Small, revision-bound UI drafts; the existing engine remains the owner of PDF edits/history.
 edit-session = { path = "vendor/edit-session", version = "=0.1.0-alpha.2" }

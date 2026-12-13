@@ -6338,8 +6338,10 @@ dependencies = [
 name = "pdfcraft-create"
 version = "0.23.2"
 dependencies = [
+ "craft-flow",
  "craft-image-codecs",
  "craft-jpeg",
+ "craft-markdown",
  "craft-tiff",
  "encoding_rs",
  "hayro-ccitt",

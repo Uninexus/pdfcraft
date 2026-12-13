@@ -5,7 +5,7 @@
 
 use pdfcraft_cos::{Dict, Document, ObjRef, Object};
 use pdfcraft_fonts::pdf::Metrics;
-use pdfcraft_fonts::{helvetica_width, literal, win_ansi};
+use pdfcraft_fonts::{Std14, literal, win_ansi};
 
 use crate::CreateError;
 
@@ -53,19 +53,26 @@ pub(crate) fn undrawable_message(line: usize, c: char) -> String {
 /// The font a text document is set in.
 pub(crate) struct TextFont {
     font: ObjRef,
-    /// The bundled face's metrics; `None` for Helvetica.
+    /// The bundled face's metrics; `None` for a standard face.
     inter: Option<Metrics>,
+    /// The standard face, when `inter` is `None`.
+    std: Std14,
 }
 
 impl TextFont {
     /// Standard Helvetica in WinAnsiEncoding, added to `doc`.
     pub(crate) fn helvetica(doc: &mut Document) -> Self {
+        Self::standard(doc, Std14::Helvetica)
+    }
+
+    /// A standard-14 face in WinAnsiEncoding, added to `doc`.
+    pub(crate) fn standard(doc: &mut Document, std: Std14) -> Self {
         let mut font = Dict::new();
         font.set(b"Type".to_vec(), Object::name("Font"));
         font.set(b"Subtype".to_vec(), Object::name("Type1"));
-        font.set(b"BaseFont".to_vec(), Object::name("Helvetica"));
+        font.set(b"BaseFont".to_vec(), Object::name(std.base_font()));
         font.set(b"Encoding".to_vec(), Object::name("WinAnsiEncoding"));
-        Self { font: doc.add(font), inter: None }
+        Self { font: doc.add(font), inter: None, std }
     }
 
     /// The bundled face, embedded in `doc` once for every page.
@@ -75,7 +82,7 @@ impl TextFont {
         let name = pdfcraft_fonts::embedding::embed(doc, &mut fonts, face.bytes, face.family).map_err(CreateError::Invalid)?;
         let font = fonts.reference(name.as_bytes()).ok_or_else(|| CreateError::Invalid("the bundled face could not be added".into()))?;
         let dict = doc.dict(&Object::Ref(font)).ok_or_else(|| CreateError::Invalid("the bundled face could not be read".into()))?;
-        Ok(Self { font, inter: Some(Metrics::from_dict(doc, &dict)) })
+        Ok(Self { font, inter: Some(Metrics::from_dict(doc, &dict)), std: Std14::Helvetica })
     }
 
     /// The font object every page names.
@@ -87,7 +94,7 @@ impl TextFont {
     /// refuses them).
     pub(crate) fn width(&self, s: &str, size: f64) -> f64 {
         match &self.inter {
-            None => helvetica_width(s, size),
+            None => self.std.text_width(s, size),
             Some(m) => m.encode(s).map_or(0.0, |codes| m.codes(&codes).iter().map(|(code, _)| m.width(*code)).sum::<f64>() * size),
         }
     }
