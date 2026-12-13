@@ -162,6 +162,10 @@ pub(crate) fn run_shared_here(
 pub(crate) struct NoCodeFromStrings;
 
 impl HostHooks for NoCodeFromStrings {
+    fn local_timezone_offset_seconds(&self, unix_time_seconds: i64) -> i32 {
+        crate::local_time::offset_seconds(unix_time_seconds)
+    }
+
     fn ensure_can_compile_strings(&self, _: Realm, _: &[JsString], _: &JsString, _: bool, _: &mut Context) -> JsResult<()> {
         Err(JsNativeError::typ().with_message("scripts can't compile code from strings (eval, Function)").into())
     }
@@ -172,6 +176,10 @@ impl HostHooks for NoCodeFromStrings {
 pub(crate) struct CheckedCodeFromStrings;
 
 impl HostHooks for CheckedCodeFromStrings {
+    fn local_timezone_offset_seconds(&self, unix_time_seconds: i64) -> i32 {
+        crate::local_time::offset_seconds(unix_time_seconds)
+    }
+
     fn ensure_can_compile_strings(&self, _: Realm, parameters: &[JsString], body: &JsString, _: bool, _: &mut Context) -> JsResult<()> {
         let units = parameters.iter().chain(std::iter::once(body)).fold(0usize, |n, s| n.saturating_add(s.len()));
         if units > MAX_SCRIPT_BYTES {
