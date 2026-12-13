@@ -150,3 +150,30 @@ fn the_stacked_notice_keeps_its_buttons_in_view() {
     }
     assert!(!unlock.intersects(settings), "the buttons do not overlap: {unlock:?} {settings:?}");
 }
+
+/// The page-mark dialogs keep their buttons and fields inside a narrow window: rows that stand side
+/// by side in a wide one stack, and nothing is pushed past the dialog's edge.
+#[test]
+fn page_mark_dialogs_fit_a_narrow_window() {
+    for size in [egui::vec2(MIN_WINDOW_SIZE[0], MIN_WINDOW_SIZE[1]), egui::vec2(900.0, 900.0)] {
+        for (dialog, wanted) in
+            [("header-footer", &["Right Header Text", "Subset"][..]), ("watermark", &["Subset"][..]), ("background", &["Subset"][..])]
+        {
+            let mut h = harness(size);
+            let ctx = h.ctx.clone();
+            h.state_mut().open_bytes(&ctx, "doc.pdf", None, crate::control::fixture(3)).unwrap();
+            h.state_mut().set_option(&ctx, "dialog", dialog).unwrap();
+            h.run_steps(12);
+            let card = h.get_by_role(Role::Dialog).rect();
+            for name in wanted.iter().chain(&["Cancel", "OK"]) {
+                let role = match *name {
+                    "Subset" => Role::ComboBox,
+                    "Right Header Text" => Role::MultilineTextInput,
+                    _ => Role::Button,
+                };
+                let rect = h.get_by_role_and_label(role, name).rect();
+                assert!(card.left() <= rect.left() && rect.right() <= card.right(), "{dialog} at {size:?}: {name} is cut off: {rect:?} in {card:?}");
+            }
+        }
+    }
+}

@@ -10,6 +10,7 @@ use craft::behavior::CanvasTransform;
 use craft::host::queue::{JobQueue, Priority, QueueOptions, QueueOrder};
 use craft::pages::ui::{PageRangeChoices, PageRangeOptions};
 use craft::pages::{PageRange, PageScope, Subset};
+use craft::ui::buttons::Button;
 use craft::ui::contract::Show;
 use craft::ui::dialog::{DialogResult, dialog_id};
 use craft::ui::display::Text;
@@ -28,6 +29,28 @@ use pdfcraft_engine::{Backdrop, Background, DocId, Edit, FontFamily, HeaderFoote
 
 use super::marks_picture::{FileKey, Glass, Layer, PICTURE_SIDE, Picture, PictureMark, Rendered};
 use crate::PdfCraftApp;
+
+/// Below this window width three header or footer boxes side by side run past the dialog.
+const THREE_BOXES_WINDOW: f32 = 1000.0;
+
+/// Below this window width a dialog with a preview draws its buttons past its right edge once its
+/// rows scroll (the framework places them by the width the Preview check box's footer asks for), so
+/// there is no preview there: OK has to be reachable.
+const PREVIEW_WINDOW: f32 = 600.0;
+
+/// Below this window width the page range does not fit on one line.
+const RANGE_LINE_WINDOW: f32 = 800.0;
+
+/// The box key and its new text once the chosen page number or date format is typed into the box
+/// that last had the focus.
+fn with_token(fields: &DialogFields, page: bool) -> Option<(String, String)> {
+    let (formats, key): (&[&str], _) = if page { (&PAGE_FORMATS, "page_format") } else { (&DATE_FORMATS, "date_format") };
+    let format = fields.text(key).and_then(|k| k.parse::<usize>().ok()).and_then(|k| formats.get(k))?;
+    let focused = fields.int("hf.focused").map_or(0, |k| k.clamp(0, 5));
+    let box_key = format!("hf.text.{focused}");
+    let text = format!("{}{format}", fields.text(&box_key).unwrap_or_default());
+    Some((box_key, text))
+}
 
 /// How far a watermark may be moved from the page centre, in points.
 const MAX_OFFSET: f64 = 20_000.0;
@@ -778,17 +801,18 @@ fn percent(key: &str, label: &'static str, default: f64) -> Param {
 
 /// The six text boxes of Header & Footer: the box with focus is kept under `hf.focused`, which
 /// Insert Page Number and Insert Date type into.
-fn boxes_row() -> Param {
+fn boxes_row(narrow: bool) -> Param {
     let companions: Vec<String> = (0..6).map(|k| format!("hf.text.{k}")).chain(["hf.focused".to_string()]).collect();
-    Param::custom("hf.boxes", tl!("Header and footer text"), |ui, fields, _cx| {
+    Param::custom("hf.boxes", tl!("Header and footer text"), move |ui, fields, _cx| {
         let mut out: Option<egui::Response> = None;
         // Two rows of three, the header's boxes over the footer's, as production lays them out: one row of six runs
-        // past the dialog's edge.
+        // past the dialog's edge. A narrow window has room for one.
+        let across = if narrow { 1 } else { 3 };
         ui.vertical(|ui| {
-            for (row, names) in BOX_NAMES.chunks(3).enumerate() {
+            for (row, names) in BOX_NAMES.chunks(across).enumerate() {
                 ui.horizontal(|ui| {
                     for (col, name) in names.iter().enumerate() {
-                        let k = row * 3 + col;
+                        let k = row * across + col;
                         let key = format!("hf.text.{k}");
                         let before = fields.text(&key).unwrap_or_default().to_owned();
                         let mut text = before.clone();
@@ -816,6 +840,16 @@ fn boxes_row() -> Param {
                     }
                 });
             }
+            // The footer has no room for these two in a narrow window.
+            if narrow {
+                for (page, label) in [(true, tl!("Insert Page Number")), (false, tl!("Insert Date"))] {
+                    if Button::new(label).show(ui).clicked()
+                        && let Some((key, text)) = with_token(fields, page)
+                    {
+                        fields.set(key, FieldValue::Text(text));
+                    }
+                }
+            }
         });
         out.unwrap_or_else(|| ui.response())
     })
@@ -838,7 +872,7 @@ fn file_rows(rows: &mut Vec<Param>) {
 }
 
 /// The rows of the dialog for `kind`; `which` are Update's choices of header and footer.
-fn rows(kind: MarkKind, g: &Geometry, which: Option<&[(String, String)]>) -> Vec<Param> {
+fn rows(kind: MarkKind, g: &Geometry, which: Option<&[(String, String)]>, narrow: bool) -> Vec<Param> {
     let mut rows = Vec::new();
     match kind {
         MarkKind::HeaderFooter | MarkKind::Bates => {
@@ -859,7 +893,7 @@ fn rows(kind: MarkKind, g: &Geometry, which: Option<&[(String, String)]>) -> Vec
                 // The four margins stand on one line.
                 rows.push(if k == 0 { margin } else { margin.beside_previous() });
             }
-            rows.push(boxes_row());
+            rows.push(boxes_row(narrow));
             let list = |formats: &[&str]| {
                 formats.iter().enumerate().map(|(k, f)| (k.to_string(), f.trim_matches(['<', '>']).to_string())).collect::<Vec<_>>()
             };
@@ -923,8 +957,18 @@ fn rows(kind: MarkKind, g: &Geometry, which: Option<&[(String, String)]>) -> Vec
     }
     // Production's Background and Watermark put the range on one line with no page count; Header & Footer keeps
     // Acrobat's rows.
-    let choices = if matches!(kind, MarkKind::Background | MarkKind::Watermark) { PageRangeChoices::Line } else { PageRangeChoices::Acrobat };
+    let line = matches!(kind, MarkKind::Background | MarkKind::Watermark);
+    let choices = match (narrow, line) {
+        // A narrow window takes the Subset on a row of its own: at the end of the range's line it
+        // widens the dialog past the window, and OK with it.
+        (true, _) => PageRangeChoices::FromTo,
+        (false, true) => PageRangeChoices::Line,
+        (false, false) => PageRangeChoices::Acrobat,
+    };
     rows.push(PageRangeOptions::param("range", tl!("Page Range Options"), g.count, g.current, choices));
+    if narrow {
+        rows.push(Param::custom("range.subset", tl!("Subset"), |ui, fields, _| PageRangeOptions::subset_select(ui, fields, "range")));
+    }
     rows
 }
 
@@ -1341,7 +1385,10 @@ impl PdfCraftApp {
         let heading = title(kind, replace);
         // Passed inline: a closure made apart from the call gets one lifetime for its argument and result.
         // PLAN: assumed `self.dialogs: DialogHost`, `self.host`/`self.wake` (pdf-hub-w1 note 11)
+        let window = ctx.clone();
         let mut dialog = HostedParamDialog::new(ctx, dialog_key(kind), fields, move |fields: &mut DialogFields| {
+            let width = window.content_rect().width();
+            let narrow = width < if kind == MarkKind::HeaderFooter { THREE_BOXES_WINDOW } else { RANGE_LINE_WINDOW };
             let mut draft = base.clone();
             read_fields(&mut draft, fields, kind, &units);
             let has_file = fields.text("file.path").is_some_and(|p| !p.is_empty());
@@ -1349,11 +1396,11 @@ impl PdfCraftApp {
             let applies = notes.applies;
             let refusal = notes.reason.clone();
             let alone = draft.removed_alone(kind).is_some();
-            let mut dialog = ParamDialog::new(dialog_key(kind), heading.clone(), rows(kind, &geometry, which.as_deref()))
+            let mut dialog = ParamDialog::new(dialog_key(kind), heading.clone(), rows(kind, &geometry, which.as_deref(), narrow))
                 .values(craft::ui::contract::Bind::bound(fields))
-                .previews(true)
+                .previews(width >= PREVIEW_WINDOW)
                 .ok_enabled(notes.ready)
-                .extra_buttons(if kind == MarkKind::HeaderFooter {
+                .extra_buttons(if kind == MarkKind::HeaderFooter && !narrow {
                     vec![("insert.page".to_string(), tl!("Insert Page Number").into()), ("insert.date".to_string(), tl!("Insert Date").into())]
                 } else {
                     Vec::new()
@@ -1453,17 +1500,11 @@ impl PdfCraftApp {
                 }
             });
         }
-        if let Some(action) = action {
-            let (formats, key): (&[&str], _) = if action == "insert.page" { (&PAGE_FORMATS, "page_format") } else { (&DATE_FORMATS, "date_format") };
-            let format = fields.text(key).and_then(|k| k.parse::<usize>().ok()).and_then(|k| formats.get(k));
-            let focused = fields.int("hf.focused").map_or(0, |k| k.clamp(0, 5));
-            if let Some(format) = format {
-                let box_key = format!("hf.text.{focused}");
-                let text = format!("{}{format}", fields.text(&box_key).unwrap_or_default());
-                if let Some(dialog) = self.dialogs.get_mut_by_id::<HostedParamDialog>(id) {
-                    dialog.set_field(box_key, FieldValue::Text(text));
-                }
-            }
+        if let Some(action) = action
+            && let Some((box_key, text)) = with_token(&fields, action == "insert.page")
+            && let Some(dialog) = self.dialogs.get_mut_by_id::<HostedParamDialog>(id)
+        {
+            dialog.set_field(box_key, FieldValue::Text(text));
         }
 
         let Some(doc) = self.session.get(doc_id) else {
