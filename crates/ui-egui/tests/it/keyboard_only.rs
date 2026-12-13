@@ -742,3 +742,73 @@ fn closing_a_dialog_gives_the_focus_back() {
     h.run_steps(8);
     assert_eq!(focused(&h), before, "after a dialog opened from the command palette");
 }
+
+/// Advanced search's word options by keys alone: Tab reaches each under its name, Space sets it, Enter runs a folder
+/// search, and a Boolean query that can't be read says why, on screen and to a screen reader.
+#[test]
+fn the_search_options_work_from_the_keyboard() {
+    let dir = crate::folder_search::folder();
+    let mut h = start(ScriptedFiles::answering([Picked::Paths(vec![dir.path().to_path_buf()])]));
+    let ctx = h.ctx.clone();
+    h.state_mut().open_bytes(&ctx, "book.pdf", None, book()).unwrap();
+    h.run_steps(8);
+    palette(&mut h, "edit.search_folder");
+    let find = |h: &H| {
+        let f = h.state().views[0].find.as_ref().unwrap();
+        (f.boolean, f.stemming, f.all_words, f.near, f.distance)
+    };
+    let tick = |h: &mut H, name: &str| {
+        tab_to(h, Role::CheckBox, name);
+        press(h, Key::Space);
+    };
+    // Replaces the query and runs it: Enter in the field.
+    let search = |h: &mut H, query: &str| {
+        tab_to(h, Role::TextInput, "Search");
+        command(h, Key::A);
+        type_text(h, query);
+        press(h, Key::Enter);
+    };
+    let results = |h: &mut H| {
+        assert!(support::step_until(h, |h| !h.state().folder_search.running() && h.state().folder_search.summary.is_some()), "searched");
+        h.state().folder_search.found()
+    };
+
+    tick(&mut h, "Other forms of English words");
+    tick(&mut h, "Match all of the words");
+    tick(&mut h, "Only words near each other");
+    assert_eq!(find(&h), (false, true, true, true, 10));
+    tab_to(&mut h, Role::SpinButton, "Words apart");
+    // "invoices" reaches "invoice" only as another form of it.
+    search(&mut h, "alpha invoices");
+    assert_eq!(results(&mut h), 2, "both words, side by side, in one.pdf");
+
+    tick(&mut h, "Boolean query (AND, OR, NOT)");
+    let (boolean, stemming, all_words, ..) = find(&h);
+    assert!(boolean && stemming && !all_words, "Boolean replaces all of the words");
+    let reason = "The parentheses don't pair up";
+    let shown = |h: &H| h.query_all_by(|n| n.label().is_some_and(|l| l == reason) || n.value().is_some_and(|v| v == reason)).count();
+    // Deleting the closing parenthesis breaks the query: the reason shows, and the live region says it once.
+    tab_to(&mut h, Role::TextInput, "Search");
+    command(&mut h, Key::A);
+    type_text(&mut h, "(alpha OR gamma)");
+    assert_eq!(shown(&h), 0);
+    // The release is held back, so each step is one frame and the announcement's own is seen.
+    let backspace = |pressed| egui::Event::Key { key: Key::Backspace, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+    h.input_mut().events.push(backspace(true));
+    let mut heard = 0;
+    for _ in 0..4 {
+        h.step();
+        heard = heard.max(shown(&h));
+    }
+    h.input_mut().events.push(backspace(false));
+    assert_eq!(heard, 2, "on screen and in the live region");
+    h.run_steps(4);
+    assert_eq!(shown(&h), 1, "announced once, still on screen");
+    // Enter starts nothing: the last results stay and no failure is reported.
+    press(&mut h, Key::Enter);
+    let folder = &h.state().folder_search;
+    assert!(!folder.running() && folder.error.is_none() && folder.found() == 2, "{:?}", folder.error);
+    search(&mut h, "(alpha OR gamma)");
+    assert_eq!(shown(&h), 0);
+    assert_eq!(results(&mut h), 2, "one.pdf's alpha and two.pdf's gamma");
+}

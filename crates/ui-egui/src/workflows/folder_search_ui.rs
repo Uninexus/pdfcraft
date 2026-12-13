@@ -168,6 +168,11 @@ impl PdfCraftApp {
         let (any_word, all_words) = (find.any_word, find.all_words);
         let (boolean, stemming) = (find.boolean, find.stemming);
         let proximity = (find.near && find.all_words).then_some(find.distance);
+        // The engine would refuse it in English: say why in the interface language, and keep the last results.
+        if let Some(error) = find.query_error() {
+            self.notify(crate::panels::search_ui::query_reason(error).to_string());
+            return;
+        }
         // A result nobody took (an earlier search that was dropped) is not this search's.
         while self.folder_search_jobs.try_recv().is_some() {}
         self.folder_search.clear();

@@ -12,7 +12,7 @@ use egui_kittest::kittest::Queryable;
 use pdfcraft_ui_egui::PdfCraftApp;
 
 /// A PDF with one line of text on each page.
-fn pdf(pages: &[&str]) -> Vec<u8> {
+pub(crate) fn pdf(pages: &[&str]) -> Vec<u8> {
     let n = pages.len();
     let mut objs = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
@@ -43,7 +43,7 @@ fn pdf(pages: &[&str]) -> Vec<u8> {
 }
 
 /// A folder with two searchable files and one that is not a PDF.
-fn folder() -> TempDir {
+pub(crate) fn folder() -> TempDir {
     let dir = TempDir::new();
     std::fs::write(dir.path().join("one.pdf"), pdf(&["alpha invoice"])).unwrap();
     std::fs::write(dir.path().join("two.pdf"), pdf(&["beta words", "gamma invoice"])).unwrap();
