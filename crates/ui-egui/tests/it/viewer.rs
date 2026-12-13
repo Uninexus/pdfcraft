@@ -1654,6 +1654,34 @@ fn advanced_search_lists_results_with_context() {
 }
 
 #[test]
+fn advanced_search_can_match_any_of_the_words() {
+    let mut h = harness();
+    let i = h.state().active.unwrap();
+    assert!(h.execute("edit.advanced_search"));
+    h.run_steps(2);
+    // Both words are in the document, never next to each other in this order.
+    h.state_mut().views[i].find.as_mut().unwrap().query = "PAGE pages".into();
+    let found = |h: &mut egui_kittest::Harness<'_, pdfcraft_ui_egui::PdfCraftApp>, want: fn(usize) -> bool| {
+        for _ in 0..3000 {
+            h.run_steps(2);
+            if h.state().views[i].find.as_ref().is_some_and(|f| want(f.matches.len())) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        false
+    };
+    h.run_steps(5);
+    assert_eq!(h.state().views[i].find.as_ref().unwrap().matches.len(), 0, "the phrase is nowhere");
+    h.get_by_label("Match any of the words").click();
+    assert!(found(&mut h, |n| n >= 2), "each word is found on its own");
+    // The find bar has no such choice: closing the panel searches for the phrase again.
+    h.state_mut().choose_right_panel(None);
+    assert!(found(&mut h, |n| n == 0));
+    assert!(!h.state().views[i].find.as_ref().unwrap().any_word);
+}
+
+#[test]
 fn optimizer_audits_space_usage() {
     let mut h = harness();
     assert!(h.execute("optimize.advanced"));

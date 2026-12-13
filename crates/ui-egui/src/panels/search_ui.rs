@@ -94,6 +94,13 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     if before != (find.options.whole_word, find.options.match_case) {
         find.case_query.clear();
     }
+    let before = find.any_word;
+    Row::new().show(ui, |ui, _| {
+        Checkbox::new(Bind::bound(&mut find.any_word)).label(tl!("Match any of the words").to_string()).show(ui);
+    });
+    if before != find.any_word {
+        find.case_query.clear();
+    }
     let before = (find.include_comments, find.include_bookmarks);
     Row::new().show(ui, |ui, _| {
         Checkbox::new(Bind::bound(&mut find.include_comments)).label(tl!("Include comments").to_string()).show(ui);
@@ -110,6 +117,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
             query,
             match_case: case,
             whole_word: whole,
+            any_word: find.any_word,
             comments: find.include_comments,
             bookmarks: find.include_bookmarks,
         };

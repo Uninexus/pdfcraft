@@ -86,6 +86,7 @@ pub(crate) struct Wanted {
     pub query: String,
     pub match_case: bool,
     pub whole_word: bool,
+    pub any_word: bool,
     pub comments: bool,
     pub bookmarks: bool,
 }
@@ -135,7 +136,7 @@ fn snippet(text: &pdfcraft_render::PageText, page: usize, range: std::ops::Range
 }
 
 /// Takes the page texts a document has read since the last pass.
-fn absorb(doc: &mut DocHits, view: &DocView, query: &str, case: bool, whole: bool, room_total: usize) -> usize {
+fn absorb(doc: &mut DocHits, view: &DocView, wanted: &Wanted, room_total: usize) -> usize {
     let mut taken = 0usize;
     let mut pages: Vec<usize> = view.session.texts.keys().copied().filter(|p| !doc.scanned.contains(p)).collect();
     pages.sort_unstable();
@@ -147,7 +148,7 @@ fn absorb(doc: &mut DocHits, view: &DocView, query: &str, case: bool, whole: boo
         }
         let Some(text) = view.session.texts.get(&page) else { continue };
         // One past the room proves that more exist.
-        let found = text.find_opts_limited(query, case, whole, room.saturating_add(1));
+        let found = text.find_words(&wanted.query, wanted.match_case, wanted.whole_word, wanted.any_word, room.saturating_add(1));
         let more = found.len() > room;
         let hits: Vec<Match> = found.into_iter().take(room).map(|range| snippet(text, page, range)).collect();
         taken += hits.len();
@@ -198,7 +199,7 @@ impl OpenDocsSearch {
                     let mut doc = DocHits::new(key, name.clone(), view.page_count());
                     if let Some(open) = session.get(view.id) {
                         let options = craft::text::find::FindOptions { match_case: case, whole_word: whole, ..Default::default() };
-                        let mut listed = crate::canvas::listed_matches(open, query, &options, wanted.comments, wanted.bookmarks);
+                        let mut listed = crate::canvas::listed_matches(open, query, &options, wanted.any_word, wanted.comments, wanted.bookmarks);
                         let room = MAX_PER_DOCUMENT.min(MAX_TOTAL.saturating_sub(total));
                         doc.capped = listed.len() > room;
                         listed.truncate(room);
@@ -212,7 +213,7 @@ impl OpenDocsSearch {
             let Some(doc) = self.docs.get_mut(at) else { continue };
             doc.name.clone_from(name);
             doc.pages = view.page_count();
-            total += absorb(doc, view, query, case, whole, MAX_TOTAL.saturating_sub(total));
+            total += absorb(doc, view, wanted, MAX_TOTAL.saturating_sub(total));
             if total >= MAX_TOTAL {
                 self.total_capped = true;
             }
@@ -353,14 +354,15 @@ impl PdfCraftApp {
             .active
             .and_then(|a| self.views.get(a))
             .and_then(|v| v.find.as_ref())
-            .map(|f| (f.query.clone(), f.options.match_case, f.options.whole_word));
+            .map(|f| (f.query.clone(), f.options.match_case, f.options.whole_word, f.any_word));
         self.active = Some(i);
         self.combine_tab.focused = false;
         if let Some(view) = self.views.get_mut(i) {
-            if let Some((query, match_case, whole_word)) = carried {
+            if let Some((query, match_case, whole_word, any_word)) = carried {
                 let find = view.find.get_or_insert_with(|| crate::canvas::Find::with(view.find_choices));
                 (find.query, find.in_panel) = (query, true);
                 (find.options.match_case, find.options.whole_word) = (match_case, whole_word);
+                find.any_word = any_word;
                 find.case_query.clear();
             }
             view.go_to_page(page);
