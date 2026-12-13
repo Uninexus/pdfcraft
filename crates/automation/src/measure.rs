@@ -75,7 +75,10 @@ impl Automation {
                 let n = u64::try_from(n).ok().filter(|n| *n >= 1).ok_or_else(|| ToolError::InvalidArgs("page must be 1 or more".into()))?;
                 let pages = doc.info.pages.len() as u64;
                 if n > pages {
-                    return Err(ToolError::InvalidArgs(format!("page {n} is out of range: the document has {pages} pages")));
+                    return Err(ToolError::InvalidArgs(format!(
+                        "page {n} is out of range: the document has {total}",
+                        total = pdfcraft_engine::counted(usize::try_from(pages).unwrap_or(usize::MAX), "page", "pages")
+                    )));
                 }
                 Some((n - 1) as usize)
             }

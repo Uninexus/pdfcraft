@@ -307,7 +307,14 @@ impl Run<'_> {
             if let Err(e) = written {
                 let (n, total) = (done.to_string(), numbered.len().to_string());
                 let args = [("n", n.as_str()), ("total", total.as_str()), ("name", &name_of(&file.target)), ("e", &e)];
-                return crate::i18n::fmt(tl!("Wrote {n} of {total} numbered copies; couldn't write {name}: {e}"), &args);
+                return crate::i18n::fmt(
+                    if numbered.len() == 1 {
+                        tl!("Wrote {n} of 1 numbered copy; couldn't write {name}: {e}")
+                    } else {
+                        tl!("Wrote {n} of {total} numbered copies; couldn't write {name}: {e}")
+                    },
+                    &args,
+                );
             }
         }
         let n = numbered.len().to_string();

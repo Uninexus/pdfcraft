@@ -278,6 +278,8 @@ fn inspect_with(doc: &Document, limit_percent: f64, min_bleed_mm: Option<f64>, m
             severity: "info",
             message: if untrimmed == pages.len() {
                 "No page has a TrimBox, so bleed can't be measured.".to_string()
+            } else if untrimmed == 1 {
+                format!("1 of {} pages has no TrimBox, so its bleed can't be measured.", pages.len())
             } else {
                 format!("{untrimmed} of {} pages have no TrimBox, so their bleed can't be measured.", pages.len())
             },
@@ -883,7 +885,7 @@ mod tests {
         let trim: Vec<_> = report.findings.iter().filter(|f| f.id == "page-trim").collect();
         assert_eq!(trim.len(), 1, "{:?}", report.findings);
         assert_eq!((trim[0].severity, trim[0].page), ("info", None));
-        assert!(trim[0].message.starts_with("1 of 2 pages"), "{}", trim[0].message);
+        assert_eq!(trim[0].message, "1 of 2 pages has no TrimBox, so its bleed can't be measured.");
         assert_eq!(report.resolution_unknown, 0);
         assert!(report.text().contains("50 ppi"));
         assert!(report.text().contains("verification only"));

@@ -99,7 +99,8 @@ impl PdfCraftApp {
         if made > 0 {
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(dir) = &dir {
-                self.notify_fmt("Wrote {n} files to {dir}", &[("n", &made.to_string()), ("dir", &dir.display().to_string())]);
+                let template = if made == 1 { "Wrote 1 file to {dir}" } else { "Wrote {n} files to {dir}" };
+                self.notify_fmt(template, &[("n", &made.to_string()), ("dir", &dir.display().to_string())]);
             }
             #[cfg(target_arch = "wasm32")]
             self.notify(crate::i18n::trn(crate::i18n::current(), made as u64, "Downloaded {n} PDF", "Downloaded {n} PDFs"));
@@ -150,9 +151,16 @@ impl PdfCraftApp {
         };
         let n = converted.to_string();
         let message = if !refused.is_empty() {
-            crate::i18n::fmt(tl!("Created a PDF from {n} files; left out: {names}"), &[("n", &n), ("names", &refused.join(", "))])
+            crate::i18n::fmt(
+                if converted == 1 {
+                    tl!("Created a PDF from 1 file; left out: {names}")
+                } else {
+                    tl!("Created a PDF from {n} files; left out: {names}")
+                },
+                &[("n", &n), ("names", &refused.join(", "))],
+            )
         } else {
-            crate::i18n::fmt(tl!("Created a PDF from {n} files"), &[("n", &n)])
+            crate::i18n::fmt(if converted == 1 { tl!("Created a PDF from 1 file") } else { tl!("Created a PDF from {n} files") }, &[("n", &n)])
         };
         let before = self.views.len();
         self.open_created("Combined.pdf", bytes, &message);

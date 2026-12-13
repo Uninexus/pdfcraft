@@ -2615,7 +2615,7 @@ fn full_screen_hides_the_notice_bar_and_the_page_fits_whole() {
         app
     });
     h.run_steps(8);
-    let notice = |h: &Harness<'static, PdfCraftApp>| h.query_by_label_contains("interactive form fields").is_some();
+    let notice = |h: &Harness<'static, PdfCraftApp>| h.query_by_label_contains("interactive form field").is_some();
     assert!(notice(&h), "the form notice shows in the window");
     h.key_press_modifiers(Modifiers::COMMAND, Key::L);
     h.run_steps(6);

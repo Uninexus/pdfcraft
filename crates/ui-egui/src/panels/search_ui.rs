@@ -167,11 +167,17 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let status = if find.query.trim().is_empty() {
         String::new()
     } else if matches.is_empty() && searched < pages {
-        crate::i18n::fmt(tl!("Searching… {s} of {p} pages"), &[("s", &searched.to_string()), ("p", &pages.to_string())])
+        crate::i18n::fmt(
+            if pages == 1 { tl!("Searching… {s} of 1 page") } else { tl!("Searching… {s} of {p} pages") },
+            &[("s", &searched.to_string()), ("p", &pages.to_string())],
+        )
     } else {
         let n = matches.len();
         let more = if searched < pages {
-            crate::i18n::fmt(tl!(" (searching… {s} of {p} pages)"), &[("s", &searched.to_string()), ("p", &pages.to_string())])
+            crate::i18n::fmt(
+                if pages == 1 { tl!(" (searching… {s} of 1 page)") } else { tl!(" (searching… {s} of {p} pages)") },
+                &[("s", &searched.to_string()), ("p", &pages.to_string())],
+            )
         } else {
             String::new()
         };

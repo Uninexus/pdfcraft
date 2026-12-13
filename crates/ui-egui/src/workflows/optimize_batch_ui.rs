@@ -342,9 +342,19 @@ fn summary(results: &[FileResult], total: usize, cancelled: bool, dir: &Path) ->
     let failed: Vec<String> = results.iter().filter_map(|r| r.result.as_ref().err().map(|why| format!("{}: {why}", r.name))).collect();
     let (n, t) = (written.to_string(), total.to_string());
     let mut message = if cancelled {
-        crate::i18n::fmt(tl!("Optimizing was cancelled after {n} of {t} files. Those are written; the rest were not."), &[("n", &n), ("t", &t)])
+        crate::i18n::fmt(
+            if total == 1 {
+                tl!("Optimizing was cancelled after {n} of 1 file. Those are written; the rest were not.")
+            } else {
+                tl!("Optimizing was cancelled after {n} of {t} files. Those are written; the rest were not.")
+            },
+            &[("n", &n), ("t", &t)],
+        )
     } else if written > 0 {
-        crate::i18n::fmt(tl!("Optimized {n} of {t} files into {dir}."), &[("n", &n), ("t", &t), ("dir", &dir.display().to_string())])
+        crate::i18n::fmt(
+            if total == 1 { tl!("Optimized {n} of 1 file into {dir}.") } else { tl!("Optimized {n} of {t} files into {dir}.") },
+            &[("n", &n), ("t", &t), ("dir", &dir.display().to_string())],
+        )
     } else if failed.is_empty() {
         tl!("There were no PDFs to optimize.").to_string()
     } else {

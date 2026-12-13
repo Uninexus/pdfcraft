@@ -289,7 +289,10 @@ impl Session {
                 };
                 match rebuilt {
                     Some((b, i, mut c)) => {
-                        c.note_repair(format!("the page tree is missing; its {} pages were found by scanning the file", i.pages.len()));
+                        c.note_repair(match i.pages.len() {
+                            1 => "the page tree is missing; its 1 page was found by scanning the file".to_string(),
+                            n => format!("the page tree is missing; its {n} pages were found by scanning the file"),
+                        });
                         (b, i, Ok(Ok(c)))
                     }
                     None => (bytes, info, Ok(Ok(cos))),

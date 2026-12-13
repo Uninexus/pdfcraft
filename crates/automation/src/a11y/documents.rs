@@ -496,7 +496,11 @@ impl Automation {
             .unwrap_or(0);
         let pages = crate::json::one_based(&raw)?;
         if let Some(p) = pages.iter().find(|p| **p >= max_pages) {
-            return Err(ToolError::InvalidArgs(format!("page {} is out of range: the document has {max_pages} pages", p + 1)));
+            return Err(ToolError::InvalidArgs(format!(
+                "page {} is out of range: the document has {total}",
+                p + 1,
+                total = pdfcraft_engine::counted(max_pages, "page", "pages")
+            )));
         }
         Ok(pages)
     }

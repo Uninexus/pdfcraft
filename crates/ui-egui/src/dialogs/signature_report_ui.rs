@@ -123,13 +123,23 @@ impl PdfCraftApp {
         };
         line(crate::i18n::fmt(tl!("Signer labels of {name}"), &[("name", &clean(&doc.name, 200))]));
         line(crate::i18n::fmt(
-            tl!("{fields} form fields, {assigned} with a signer, {missing} signature fields with none"),
+            match (doc.form.len(), missing.len()) {
+                (1, 1) => tl!("1 form field, {assigned} with a signer, 1 signature field with none"),
+                (1, _) => tl!("1 form field, {assigned} with a signer, {missing} signature fields with none"),
+                (_, 1) => tl!("{fields} form fields, {assigned} with a signer, 1 signature field with none"),
+                _ => tl!("{fields} form fields, {assigned} with a signer, {missing} signature fields with none"),
+            },
             &[("fields", &doc.form.len().to_string()), ("assigned", &assigned.len().to_string()), ("missing", &missing.len().to_string())],
         ));
         line(match &plan {
-            PlanNote::Found(p) => {
-                crate::i18n::fmt(tl!("The signing plan beside the file has {n} signers or approvers."), &[("n", &p.len().to_string())])
-            }
+            PlanNote::Found(p) => crate::i18n::fmt(
+                if p.len() == 1 {
+                    tl!("The signing plan beside the file has 1 signer or approver.")
+                } else {
+                    tl!("The signing plan beside the file has {n} signers or approvers.")
+                },
+                &[("n", &p.len().to_string())],
+            ),
             PlanNote::None => tl!("There is no signing plan beside the file, so the labels were not checked against one.").to_string(),
             PlanNote::NotChecked => tl!("The document has no saved .pdf file, so no signing plan was looked for.").to_string(),
             PlanNote::Unreadable(why) => crate::i18n::fmt(tl!("The signing plan beside the file cannot be used: {why}"), &[("why", why.as_str())]),
@@ -178,7 +188,14 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         Text::new(tl!("A summary made on this computer. The document is not changed.")).shade(Shade::Muted).show(ui);
         SelectableText::new(w.title(), &shown).multiline().show(ui);
         if more > 0 {
-            let line = crate::i18n::fmt(tl!("… and {n} more lines (Copy report has them all)"), &[("n", &more.to_string())]);
+            let line = crate::i18n::fmt(
+                if more == 1 {
+                    tl!("… and 1 more line (Copy report has it all)")
+                } else {
+                    tl!("… and {n} more lines (Copy report has them all)")
+                },
+                &[("n", &more.to_string())],
+            );
             Text::new(line).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
         }
     });

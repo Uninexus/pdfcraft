@@ -1551,7 +1551,7 @@ fn dismissing_the_signature_banner_of_a_signed_form_reveals_the_form_notice() {
     create_signing_id(&mut h);
     sign_with_created_id(&mut h, &dir);
     // The signature banner stands in front of the form notice.
-    assert!(h.query_by_label_contains("interactive form fields").is_none(), "one notice bar at a time");
+    assert!(h.query_by_label_contains("interactive form field").is_none(), "one notice bar at a time");
     h.get_by_label("At least one signature has problems.").get_by_label("Dismiss").click();
     h.run_steps(2);
     assert!(h.query_by_label_contains("signature has problems").is_none(), "the signature banner is dismissed");
@@ -1578,5 +1578,5 @@ fn dismissing_the_signature_banner_of_a_signed_form_reveals_the_form_notice() {
     h.get_by_label("Add to trusted certificates").click();
     h.run_steps(3);
     h.get_by_label("Signed and all signatures are valid.");
-    assert!(h.query_by_label_contains("interactive form fields").is_none(), "the signature banner is in front again");
+    assert!(h.query_by_label_contains("interactive form field").is_none(), "the signature banner is in front again");
 }

@@ -112,7 +112,11 @@ impl Guides {
 /// finite or lies off the displayed page (its edges are on it).
 fn position_on_page(doc: &crate::Document, page: usize, axis: GuideAxis, position: f64) -> Result<f64, EditError> {
     let Some(info) = doc.info.pages.get(page) else {
-        return Err(EditError::Invalid(format!("page {} is out of range: the document has {} pages", page + 1, doc.info.pages.len())));
+        return Err(EditError::Invalid(format!(
+            "page {} is out of range: the document has {}",
+            page + 1,
+            crate::counted(doc.info.pages.len(), "page", "pages")
+        )));
     };
     let limit = f64::from(match axis {
         GuideAxis::Vertical => info.width,
@@ -371,7 +375,11 @@ impl Session {
     ) -> Result<(Option<GridSnap>, Option<GridSnap>), EditError> {
         let doc = self.get(id).ok_or(EditError::NoDocument)?;
         let Some(info) = doc.info.pages.get(page) else {
-            return Err(EditError::Invalid(format!("page {} is out of range: the document has {} pages", page + 1, doc.info.pages.len())));
+            return Err(EditError::Invalid(format!(
+                "page {} is out of range: the document has {}",
+                page + 1,
+                crate::counted(doc.info.pages.len(), "page", "pages")
+            )));
         };
         grid.check()?;
         if let Some(t) = tolerance

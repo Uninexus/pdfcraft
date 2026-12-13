@@ -434,7 +434,14 @@ fn report_body(ui: &mut egui::Ui, report: &PrintReadiness) {
     let shown = lines.iter().take(MAX_DETAIL_LINES).copied().collect::<Vec<_>>().join("\n");
     SelectableText::new(tl!("Measured"), &shown).multiline().show(ui);
     if lines.len() > MAX_DETAIL_LINES {
-        let more = crate::i18n::fmt(tl!("… and {n} more lines (Copy report has them all)"), &[("n", &(lines.len() - MAX_DETAIL_LINES).to_string())]);
+        let more = crate::i18n::fmt(
+            if lines.len() - MAX_DETAIL_LINES == 1 {
+                tl!("… and 1 more line (Copy report has it all)")
+            } else {
+                tl!("… and {n} more lines (Copy report has them all)")
+            },
+            &[("n", &(lines.len() - MAX_DETAIL_LINES).to_string())],
+        );
         Text::new(more).shade(Shade::Muted).show(ui);
     }
     // The engine's own sentence, the one the text report ends with.

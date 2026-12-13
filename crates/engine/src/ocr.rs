@@ -962,7 +962,11 @@ impl OcrShot {
         if self.output_mode == OutputMode::EditableText && !words.is_empty() {
             let missing = pdfcraft_fonts::TextPlan::for_words(words.iter().map(|w| w.text.as_str())).missing();
             if missing > 0 {
-                notes.push(format!("{missing} characters had no font that could show them and appear as ? in the output"));
+                notes.push(if missing == 1 {
+                    "1 character had no font that could show it and appears as ? in the output".to_string()
+                } else {
+                    format!("{missing} characters had no font that could show them and appear as ? in the output")
+                });
             }
         }
         OcrPage { page, words, already_on_page: already.len(), skipped: None, notes }

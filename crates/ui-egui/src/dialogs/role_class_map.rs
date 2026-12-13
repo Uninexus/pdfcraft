@@ -217,7 +217,10 @@ pub(crate) fn open_class_map(app: &mut PdfCraftApp, ctx: &egui::Context) {
         }
         for (i, row) in rows.iter().enumerate() {
             let n = row.items.to_string();
-            let label = crate::i18n::fmt(tl!("{class}: {kind}, {n} attribute objects"), &[("class", &row.class), ("kind", row.kind), ("n", &n)]);
+            let label = crate::i18n::fmt(
+                if row.items == 1 { tl!("{class}: {kind}, 1 attribute object") } else { tl!("{class}: {kind}, {n} attribute objects") },
+                &[("class", &row.class), ("kind", row.kind), ("n", &n)],
+            );
             if row.removable {
                 params.push(Param::new(format!("rm.{i}"), label, ParamKind::bool(false)).tooltip(tl!("Check to remove this class.")));
             } else {

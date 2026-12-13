@@ -4,7 +4,7 @@ use egui_kittest::{Harness, kittest::Queryable};
 use pdfcraft_testkit::Pdf;
 use pdfcraft_ui_egui::{PdfCraftApp, settings::PdfCraftSettings};
 
-const REMINDER: &str = "This document contains 1 interactive form fields.";
+const REMINDER: &str = "This document contains 1 interactive form field.";
 const PREFERENCE: &str = "Show form field reminder";
 
 /// Build one synthetic AcroForm text field for reminder-visibility regressions.
@@ -187,7 +187,7 @@ fn a_hidden_form_reminder_does_not_hide_security_notices() {
         let saved = legacy(&serde_json::json!({"show_form_field_reminder":show}).to_string());
         let mut h = harness(Some(saved), bytes.clone());
         let id = h.state().views[0].id;
-        h.get_by_label_contains("interactive form fields. This document is secured. Some changes are restricted by its security settings.");
+        h.get_by_label_contains("interactive form field. This document is secured. Some changes are restricted by its security settings.");
         h.get_by_label("Security settings");
         let before = h.state().views[0].session.highlight_fields;
         let label = if before { "Hide field highlights" } else { "Highlight fields" };
@@ -206,7 +206,7 @@ fn a_hidden_form_reminder_does_not_hide_security_notices() {
         let saved = snapshot(h.state());
         assert_eq!(h.state().settings_snapshot().behavior.show_form_field_reminder.unwrap(), show);
         let h = harness(Some(saved), bytes.clone());
-        h.get_by_label_contains("interactive form fields. This document is secured.");
+        h.get_by_label_contains("interactive form field. This document is secured.");
         h.get_by_label("Security settings");
     }
 }

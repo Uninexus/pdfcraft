@@ -1383,13 +1383,19 @@ fn batch_summary(ok: usize, words: usize, skipped: usize, failed: &[String], not
         crate::i18n::fmt(tl!("Recognized {w} words in {n} files"), &[("w", &words.to_string()), ("n", &ok.to_string())])
     };
     if skipped > 0 {
-        msg.push_str(&crate::i18n::fmt(tl!("; {n} files already had text"), &[("n", &skipped.to_string())]));
+        msg.push_str(&crate::i18n::fmt(
+            if skipped == 1 { tl!("; 1 file already had text") } else { tl!("; {n} files already had text") },
+            &[("n", &skipped.to_string())],
+        ));
     }
     if !failed.is_empty() {
         msg.push_str(&crate::i18n::fmt(tl!("; failed: {list}"), &[("list", &failed.join("; "))]));
     }
     if let Some(rest) = not_run {
-        msg.push_str(&crate::i18n::fmt(tl!("; cancelled — {n} files were not run"), &[("n", &rest.to_string())]));
+        msg.push_str(&crate::i18n::fmt(
+            if rest == 1 { tl!("; cancelled — 1 file was not run") } else { tl!("; cancelled — {n} files were not run") },
+            &[("n", &rest.to_string())],
+        ));
     }
     for note in notes {
         msg.push_str("; ");

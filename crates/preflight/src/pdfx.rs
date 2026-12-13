@@ -230,7 +230,9 @@ pub fn verify(doc: &Document, requested: Option<Family>) -> Report {
         add("fonts-embedded", format!("The font {name} isn't embedded."), None);
     }
     let more = seen.len().saturating_sub(MAX_PAGE_FINDINGS);
-    if more > 0 {
+    if more == 1 {
+        add("fonts-embedded", "1 more font isn't embedded.".to_string(), None);
+    } else if more > 1 {
         add("fonts-embedded", format!("{more} more fonts aren't embedded."), None);
     }
     report
@@ -275,7 +277,9 @@ fn page_findings(add: &mut impl FnMut(&'static str, String, Option<usize>), rule
         add(rule, pattern.replace("{}", &(page + 1).to_string()), Some(*page));
     }
     let more = found.len().saturating_sub(MAX_PAGE_FINDINGS);
-    if more > 0 {
+    if more == 1 {
+        add(rule, "1 more page has the same problem.".to_string(), None);
+    } else if more > 1 {
         add(rule, format!("{more} more pages have the same problem."), None);
     }
 }

@@ -35,7 +35,11 @@ impl Automation {
             return Err(ToolError::InvalidArgs(format!("{key} must list at least one page")));
         }
         if let Some(p) = pages.iter().find(|p| **p >= n) {
-            return Err(ToolError::InvalidArgs(format!("page {} is out of range: the document has {n} pages", p + 1)));
+            return Err(ToolError::InvalidArgs(format!(
+                "page {} is out of range: the document has {total}",
+                p + 1,
+                total = pdfcraft_engine::counted(n, "page", "pages")
+            )));
         }
         Ok(pages)
     }
@@ -50,7 +54,11 @@ impl Automation {
         let Some(at) = a.opt_int(key)? else { return Ok(None) };
         let n = self.doc(a)?.info.pages.len();
         if at < 1 || at as usize > n + 1 {
-            return Err(ToolError::InvalidArgs(format!("{key} must be between 1 and {} (the document has {n} pages)", n + 1)));
+            return Err(ToolError::InvalidArgs(format!(
+                "{key} must be between 1 and {} (the document has {total})",
+                n + 1,
+                total = pdfcraft_engine::counted(n, "page", "pages")
+            )));
         }
         Ok(Some(at as usize - 1))
     }
@@ -119,7 +127,10 @@ impl Automation {
         let id = DocId(doc);
         let n = self.session.get(id).ok_or_else(|| failed(format!("no open document with id {doc} (see doc_list)")))?.info.pages.len();
         if page < 1 || page > n {
-            return Err(ToolError::InvalidArgs(format!("page {page} is out of range: the document has {n} pages")));
+            return Err(ToolError::InvalidArgs(format!(
+                "page {page} is out of range: the document has {total}",
+                total = pdfcraft_engine::counted(n, "page", "pages")
+            )));
         }
         let out = self.renderer(id)?.render(RenderRequest { page: page - 1, kind: RequestKind::Pixels, tile: None, scale, tag: 0, preview: false });
         if let Some(e) = out.error {
@@ -132,7 +143,10 @@ impl Automation {
         let n = self.doc(a)?.info.pages.len();
         let p = a.int("page")?;
         if p < 1 || p as usize > n {
-            return Err(ToolError::InvalidArgs(format!("page {p} is out of range: the document has {n} pages")));
+            return Err(ToolError::InvalidArgs(format!(
+                "page {p} is out of range: the document has {total}",
+                total = pdfcraft_engine::counted(n, "page", "pages")
+            )));
         }
         Ok(p as usize - 1)
     }
@@ -292,7 +306,12 @@ impl Automation {
         let start = match a.opt_int("start_page")? {
             None => 0,
             Some(p) if p >= 1 && usize::try_from(p).is_ok_and(|p| p <= n) => usize::try_from(p - 1).unwrap_or(0),
-            Some(p) => return Err(ToolError::InvalidArgs(format!("start_page {p} is out of range: the document has {n} pages"))),
+            Some(p) => {
+                return Err(ToolError::InvalidArgs(format!(
+                    "start_page {p} is out of range: the document has {total}",
+                    total = pdfcraft_engine::counted(n, "page", "pages")
+                )));
+            }
         };
         let skip = usize::try_from(a.opt_int("skip")?.unwrap_or(0).max(0)).unwrap_or(usize::MAX);
         let stop_at_limit = a.opt_bool("stop_at_limit")?.unwrap_or(false);

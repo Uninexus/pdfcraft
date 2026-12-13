@@ -10218,7 +10218,7 @@ fn convert_colours_from_the_dialog() {
     // The mode bar has a "Convert" too: the dialog's button is the last one.
     h.query_all_by_label("Convert").last().unwrap().click();
     h.run_steps(3);
-    assert_eq!(support::shown_notice(&h).unwrap(), "Converted 2 colours and 0 pictures on 1 pages");
+    assert_eq!(support::shown_notice(&h).unwrap(), "Converted 2 colours and 0 pictures on 1 page");
     assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Convert colours"));
     assert!(h.execute("prepress.convert_colors"));
     h.run_steps(2);
