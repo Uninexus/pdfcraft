@@ -214,6 +214,7 @@ impl PdfCraftApp {
                     "compare" => Some(RightPanel::Compare),
                     "destinations" => Some(RightPanel::Destinations),
                     "articles" => Some(RightPanel::Articles),
+                    "history" => Some(RightPanel::History),
                     "none" => None,
                     other => return Err(format!("unknown panel {other}")),
                 };

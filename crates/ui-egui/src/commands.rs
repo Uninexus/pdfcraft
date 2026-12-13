@@ -354,6 +354,8 @@ impl PdfCraftApp {
                 }))
             && (spec.needs != commands::Needs::TwoPageView || self.active.and_then(|i| self.views.get(i)).is_some_and(crate::DocView::cover_applies))
             && match spec.id {
+                "edit.checkpoint" => self.active_ids().and_then(|(_, id)| self.session.get(id)).is_some_and(|d| d.editable()),
+                "edit.checkpoint_restore" | "edit.checkpoint_delete" => self.selected_checkpoint().is_some(),
                 arrange if pdfcraft_engine::ArrangeOp::from_command(arrange).is_some() => pdfcraft_engine::ArrangeOp::from_command(arrange)
                     .is_some_and(|op| {
                         self.active.and_then(|i| self.views.get(i)).is_some_and(|v| {
@@ -893,6 +895,9 @@ impl PdfCraftApp {
             "edit.undo" => self.undo(ctx),
             "edit.redo" => self.redo(ctx),
             "edit.history" => crate::history_ui::open(self),
+            "edit.checkpoint" => self.add_checkpoint(ctx),
+            "edit.checkpoint_restore" => self.restore_selected_checkpoint(ctx),
+            "edit.checkpoint_delete" => self.delete_selected_checkpoint(),
             arrange if pdfcraft_engine::ArrangeOp::from_command(arrange).is_some() => {
                 if let Some(op) = pdfcraft_engine::ArrangeOp::from_command(arrange) {
                     return Some(self.arrange_selected_objects(ctx, op));

@@ -58,6 +58,8 @@ pub enum RightPanel {
     Destinations,
     /// The article threads of the document.
     Articles,
+    /// The undo history and the checkpoints.
+    History,
 }
 
 /// Quick-action bar tools (the vertical floating strip).

@@ -14,6 +14,7 @@ mod destinations;
 mod edit;
 mod fields;
 pub(super) mod format_text_ui;
+pub(crate) mod history;
 mod layers;
 pub(super) mod organize_panel;
 mod pages;

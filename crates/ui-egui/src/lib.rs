@@ -842,6 +842,8 @@ pub struct PdfCraftApp {
     pub js_dialog: Option<js_dialogs::JsDialog>,
     pub a11y: a11y_ui::A11yState,
     pub(crate) tags_state: tags_ui::State,
+    /// The Undo history panel's name field and selection.
+    pub(crate) history_panel: panels::history::State,
     /// Rules skipped by hand, for the document they were skipped in.
     pub a11y_skipped: std::collections::HashSet<(DocId, pdfcraft_engine::a11y::Rule)>,
     /// List the OS key store's signing identities among the digital IDs (the desktop app).

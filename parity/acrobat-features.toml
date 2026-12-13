@@ -534,11 +534,11 @@ title = "History panel with named snapshots"
 area = "A"
 tier = "P2"
 milestone = "M4"
-status = "partial"
-commands = ["edit.history"]
-tools = ["doc_history", "edit_undo", "edit_redo"]
-evidence = ["crates/ui-egui/tests/it/history.rs::the_history_dialog_goes_back_and_forward_several_steps", "crates/automation/tests/it/automation.rs::the_undo_history_follows_undo_and_redo"]
-notes = "Edit > Undo history lists the steps to redo and to undo and goes to the chosen one (up to 200 each way). Missing: a docked panel that stays open, and named snapshots."
+status = "shipped"
+commands = ["edit.history", "edit.checkpoint", "edit.checkpoint_restore", "edit.checkpoint_delete"]
+tools = ["doc_history", "edit_undo", "edit_redo", "checkpoint_add", "checkpoint_restore", "checkpoint_delete"]
+evidence = ["crates/ui-egui/tests/it/history.rs::the_history_dialog_goes_back_and_forward_several_steps", "crates/automation/tests/it/automation.rs::the_undo_history_follows_undo_and_redo", "crates/ui-egui/tests/it/history.rs::the_history_panel_takes_and_restores_checkpoints", "crates/automation/tests/it/automation.rs::a_checkpoint_is_added_restored_and_deleted_by_name"]
+notes = "Edit > Undo history goes to a chosen step (up to 200 each way). The docked Undo history panel (View > Side panels) lists the same steps and the checkpoints: up to 20 per document, restored as an undoable step, kept until the document is closed (not saved in the file), and discarded by Revert, signing, and changes that take content out or change the security."
 
 [[feature]]
 id = "core.autosave"

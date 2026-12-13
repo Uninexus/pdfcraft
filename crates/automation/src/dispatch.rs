@@ -196,7 +196,25 @@ impl Automation {
             "doc_history" => {
                 let (undo, redo) = self.doc(&a)?.history();
                 let said = |steps: Vec<&pdfcraft_engine::Label>| steps.iter().map(|l| l.to_string()).collect::<Vec<_>>();
-                json!({ "undo": said(undo), "redo": said(redo) })
+                json!({ "undo": said(undo), "redo": said(redo), "checkpoints": self.doc(&a)?.checkpoints() })
+            }
+            "checkpoint_add" => {
+                let id = self.doc(&a)?.id;
+                self.session.add_checkpoint(id, a.str("name")?).map_err(failed)?;
+                json!({ "checkpoints": self.doc(&a)?.checkpoints() })
+            }
+            "checkpoint_restore" | "checkpoint_delete" => {
+                let doc = self.doc(&a)?;
+                let (id, wanted) = (doc.id, a.str("name")?.trim());
+                let at = doc.checkpoints().iter().position(|s| *s == wanted);
+                let at = at.ok_or_else(|| ToolError::InvalidArgs(format!("no checkpoint is named {wanted:?}; doc_history lists them")))?;
+                if name == "checkpoint_restore" {
+                    let label = self.session.restore_checkpoint(id, at).map_err(failed)?.to_string();
+                    json!({ "restored": label, "document": summary(self.doc(&a)?) })
+                } else {
+                    self.session.remove_checkpoint(id, at).map_err(failed)?;
+                    json!({ "checkpoints": self.doc(&a)?.checkpoints() })
+                }
             }
             "edit_redo" => {
                 let id = self.doc(&a)?.id;

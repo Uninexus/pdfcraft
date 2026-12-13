@@ -85,7 +85,12 @@ pub(crate) fn pass(app: &mut PdfCraftApp, ctx: &egui::Context) {
     }
     let (direction, count) = entry.split_at(entry.len().min(1));
     let Ok(count) = count.parse::<usize>() else { return };
-    let undo = direction == "u";
+    go(app, ctx, direction == "u", count);
+}
+
+/// Takes back (`undo`) or puts back `count` steps, one at a time, stopping at the first step that
+/// doesn't apply.
+pub(crate) fn go(app: &mut PdfCraftApp, ctx: &egui::Context, undo: bool, count: usize) {
     let mut done = 0;
     while done < count && app.history_step(ctx, undo, count == 1) {
         done += 1;

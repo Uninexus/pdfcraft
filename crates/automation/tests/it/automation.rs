@@ -19133,3 +19133,20 @@ fn image_pages_go_on_a_chosen_paper_size_through_every_create_tool() {
     assert!(close(image_page, A4) || close(image_page, (A4.1, A4.0)), "the image page did go on the sheet: {image_page:?}");
     assert!(pages.len() > 2, "all three sources contributed pages: {}", pages.len());
 }
+
+/// A checkpoint is kept, listed, restored as an undoable step and deleted by name.
+#[test]
+fn a_checkpoint_is_added_restored_and_deleted_by_name() {
+    let dir = workdir("checkpoints");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    ok(&mut a, "checkpoint_add", json!({ "doc": doc, "name": "as opened" }));
+    assert!(matches!(err(&mut a, "checkpoint_add", json!({ "doc": doc, "name": "as opened" })), ToolError::Failed(_)));
+    ok(&mut a, "form_add_field", json!({ "doc": doc, "page": 1, "type": "text", "name": "one", "rect": [20, 100, 180, 120] }));
+    assert_eq!(ok(&mut a, "doc_history", json!({ "doc": doc }))["checkpoints"], json!(["as opened"]));
+    let restored = ok(&mut a, "checkpoint_restore", json!({ "doc": doc, "name": "as opened" }));
+    assert_eq!(restored["restored"], "Restore checkpoint as opened");
+    assert_eq!(ok(&mut a, "edit_undo", json!({ "doc": doc }))["undone"], "Restore checkpoint as opened");
+    assert_eq!(ok(&mut a, "checkpoint_delete", json!({ "doc": doc, "name": "as opened" }))["checkpoints"], json!([]));
+    assert!(matches!(err(&mut a, "checkpoint_restore", json!({ "doc": doc, "name": "as opened" })), ToolError::InvalidArgs(_)));
+}

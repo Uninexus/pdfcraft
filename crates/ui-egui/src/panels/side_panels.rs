@@ -66,10 +66,12 @@ pub enum PanelId {
     Destinations,
     /// [`RightPanel::Articles`].
     Articles,
+    /// [`RightPanel::History`].
+    History,
 }
 
 /// The side panels, in the order the rail lists them.
-const SIDE: [PanelId; 13] = [
+const SIDE: [PanelId; 14] = [
     PanelId::Comments,
     PanelId::Bookmarks,
     PanelId::Pages,
@@ -83,6 +85,7 @@ const SIDE: [PanelId; 13] = [
     PanelId::Compare,
     PanelId::Destinations,
     PanelId::Articles,
+    PanelId::History,
 ];
 
 impl PanelId {
@@ -105,6 +108,7 @@ impl PanelId {
             Self::Compare => "compare",
             Self::Destinations => "destinations",
             Self::Articles => "articles",
+            Self::History => "history",
         }
     }
 
@@ -129,6 +133,7 @@ impl PanelId {
             Self::Compare => RightPanel::Compare,
             Self::Destinations => RightPanel::Destinations,
             Self::Articles => RightPanel::Articles,
+            Self::History => RightPanel::History,
             Self::Tools | Self::Toolbar | Self::Document => return None,
         })
     }
@@ -151,6 +156,7 @@ impl From<RightPanel> for PanelId {
             RightPanel::Compare => Self::Compare,
             RightPanel::Destinations => Self::Destinations,
             RightPanel::Articles => Self::Articles,
+            RightPanel::History => Self::History,
         }
     }
 }
@@ -408,6 +414,7 @@ pub(crate) fn side_label(panel: RightPanel) -> String {
         RightPanel::Compare => "Compare",
         RightPanel::Destinations => "Destinations",
         RightPanel::Articles => "Articles",
+        RightPanel::History => "Undo history",
     };
     crate::i18n::t(title).to_owned()
 }
@@ -428,6 +435,7 @@ fn side_icon(panel: RightPanel) -> &'static str {
         RightPanel::Compare => "git-compare",
         RightPanel::Destinations => "pin",
         RightPanel::Articles => "columns-3",
+        RightPanel::History => "rotate_ccw",
     }
 }
 
@@ -683,7 +691,7 @@ pub(crate) fn rail_anchor(app: &PdfCraftApp) -> Option<PanelId> {
         SIDE.contains(panel)
             && match panel {
                 PanelId::Accessibility => checked || open == Some(*panel),
-                PanelId::Search | PanelId::Compare | PanelId::Destinations | PanelId::Articles => open == Some(*panel),
+                PanelId::Search | PanelId::Compare | PanelId::Destinations | PanelId::Articles | PanelId::History => open == Some(*panel),
                 _ => true,
             }
     })
@@ -749,7 +757,7 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
     let checked = app.active_ids().is_some_and(|(_, id)| app.a11y.report.as_ref().is_some_and(|(d, _)| *d == id));
     let listed = |panel: &PanelId| match panel {
         PanelId::Accessibility => checked || open == Some(*panel),
-        PanelId::Search | PanelId::Compare | PanelId::Destinations | PanelId::Articles => open == Some(*panel),
+        PanelId::Search | PanelId::Compare | PanelId::Destinations | PanelId::Articles | PanelId::History => open == Some(*panel),
         _ => true,
     };
     let inset = app.notice_inset + crate::canvas::rulers::top_room(app);

@@ -2473,10 +2473,19 @@ fn all_tools() -> Vec<ToolDef> {
             .ro()
             .cmd("sign.preview")
             .with(schema(json!({ "doc": doc() }), &["doc"])),
-        t("doc_history", "Undo history", "Edit ▸ Undo history: the steps edit_undo would take back (undo) and edit_redo would put back (redo), each list with the next step first.")
+        t("doc_history", "Undo history", "Edit ▸ Undo history: the steps edit_undo would take back (undo) and edit_redo would put back (redo), each list with the next step first. Also the names of the document's checkpoints, oldest first.")
             .ro()
             .cmd("edit.history")
             .with(schema(json!({ "doc": doc() }), &["doc"])),
+        t("checkpoint_add", "Add checkpoint", "Edit ▸ Add checkpoint: keep the document as it is now under a name (one line, at most 100 characters, not already used), to restore later with checkpoint_restore. At most 20 checkpoints. Nothing in the document or its file changes; checkpoints last until the document is closed, and are discarded by Revert, by signing, and by applying, undoing or redoing a change that takes content out or changes the security (redactions, sanitizing, removing hidden information, protection).")
+            .cmd("edit.checkpoint")
+            .with(schema(json!({ "doc": doc(), "name": {"type":"string"} }), &["doc", "name"])),
+        t("checkpoint_restore", "Restore checkpoint", "Bring back the checkpoint as one edit, which edit_undo takes back. The checkpoint is kept. Checkpoint names are listed by doc_history.")
+            .cmd("edit.checkpoint_restore")
+            .with(schema(json!({ "doc": doc(), "name": {"type":"string"} }), &["doc", "name"])),
+        t("checkpoint_delete", "Delete checkpoint", "Forget the checkpoint. Nothing in the document changes.")
+            .cmd("edit.checkpoint_delete")
+            .with(schema(json!({ "doc": doc(), "name": {"type":"string"} }), &["doc", "name"])),
         t("edit_undo", "Undo", "Undo the last edit of a document.").cmd("edit.undo").with(schema(json!({ "doc": doc() }), &["doc"])),
         t("edit_redo", "Redo", "Redo the last undone edit of a document.").cmd("edit.redo").with(schema(json!({ "doc": doc() }), &["doc"])),
         t("command_list", "List commands", "Every registered PdfCraft command with its menu, shortcut, whether it is enabled now, and the tool that automates it.")

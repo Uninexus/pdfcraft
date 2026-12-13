@@ -192,6 +192,7 @@ pub const EDIT_LABELS: &[&str] = &[
     "Flatten Fill & Sign",
     "Protect with password",
     "Remove security",
+    "Restore checkpoint {name}",
 ];
 
 /// The names of the batches built below L7, which an interface shows in the same places as
@@ -215,6 +216,21 @@ pub const BATCH_LABELS: &[&str] = &[
 impl Edit {
     /// Label for the Edit menu and history ("Undo Rotate pages").
     pub fn label(&self) -> Label {
+        let mut label = self.wording();
+        label.removes_content = self.removes_content();
+        label
+    }
+
+    /// Whether this takes content out of the document or changes its security.
+    fn removes_content(&self) -> bool {
+        match self {
+            Edit::ApplyRedactions { .. } | Edit::Sanitize | Edit::RemoveHidden { .. } | Edit::Protect(_) | Edit::RemoveProtection => true,
+            Edit::Batch { edits, .. } => edits.iter().any(Edit::removes_content),
+            _ => false,
+        }
+    }
+
+    fn wording(&self) -> Label {
         match self {
             Edit::RotatePages { pages, .. } => plural("Rotate page", "Rotate pages", pages.len()),
             Edit::DeletePages { pages } => plural("Delete page", "Delete pages", pages.len()),

@@ -123,6 +123,13 @@ fn select_field_for(app: &mut PdfCraftApp, command: &str) {
     }
 }
 
+/// Restore and Delete act on the selected checkpoint: adding one selects it.
+fn select_checkpoint_for(app: &mut PdfCraftApp, id: &str) {
+    if matches!(id, "edit.checkpoint_restore" | "edit.checkpoint_delete") {
+        assert!(app.execute(&egui::Context::default(), "edit.checkpoint"));
+    }
+}
+
 #[test]
 fn every_registered_command_is_implemented() {
     for spec in COMMANDS {
@@ -261,6 +268,7 @@ fn every_registered_command_is_implemented() {
         if spec.id == "view.layout.cover" {
             app.set_option(&egui::Context::default(), "layout", "two-up").unwrap();
         }
+        select_checkpoint_for(&mut app, spec.id);
         select_field_for(&mut app, spec.id);
         // History commands need a real jump (and Back first to make Forward available).
         if matches!(spec.id, "view.previous_view" | "view.next_view") {
