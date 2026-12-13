@@ -164,6 +164,24 @@ fn save_commits_the_open_text_box() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A document saved under a new name is listed with the recent files, so it can be found again.
+#[test]
+fn save_as_lists_the_new_file_as_recent() {
+    let dir = staging_dir("save-as-recent");
+    let dest = dir.join("report.pdf");
+    let (mut h, files, jobs) = shown_with_picks();
+    let app = h.state_mut();
+    app.open_bytes(&egui::Context::default(), "a.pdf", None, one_page_pdf()).unwrap();
+    assert!(app.recent.is_empty());
+
+    app.save_active(&egui::Context::default(), SaveTarget::As);
+    answer_save(&mut h, &files, &jobs, &dest);
+    let recent = &h.state().recent;
+    assert_eq!(recent.len(), 1);
+    assert_eq!((recent[0].name.as_str(), Path::new(&recent[0].path), recent[0].pages), ("report.pdf", dest.as_path(), 1));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Moving pages cancels a drawing whose page index would now name another page; rotating the
 /// page keeps it.
 #[test]

@@ -505,10 +505,7 @@ impl PdfCraftApp {
         if let Some(p) = path {
             #[cfg(target_os = "macos")]
             crate::macos_association::repair(std::path::Path::new(&p));
-            self.recent.retain(|r| r.path != p);
-            self.recent_check.opened(&p);
-            self.recent.insert(0, RecentFile { name: name.to_string(), path: p, pages, size });
-            self.recent.truncate(self.recent_limit);
+            self.add_recent(name, p, pages, size);
         }
         // What the form's scripts said while it opened (messages, errors) shows now, not with
         // the next edit.
@@ -920,6 +917,14 @@ impl PdfCraftApp {
     /// file once made absolute).
     pub(crate) fn tab_showing(&self, path: &str) -> Option<usize> {
         self.views.iter().position(|v| self.session.get(v.id).and_then(|d| d.path.as_deref()).is_some_and(|p| same_file(p, path)))
+    }
+
+    /// Put the file at `path` first in the recent list.
+    pub(crate) fn add_recent(&mut self, name: &str, path: String, pages: usize, size: usize) {
+        self.recent.retain(|r| r.path != path);
+        self.recent_check.opened(&path);
+        self.recent.insert(0, RecentFile { name: name.to_string(), path, pages, size });
+        self.recent.truncate(self.recent_limit);
     }
 
     /// Open a file from a recent list: focus the tab already showing it, else open it (File ▸

@@ -506,8 +506,15 @@ impl PdfCraftApp {
         // Our own write is not a change on disk to reload (#431), and the flow is free again.
         #[cfg(not(target_arch = "wasm32"))]
         self.save_flow.written(&mut self.watch, id, dest);
-        if !self.finish_save(ctx, id, bytes, Some(dest_text)) {
+        // A file the document had not been saved to yet: it joins the recent files.
+        let new_file = !to_page && !self.session.get(id).and_then(|d| d.path.as_deref()).is_some_and(|p| crate::same_file(p, &dest_text));
+        let size = bytes.len();
+        if !self.finish_save(ctx, id, bytes, Some(dest_text.clone())) {
             return false;
+        }
+        if new_file && let Some(doc) = self.session.get(id) {
+            let (name, pages) = (doc.name.clone(), doc.info.pages.len());
+            self.add_recent(&name, dest_text, pages, size);
         }
         // A page that took the bytes reports where they went itself; the browser's downloads say
         // nothing, so the notice does.
