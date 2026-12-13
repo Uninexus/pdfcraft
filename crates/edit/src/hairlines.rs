@@ -13,6 +13,7 @@
 
 use pdfcraft_content::{Op, parse, serialize_ops};
 use pdfcraft_cos::{Dict, Document, Name, ObjRef, Object, Stream};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use crate::page_streams::PageStreams;
@@ -146,7 +147,7 @@ fn line_width_of(doc: &Document, gstates: Option<&Dict>, name: &[u8]) -> Option<
 fn rewrite(
     data: &[u8],
     state: &mut State,
-    h: &Hairlines,
+    Pass { h, go_on }: Pass<'_>,
     resources: Option<&Dict>,
     doc: &Document,
     forms: &mut Vec<Drawn>,
@@ -162,7 +163,11 @@ fn rewrite(
     let dict_of = |key: &[u8]| resources.and_then(|r| r.get(key)).map(|x| doc.resolve(x)).and_then(|x| x.as_dict().cloned());
     let xobjects = dict_of(&b"XObject"[..]);
     let gstates = dict_of(&b"ExtGState"[..]);
-    for mut op in ops.drain(..) {
+    for (at, mut op) in ops.drain(..).enumerate() {
+        // Stopped part way: the run is thrown away, so what is left is not rewritten.
+        if at % OPS_PER_CHECK == 0 && !go_on() {
+            break;
+        }
         match op.op.as_slice() {
             b"q" => {
                 state.stack.push((state.ctm, state.width));
@@ -255,8 +260,21 @@ fn rewrite(
     (changed.then(|| serialize_ops(&out)), fixed)
 }
 
+/// Content operators rewritten between two looks at whether to go on.
+const OPS_PER_CHECK: usize = 1 << 14;
+
+/// What rewriting a stream works to.
+#[derive(Clone, Copy)]
+struct Pass<'a> {
+    h: &'a Hairlines,
+    /// Asks whether to go on; `false` stops the run.
+    go_on: &'a dyn Fn() -> bool,
+}
+
 /// What a run keeps across pages.
-struct Run {
+struct Run<'a> {
+    /// Asks whether to go on; `false` stops the run.
+    go_on: &'a dyn Fn() -> bool,
     /// Each form already rewritten under a key, and the object drawn for it there.
     done: HashMap<(ObjRef, Key), ObjRef>,
     /// The forms drawn where this run does not rewrite: they are never changed in place.
@@ -340,7 +358,7 @@ fn fresh_name(xobjects: &Dict, name: &[u8]) -> Name {
 /// when its names must now point at other objects.
 fn fix_context(
     doc: &mut Document,
-    run: &mut Run,
+    run: &mut Run<'_>,
     h: &Hairlines,
     data: &[Vec<u8>],
     start: &State,
@@ -353,7 +371,7 @@ fn fix_context(
     let mut new: Vec<Option<Vec<u8>>> = Vec::with_capacity(data.len());
     let mut fixed = 0usize;
     for d in data {
-        let (bytes, count) = rewrite(d, &mut state, h, resources, doc, &mut drawn, &none);
+        let (bytes, count) = rewrite(d, &mut state, Pass { h, go_on: run.go_on }, resources, doc, &mut drawn, &none);
         fixed += count;
         new.push(bytes);
     }
@@ -408,7 +426,7 @@ fn fix_context(
         // The same rewrite again, with the renamed `Do`s.
         let mut state = start.clone();
         let mut again: Vec<Drawn> = Vec::new();
-        new = data.iter().map(|d| rewrite(d, &mut state, h, resources, &*doc, &mut again, &renames).0).collect();
+        new = data.iter().map(|d| rewrite(d, &mut state, Pass { h, go_on: run.go_on }, resources, &*doc, &mut again, &renames).0).collect();
     }
     (new, fixed, changed.then_some(repointed))
 }
@@ -416,7 +434,7 @@ fn fix_context(
 /// The object `r` is drawn as under `ctm` with line width `width` in effect, rewritten for
 /// them, and the strokes that rewrite fixed. It is `r` itself, rewritten in place, unless
 /// something else draws `r` differently; then it is a copy.
-fn fix_form(doc: &mut Document, run: &mut Run, h: &Hairlines, r: ObjRef, ctm: [f64; 6], width: f64, depth: usize) -> (ObjRef, usize) {
+fn fix_form(doc: &mut Document, run: &mut Run<'_>, h: &Hairlines, r: ObjRef, ctm: [f64; 6], width: f64, depth: usize) -> (ObjRef, usize) {
     let k = key_of(ctm, width);
     if let Some(&to) = run.done.get(&(r, k)) {
         return (to, 0);
@@ -490,16 +508,47 @@ fn fix_form(doc: &mut Document, run: &mut Run, h: &Hairlines, r: ObjRef, ctm: [f
 /// in place, once, at a nominal scale (see `fix_in_resources`), and those other uses of them are
 /// counted in [`Fixed::elsewhere`].
 pub fn fix_hairlines(doc: &mut Document, pages: &[usize], h: &Hairlines) -> Result<Fixed, EditError> {
+    Ok(fix_hairlines_watched(doc, pages, h, &|_, _| true)?.unwrap_or_default())
+}
+
+/// [`fix_hairlines`] that reports how far it is and can be stopped. `progress(done, total)`, in
+/// pages, is asked before each page and every so often inside one; `false` stops the run, which
+/// then gives `None` and leaves `doc` part changed, to be thrown away.
+pub fn fix_hairlines_watched(
+    doc: &mut Document,
+    pages: &[usize],
+    h: &Hairlines,
+    progress: &dyn Fn(usize, usize) -> bool,
+) -> Result<Option<Fixed>, EditError> {
     let all = page_list(doc);
     check(pages, all.len())?;
     if !h.in_range() {
         return Err(EditError::Invalid(format!("the hairline widths must be numbers of points, above 0 and at most {}", Hairlines::MAX_POINTS)));
     }
     let mut result = Fixed::default();
-    let mut run =
-        Run { done: HashMap::new(), shared: drawn_elsewhere(doc, pages), used: HashMap::new(), original: HashMap::new(), budget: MAX_FORMS };
+    // Once refused, every later look refuses too, so no part of the run carries on.
+    let stopped = Cell::new(false);
+    let done_pages = Cell::new(0usize);
+    let go_on = || {
+        if !stopped.get() && !progress(done_pages.get(), pages.len()) {
+            stopped.set(true);
+        }
+        !stopped.get()
+    };
+    let mut run = Run {
+        go_on: &go_on,
+        done: HashMap::new(),
+        shared: drawn_elsewhere(doc, pages),
+        used: HashMap::new(),
+        original: HashMap::new(),
+        budget: MAX_FORMS,
+    };
     let mut done_glyphs: HashSet<ObjRef> = HashSet::new();
-    for &i in pages {
+    for (n, &i) in pages.iter().enumerate() {
+        done_pages.set(n);
+        if !go_on() {
+            return Ok(None);
+        }
         let Some(page) = all.get(i).map(|p| page_now(doc, p)) else { continue };
         let resources = page.dict.get(b"Resources").map(|r| doc.resolve(r)).and_then(|r| r.as_dict().cloned());
         let mut page_fixed = 0usize;
@@ -520,7 +569,7 @@ pub fn fix_hairlines(doc: &mut Document, pages: &[usize], h: &Hairlines) -> Resu
         }
         if h.type3 || h.patterns {
             for res in resources_below(doc, resources.as_ref()) {
-                page_fixed += fix_in_resources(doc, Some(&res), h, &mut done_glyphs, &run.shared, &mut result.elsewhere)?;
+                page_fixed += fix_in_resources(doc, Some(&res), h, &mut done_glyphs, &run.shared, &mut result.elsewhere, run.go_on)?;
             }
         }
         if page_fixed > 0 {
@@ -528,7 +577,7 @@ pub fn fix_hairlines(doc: &mut Document, pages: &[usize], h: &Hairlines) -> Resu
             result.pages += 1;
         }
     }
-    Ok(result)
+    Ok((!stopped.get()).then_some(result))
 }
 
 /// `resources` and the resources of every form they reach (a form that names none uses its
@@ -569,6 +618,7 @@ fn fix_in_resources(
     done: &mut HashSet<ObjRef>,
     shared: &HashSet<ObjRef>,
     elsewhere: &mut usize,
+    go_on: &dyn Fn() -> bool,
 ) -> Result<usize, EditError> {
     let Some(res) = resources else { return Ok(0) };
     let mut fixed = 0usize;
@@ -622,7 +672,7 @@ fn fix_in_resources(
         let Ok(data) = s.decoded() else { continue };
         let res = s.dict.get(b"Resources").map(|x| doc.resolve(x)).and_then(|x| x.as_dict().cloned());
         let mut inner = Vec::new();
-        let (new, n_fixed) = rewrite(&data, &mut State::new(base, 1.0), h, res.as_ref(), doc, &mut inner, &none);
+        let (new, n_fixed) = rewrite(&data, &mut State::new(base, 1.0), Pass { h, go_on }, res.as_ref(), doc, &mut inner, &none);
         if let Some(bytes) = new {
             let mut dict = s.dict.clone();
             dict.remove(b"Length");

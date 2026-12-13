@@ -3,7 +3,7 @@
 //! share, and strokes under another transformation, keep their width.
 
 use pdfcraft_cos::{Document, Object};
-use pdfcraft_edit::{Hairlines, fix_hairlines};
+use pdfcraft_edit::{Hairlines, fix_hairlines, fix_hairlines_watched};
 use std::sync::Arc;
 
 /// A one-page document drawing `content`.
@@ -80,4 +80,25 @@ fn the_new_width_is_set_before_the_path_not_inside_it() {
     let t = content_text(&doc);
     assert!(t.contains("cm 2 w 0 0 m 10 0 l S 1 w 5 5 10 10 re f"), "{t}");
     assert!(!t.contains("l 2 w S"), "no w inside the path: {t}");
+}
+
+/// A long run is asked inside a page too, and stops when told to.
+#[test]
+fn a_run_can_be_stopped_part_way_through_a_page() {
+    let lines = "0 w 10 10 m 100 10 l S\n".repeat(20_000);
+    let asked = std::cell::Cell::new(0usize);
+    let watch = |done: usize, total: usize| {
+        assert_eq!((done, total), (0, 1));
+        asked.set(asked.get() + 1);
+        asked.get() < 3
+    };
+    let settings = Hairlines::default();
+    let mut doc = one_page(lines.as_bytes());
+    assert!(fix_hairlines_watched(&mut doc, &[0], &settings, &watch).unwrap().is_none());
+    // Refused once: never asked again.
+    assert_eq!(asked.get(), 3);
+
+    let mut doc = one_page(lines.as_bytes());
+    let all = fix_hairlines_watched(&mut doc, &[0], &settings, &|_, _| true).unwrap().expect("not stopped");
+    assert_eq!((all.lines, all.pages), (20_000, 1));
 }

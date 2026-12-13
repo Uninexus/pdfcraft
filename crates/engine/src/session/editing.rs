@@ -253,6 +253,13 @@ pub(crate) struct BegunEdit {
     generation: u64,
 }
 
+impl BegunEdit {
+    /// Whether `doc` is still as it was when this was made from it.
+    pub(crate) fn made_from(&self, doc: &Document) -> bool {
+        doc.generation == self.generation
+    }
+}
+
 impl Session {
     /// Whether `signed`, the document `doc` signed in the field named `field` (what
     /// [`Session::sign`] returned, not yet saved or adopted), is a file whose signatures are as
