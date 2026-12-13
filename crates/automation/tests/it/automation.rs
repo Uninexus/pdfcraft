@@ -12101,6 +12101,26 @@ fn comparing_documents_visually_within_page_ranges() {
     assert!(r["visual"].as_array().unwrap().is_empty(), "{r}");
 }
 
+/// The new-ID tool leaves a file that is there alone (it holds a private key), and refuses a
+/// country it could only drop.
+#[test]
+fn creating_a_digital_id_never_replaces_a_file_or_drops_the_country() {
+    let dir = workdir("digital-id-keeps");
+    let mut a = auto(&dir);
+    let args = json!({ "name": "Ada Lovelace", "key": "p256", "password": "secret12", "path": "ada.p12" });
+    ok(&mut a, "sign_id_create", args.clone());
+    let first = std::fs::read(dir.join("ada.p12")).unwrap();
+    let e = a.call("sign_id_create", &args).unwrap_err().to_string();
+    assert!(e.contains("already exists"), "{e}");
+    assert_eq!(std::fs::read(dir.join("ada.p12")).unwrap(), first);
+
+    let mut spelled = args;
+    spelled["path"] = json!("other.p12");
+    spelled["country"] = json!("Canada");
+    assert!(matches!(a.call("sign_id_create", &spelled), Err(ToolError::InvalidArgs(_))));
+    assert!(!dir.join("other.p12").exists());
+}
+
 /// A one-page document is "1 page" in the errors that give the page count.
 #[test]
 fn page_errors_count_one_page_in_the_singular() {
