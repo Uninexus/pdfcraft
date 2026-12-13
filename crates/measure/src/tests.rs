@@ -201,6 +201,22 @@ fn measurement_csv_quotes_newlines_and_blocks_formula_cells() {
 }
 
 #[test]
+fn a_level_line_on_screen_reads_level_whatever_the_page_rotation() {
+    for rotation in [0, 90, 180, 270] {
+        let mut d = fixture("", &format!("/Rotate {rotation}"), &[]);
+        // 60 points to the right as displayed.
+        let a = view_to_user(&d, 0, [20.0, 30.0]).unwrap();
+        let b = view_to_user(&d, 0, [80.0, 30.0]).unwrap();
+        add(&mut d, &new(Kind::Distance, vec![a, b]), &Meta::default()).unwrap();
+        let listed = list(&d).measurements.remove(0).reading;
+        close(listed.delta_x, 120.0);
+        close(listed.delta_y, 0.0);
+        close(listed.angle, 0.0);
+        close(listed.value, 120.0);
+    }
+}
+
+#[test]
 fn coordinates_roundtrip_for_crop_rotation_and_user_unit() {
     for rotation in [0, 90, 180, 270] {
         let d = fixture("", &format!("/UserUnit 2 /Rotate {rotation} /CropBox [10 20 210 320]"), &[]);

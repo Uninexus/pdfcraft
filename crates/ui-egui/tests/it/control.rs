@@ -1511,6 +1511,23 @@ fn measurement_tools_draw_live_calibrate_save_and_export() {
 }
 
 #[test]
+fn the_live_readout_follows_a_turned_view() {
+    let (mut h, c) = harness_pages(1);
+    h.set_option("zoom", "100").unwrap();
+    h.set_option("rotate", "90").unwrap();
+    ok(&mut h, &c, "ui.command", json!({"id":"measure.distance"}));
+    h.run_steps(3);
+    // Two points level with each other on screen, a quarter of the page apart.
+    let r = h.state().views[0].page_screen_rect(0).unwrap();
+    ok(&mut h, &c, "ui.click", json!({"x":r.left()+0.25*r.width(),"y":r.center().y}));
+    h.run_steps(2);
+    h.hover_at(egui::pos2(r.left() + 0.75 * r.width(), r.center().y));
+    h.run_steps(2);
+    let reading = h.state().views[0].session.measure.reading.clone().expect("a live reading");
+    assert!(reading.delta_x > 0.0 && reading.delta_y.abs() < 1e-3 && reading.angle.abs() < 1e-1, "{reading:?}");
+}
+
+#[test]
 fn a_1_to_50_scale_in_millimetres_measures_a_10_mm_line_as_500_mm() {
     // #2752: a plan drawn at 1:50 is "1 mm = 50 mm". The page side of the scale was fixed in
     // points, so this stored 1 pt = 50 mm, 72 / 25.4 = 2.835 times too big.
