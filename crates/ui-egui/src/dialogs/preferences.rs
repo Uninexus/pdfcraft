@@ -346,6 +346,7 @@ struct PrefsDraft {
     required_field_color: Option<[u8; 3]>,
     hide_empty_highlight_hover: bool,
     connector_lines: bool,
+    popup_text: crate::comments::PopupText,
     comment_tool_pinned: bool,
     flatten_fill_sign_on_save: bool,
     ask_to_lock_signatures: bool,
@@ -405,6 +406,7 @@ impl PrefsDraft {
             required_field_color: app.required_field_color,
             hide_empty_highlight_hover: app.comment_prefs.hide_empty_highlight_hover,
             connector_lines: app.comment_prefs.connector_lines,
+            popup_text: app.comment_prefs.popup_text,
             comment_tool_pinned: app.comment_prefs.pinned,
             flatten_fill_sign_on_save: app.flatten_fill_sign_on_save,
             ask_to_lock_signatures: app.ask_to_lock_signatures,
@@ -469,6 +471,7 @@ impl PrefsDraft {
             required_field_color: None,
             hide_empty_highlight_hover: prefs.hide_empty_highlight_hover,
             connector_lines: prefs.connector_lines,
+            popup_text: prefs.popup_text,
             comment_tool_pinned: prefs.pinned,
             flatten_fill_sign_on_save: false,
             ask_to_lock_signatures: true,
@@ -974,6 +977,7 @@ impl PreferencesModel for Prefs<'_> {
             ("forms.autocomplete", PrefValue::Choice(id)) => d.form_autocomplete = lookup(&autocomplete_table(), &id).unwrap_or(d.form_autocomplete),
             ("comment.hide_hover", PrefValue::Bool(v)) => d.hide_empty_highlight_hover = v,
             ("comment.connector", PrefValue::Bool(v)) => d.connector_lines = v,
+            ("comment.popup_text", PrefValue::Choice(id)) => d.popup_text = crate::comments::PopupText::from_name(&id).unwrap_or(d.popup_text),
             ("comment.pinned", PrefValue::Bool(v)) => d.comment_tool_pinned = v,
             ("fill.flatten", PrefValue::Bool(v)) => d.flatten_fill_sign_on_save = v,
             ("fill.ask_lock", PrefValue::Bool(v)) => d.ask_to_lock_signatures = v,
@@ -1195,6 +1199,7 @@ impl PreferencesModel for Prefs<'_> {
             "comment" => {
                 d.hide_empty_highlight_hover = fresh.hide_empty_highlight_hover;
                 d.connector_lines = fresh.connector_lines;
+                d.popup_text = fresh.popup_text;
                 d.comment_tool_pinned = fresh.comment_tool_pinned;
             }
             "fill" => {
@@ -1319,6 +1324,7 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.required_field_color = d.required_field_color;
         self.app.comment_prefs.hide_empty_highlight_hover = d.hide_empty_highlight_hover;
         self.app.comment_prefs.connector_lines = d.connector_lines;
+        self.app.comment_prefs.popup_text = d.popup_text;
         self.app.comment_prefs.pinned = d.comment_tool_pinned;
         self.app.blank_paper = d.blank_paper;
         self.app.flatten_fill_sign_on_save = d.flatten_fill_sign_on_save;
@@ -1589,6 +1595,20 @@ impl Prefs<'_> {
     }
 
     fn comment_page(&self) -> PageSpec<'_> {
+        use crate::comments::PopupText;
+        let popup_text_choices = || {
+            PopupText::ALL
+                .iter()
+                .map(|size| {
+                    let label = match size {
+                        PopupText::Small => tl!("Small"),
+                        PopupText::Medium => tl!("Medium"),
+                        PopupText::Large => tl!("Large"),
+                    };
+                    Entry::new(size.name(), label.to_string())
+                })
+                .collect()
+        };
         let d = &*self.draft;
         let rows = vec![
             RowSpec::new(
@@ -1597,6 +1617,7 @@ impl Prefs<'_> {
                 RowKind::Bool(d.hide_empty_highlight_hover),
             ),
             RowSpec::new("comment.connector", tl!("Show lines joining comments to their pop-ups"), RowKind::Bool(d.connector_lines)),
+            RowSpec::new("comment.popup_text", tl!("Pop-up text size"), RowKind::choice(d.popup_text.name(), popup_text_choices())),
             RowSpec::new("comment.pinned", tl!("Keep the selected comment tool selected after use"), RowKind::Bool(d.comment_tool_pinned))
                 .help(tl!("The same as the pin on the comment toolbar.")),
             RowSpec::new("comment.reset", tl!("Comment tool defaults"), RowKind::Custom).help(tl!(

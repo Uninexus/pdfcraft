@@ -266,6 +266,7 @@ impl PdfCraftApp {
             author: Some(self.comment_prefs.author.clone()),
             hide_empty_highlight_hover: Some(self.comment_prefs.hide_empty_highlight_hover),
             connector_lines: Some(self.comment_prefs.connector_lines),
+            popup_text_size: Some(self.comment_prefs.popup_text.name().to_string()),
             comment_tool_pinned: Some(self.comment_prefs.pinned),
         };
         let styles: Vec<serde_json::Value> = self
@@ -759,6 +760,9 @@ impl PdfCraftApp {
         }
         if let Some(on) = v.connector_lines {
             self.comment_prefs.connector_lines = on;
+        }
+        if let Some(size) = v.popup_text_size.as_deref().and_then(crate::comments::PopupText::from_name) {
+            self.comment_prefs.popup_text = size;
         }
         if let Some(pinned) = v.comment_tool_pinned {
             self.comment_prefs.pinned = pinned;

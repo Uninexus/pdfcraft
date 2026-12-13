@@ -382,6 +382,44 @@ pub struct CommentPrefs {
     pub hide_empty_highlight_hover: bool,
     /// Join a comment to its open pop-up with a faint line while either is pointed at or the comment is selected.
     pub connector_lines: bool,
+    /// How large the text of a comment's pop-up window reads.
+    pub popup_text: PopupText,
+}
+
+/// The sizes a comment pop-up's text can have (Preferences ▸ Comment).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PopupText {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl PopupText {
+    pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+
+    /// The name the settings file and `ui.set` use.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Medium => "medium",
+            Self::Large => "large",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|size| size.name() == name)
+    }
+
+    /// The theme's type role for it, so every theme and interface size applies.
+    pub(crate) fn role(self) -> craft::ui::style::TypeRole {
+        use craft::ui::style::TypeRole;
+        match self {
+            Self::Small => TypeRole::Caption,
+            Self::Medium => TypeRole::Body,
+            Self::Large => TypeRole::BodyLarge,
+        }
+    }
 }
 
 impl Default for CommentPrefs {
@@ -394,6 +432,7 @@ impl Default for CommentPrefs {
             group_tool: [CommentTool::Note, CommentTool::Highlight, CommentTool::Ink],
             hide_empty_highlight_hover: false,
             connector_lines: true,
+            popup_text: PopupText::default(),
         }
     }
 }

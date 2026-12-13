@@ -10644,8 +10644,8 @@ milestone = "M14"
 status = "partial"
 commands = []
 tools = []
-evidence = ["crates/ui-egui/tests/it/preferences.rs::preference_rows_apply_live_and_survive_closing", "crates/ui-egui/tests/it/viewer.rs::resetting_the_comment_tool_defaults_forgets_the_colours_and_keeps_the_name_and_the_pin"]
-notes = "Preferences ▸ Comment (the name on comments is in Identity): Keep the selected comment tool selected after use (the same persisted setting as the comment toolbar pin) and Reset comment tool colours and sizes, which forgets every colour, opacity, width and font size saved with Make Current Properties Default (typed-text Fill & Sign defaults are not touched; also ui.set reset-comment-defaults=true). Missing: Acrobat's pop-up behaviours, pop-up font and size, comment-list options and the other Commenting preferences."
+evidence = ["crates/ui-egui/tests/it/preferences.rs::preference_rows_apply_live_and_survive_closing", "crates/ui-egui/tests/it/viewer.rs::resetting_the_comment_tool_defaults_forgets_the_colours_and_keeps_the_name_and_the_pin", "crates/ui-egui/tests/it/comments.rs::the_pop_up_text_size_setting_makes_the_comments_text_larger"]
+notes = "Preferences ▸ Comment (the name on comments is in Identity): Keep the selected comment tool selected after use (the same persisted setting as the comment toolbar pin) and Reset comment tool colours and sizes, which forgets every colour, opacity, width and font size saved with Make Current Properties Default (typed-text Fill & Sign defaults are not touched; also ui.set reset-comment-defaults=true). Pop-up text size (Small, Medium or Large; ui.set popup-text-size) sets the text of comment pop-ups. Missing: Acrobat's pop-up behaviours, pop-up font, comment-list options and the other Commenting preferences."
 
 [[feature]]
 id = "misc.prefs-forms"

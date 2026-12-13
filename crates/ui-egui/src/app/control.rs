@@ -575,6 +575,10 @@ impl PdfCraftApp {
                     _ => return Err("connector-lines must be true or false".into()),
                 };
             }
+            ("popup-text-size", _) => {
+                self.comment_prefs.popup_text =
+                    crate::comments::PopupText::from_name(value).ok_or("popup-text-size must be small, medium or large")?;
+            }
             ("page-boxes", _) => {
                 self.show_page_boxes = match value {
                     "on" => true,
