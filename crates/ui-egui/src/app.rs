@@ -719,6 +719,8 @@ impl PdfCraftApp {
         let native = ctx.native_pixels_per_point().unwrap_or(1.0);
         let mut root = RootEnv::new()
             .mode(self.theme_preference)
+            // High contrast when the desktop asks for it (the Linux portal and the web; Windows and macOS report none).
+            .contrast(craft::theme::ContrastChoice::System)
             .density(craft::theme::Size::Comfortable)
             .direction(direction)
             .scale(Scale::new(crate::ui_scale::zoom(self.ui_scale, system, native)))

@@ -226,7 +226,7 @@ pub(crate) fn show(ui: &mut egui::Ui, body: &PageBody<'_>, session: &mut PageSes
         painter.text(host.origin + vec2(0.0, i as f32 * host.line_height()), egui::Align2::LEFT_TOP, line, FontId::proportional(size), ink);
     }
     if host.text.is_empty() {
-        painter.text(host.origin, egui::Align2::LEFT_TOP, tl!("Type text"), FontId::proportional(size), Color32::from_gray(150));
+        painter.text(host.origin, egui::Align2::LEFT_TOP, tl!("Type text"), FontId::proportional(size), crate::comments::PAGE_PLACEHOLDER);
     }
     if tb.border.width > 0.0 {
         let w = (tb.border.width as f32 * zoom).max(1.0);

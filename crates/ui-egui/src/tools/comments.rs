@@ -361,6 +361,10 @@ pub const SWATCHES: [(&str, Rgb); 10] = [
     ("Black", [0.0, 0.0, 0.0]),
 ];
 
+/// Placeholder text typed straight onto a page. The box under it is white whatever the theme, so this is a
+/// fixed grey that reads at 4.5:1 or better on white.
+pub(crate) const PAGE_PLACEHOLDER: egui::Color32 = egui::Color32::from_gray(0x6E);
+
 pub fn color32(c: Rgb) -> Color32 {
     let b = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     Color32::from_rgb(b(c[0]), b(c[1]), b(c[2]))

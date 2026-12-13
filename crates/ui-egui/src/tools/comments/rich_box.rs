@@ -714,7 +714,13 @@ pub(crate) fn show(ui: &mut egui::Ui, body: &PageBody<'_>, session: &mut PageSes
     // Where the typing happens, for a box with no border of its own.
     painter.rect_stroke(rect.expand(2.0), 0.0, Stroke::new(1.0, ui.visuals().selection.bg_fill), egui::StrokeKind::Outside);
     if host.open.text.is_empty() {
-        painter.text(origin, egui::Align2::LEFT_TOP, tl!("Type text"), FontId::proportional((host.open.size * zoom) as f32), Color32::from_gray(150));
+        painter.text(
+            origin,
+            egui::Align2::LEFT_TOP,
+            tl!("Type text"),
+            FontId::proportional((host.open.size * zoom) as f32),
+            crate::comments::PAGE_PLACEHOLDER,
+        );
     }
     let mut selection = host.open.selection;
     let editor = TextEditor::new(tl!("Type text"), &mut host, Bind::bound(&mut selection)).esc_commits(false).mode(EditorMode::FieldLines);
