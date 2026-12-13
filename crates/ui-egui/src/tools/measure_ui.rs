@@ -861,7 +861,11 @@ fn export_csv(app: &mut PdfCraftApp) {
             let csv = measure::csv(&listing.measurements);
             if !listing.unsupported.is_empty() {
                 app.notify(crate::i18n::fmt(
-                    tl!("{n} measurements use an unsupported format and are left out."),
+                    if listing.unsupported.len() == 1 {
+                        tl!("1 measurement uses an unsupported format and is left out.")
+                    } else {
+                        tl!("{n} measurements use an unsupported format and are left out.")
+                    },
                     &[("n", &listing.unsupported.len().to_string())],
                 ));
             }

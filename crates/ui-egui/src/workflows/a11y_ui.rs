@@ -797,7 +797,10 @@ impl PdfCraftApp {
         self.notify(if failed == 0 {
             tl!("No untagged content was found.").to_string()
         } else {
-            crate::i18n::fmt(tl!("Found {n} untagged content problems."), &[("n", &failed.to_string())])
+            crate::i18n::fmt(
+                if failed == 1 { tl!("Found 1 untagged content problem.") } else { tl!("Found {n} untagged content problems.") },
+                &[("n", &failed.to_string())],
+            )
         });
     }
 

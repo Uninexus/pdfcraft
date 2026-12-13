@@ -68,7 +68,7 @@ fn push_buttons_alone_show_no_form_bar_and_a_screen_annotation_is_not_a_comment(
         assert!(doc.info.fields.iter().all(|f| f.kind == pdfcraft_render::FieldKind::PushButton));
         assert!(doc.info.annotations.is_empty(), "no comments: {:?}", doc.info.annotations);
     }
-    assert!(h.query_by_label_contains("interactive form fields").is_none(), "nothing to fill in, so no form bar");
+    assert!(h.query_by_label_contains("interactive form field").is_none(), "nothing to fill in, so no form bar");
     assert!(h.query_by_label("Highlight fields").is_none());
     assert!(h.query_by_label("Hide field highlights").is_none());
 }

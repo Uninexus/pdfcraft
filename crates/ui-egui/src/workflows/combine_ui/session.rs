@@ -589,7 +589,8 @@ impl PdfCraftApp {
                 let before = bytes.len();
                 let done = pdfcraft_engine::actions::finish_combined("Combined.pdf", bytes, reduce, pdfa);
                 self.close_combine_tab(ctx);
-                let mut message = crate::i18n::fmt(tl!("Combined {n} files"), &[("n", &count.to_string())]);
+                let mut message =
+                    crate::i18n::fmt(if count == 1 { tl!("Combined 1 file") } else { tl!("Combined {n} files") }, &[("n", &count.to_string())]);
                 if done.reduced {
                     let (from, to) = ((before / 1024).to_string(), (done.bytes.len() / 1024).to_string());
                     message.push_str(&crate::i18n::fmt(tl!("; size reduced from {from} KiB to {to} KiB"), &[("from", &from), ("to", &to)]));

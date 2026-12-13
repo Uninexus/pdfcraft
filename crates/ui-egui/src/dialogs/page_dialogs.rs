@@ -367,7 +367,11 @@ impl InsertSource {
         let ready = chosen.is_ok();
         let note = match chosen {
             Ok(pages) => fmt(
-                tl!("{name} has {m} pages. Pages to insert after the selection: {n}."),
+                if self.src_pages == 1 {
+                    tl!("{name} has 1 page. Pages to insert after the selection: {n}.")
+                } else {
+                    tl!("{name} has {m} pages. Pages to insert after the selection: {n}.")
+                },
                 &[("name", &self.name), ("m", &self.src_pages.to_string()), ("n", &pages.len().to_string())],
             ),
             Err(e) => e,
@@ -419,7 +423,11 @@ impl ReplaceSource {
                 "totals",
                 "",
                 fmt(
-                    tl!("Original: {n} pages. Replacement: pages {a} to {b} of {m}."),
+                    if count == 1 {
+                        tl!("Original: 1 page. Replacement: pages {a} to {b} of {m}.")
+                    } else {
+                        tl!("Original: {n} pages. Replacement: pages {a} to {b} of {m}.")
+                    },
                     &[
                         ("n", &count.to_string()),
                         ("a", &src_from.to_string()),

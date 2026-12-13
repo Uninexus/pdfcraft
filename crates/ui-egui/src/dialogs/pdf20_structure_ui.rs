@@ -67,8 +67,16 @@ fn pages_text(start: Option<usize>, end: Option<usize>) -> String {
 }
 
 /// A line with a count in it.
-fn counted(template: &str, n: usize) -> String {
-    crate::i18n::fmt(template, &[("count", &count_text(n))])
+fn counted(one: &str, many: &str, n: usize) -> String {
+    filled(one, many, n, &[])
+}
+
+/// `one` when `n` is 1 and `many` otherwise, with `{count}` and `args` filled in.
+fn filled(one: &str, many: &str, n: usize, args: &[(&str, &str)]) -> String {
+    let count = count_text(n);
+    let mut args = args.to_vec();
+    args.push(("count", &count));
+    crate::i18n::fmt(if n == 1 { one } else { many }, &args)
 }
 
 impl PdfCraftApp {
@@ -93,9 +101,11 @@ impl PdfCraftApp {
             out.namespaces.push(Line { indent: 0, text: name, muted: false });
             out.namespaces.push(Line {
                 indent: 1,
-                text: crate::i18n::fmt(
+                text: filled(
+                    tl!("object {object}, {schema}, 1 role map entry"),
                     tl!("object {object}, {schema}, {count} role map entries"),
-                    &[("object", &object), ("schema", schema), ("count", &count_text(n.role_count))],
+                    n.role_count,
+                    &[("object", &object), ("schema", schema)],
                 ),
                 muted: true,
             });
@@ -115,7 +125,11 @@ impl PdfCraftApp {
             if n.role_count > n.roles.len() {
                 out.namespaces.push(Line {
                     indent: 2,
-                    text: counted(tl!("{count} more role map entries are not listed."), n.role_count.saturating_sub(n.roles.len())),
+                    text: counted(
+                        tl!("1 more role map entry is not listed."),
+                        tl!("{count} more role map entries are not listed."),
+                        n.role_count.saturating_sub(n.roles.len()),
+                    ),
                     muted: true,
                 });
             }
@@ -124,10 +138,18 @@ impl PdfCraftApp {
             out.namespace_notes.push(tl!("The list was cut short: more namespaces exist than are listed.").to_string());
         }
         if ns.skipped > 0 {
-            out.namespace_notes.push(counted(tl!("{count} items of /Namespaces are not dictionaries and are not listed."), ns.skipped));
+            out.namespace_notes.push(counted(
+                tl!("1 item of /Namespaces is not a dictionary and is not listed."),
+                tl!("{count} items of /Namespaces are not dictionaries and are not listed."),
+                ns.skipped,
+            ));
         }
         if ns.without_ns > 0 {
-            out.namespace_notes.push(counted(tl!("{count} namespaces have no /NS identifier."), ns.without_ns));
+            out.namespace_notes.push(counted(
+                tl!("1 namespace has no /NS identifier."),
+                tl!("{count} namespaces have no /NS identifier."),
+                ns.without_ns,
+            ));
         }
         for d in &ns.duplicates {
             out.namespace_notes.push(crate::i18n::fmt(
@@ -136,8 +158,11 @@ impl PdfCraftApp {
             ));
         }
         if ns.unlisted_role_namespaces > 0 {
-            out.namespace_notes
-                .push(counted(tl!("{count} role entries name a namespace that /Namespaces does not list."), ns.unlisted_role_namespaces));
+            out.namespace_notes.push(counted(
+                tl!("1 role entry names a namespace that /Namespaces does not list."),
+                tl!("{count} role entries name a namespace that /Namespaces does not list."),
+                ns.unlisted_role_namespaces,
+            ));
         }
 
         let parts = doc.document_parts();
@@ -152,9 +177,11 @@ impl PdfCraftApp {
             let object = p.object.to_string();
             out.parts.push(Line {
                 indent: p.depth,
-                text: crate::i18n::fmt(
+                text: filled(
+                    tl!("Part {object}: {pages}, 1 child part"),
                     tl!("Part {object}: {pages}, {count} child parts"),
-                    &[("object", &object), ("pages", &pages), ("count", &count_text(p.children))],
+                    p.children,
+                    &[("object", &object), ("pages", &pages)],
                 ),
                 muted: false,
             });
@@ -185,19 +212,35 @@ impl PdfCraftApp {
             out.part_notes.push(tl!("The tree was cut short: more parts, levels, children or pages exist than were read.").to_string());
         }
         if parts.skipped > 0 {
-            out.part_notes.push(counted(tl!("{count} references were not read as parts (not dictionaries, or already read)."), parts.skipped));
+            out.part_notes.push(counted(
+                tl!("1 reference was not read as a part (not a dictionary, or already read)."),
+                tl!("{count} references were not read as parts (not dictionaries, or already read)."),
+                parts.skipped,
+            ));
         }
         if metadata_cut {
             out.part_notes.push(tl!("Some /DPM entries are not listed.").to_string());
         }
         if parts.inverted_ranges > 0 {
-            out.part_notes.push(counted(tl!("{count} parts have an end page before their start page."), parts.inverted_ranges));
+            out.part_notes.push(counted(
+                tl!("1 part has an end page before its start page."),
+                tl!("{count} parts have an end page before their start page."),
+                parts.inverted_ranges,
+            ));
         }
         if parts.unresolved_ranges > 0 {
-            out.part_notes.push(counted(tl!("{count} parts have a /Start or /End that names no page of the document."), parts.unresolved_ranges));
+            out.part_notes.push(counted(
+                tl!("1 part has a /Start or /End that names no page of the document."),
+                tl!("{count} parts have a /Start or /End that names no page of the document."),
+                parts.unresolved_ranges,
+            ));
         }
         if parts.parent_mismatches > 0 {
-            out.part_notes.push(counted(tl!("{count} parts have a /Parent that is not the part that lists them."), parts.parent_mismatches));
+            out.part_notes.push(counted(
+                tl!("1 part has a /Parent that is not the part that lists it."),
+                tl!("{count} parts have a /Parent that is not the part that lists them."),
+                parts.parent_mismatches,
+            ));
         }
         out
     }
@@ -266,7 +309,7 @@ impl StackDialog for Pdf20StructureDialog {
                     Text::new(tl!("It has no structure tree.").to_string()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
                 }
             } else {
-                Text::new(counted(tl!("{count} namespaces"), shown.namespace_count)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+                Text::new(counted(tl!("1 namespace"), tl!("{count} namespaces"), shown.namespace_count)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
                 show_lines(ui, &shown.namespaces);
             }
             show_notes(ui, &shown.namespace_notes);
@@ -281,7 +324,7 @@ impl StackDialog for Pdf20StructureDialog {
                         .show(ui);
                 }
             } else {
-                Text::new(counted(tl!("{count} parts"), shown.part_count)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+                Text::new(counted(tl!("1 part"), tl!("{count} parts"), shown.part_count)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
             }
             show_lines(ui, &shown.parts);
             show_notes(ui, &shown.part_notes);

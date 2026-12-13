@@ -674,9 +674,10 @@ impl PdfCraftApp {
     #[cfg(target_arch = "wasm32")]
     fn print_in_browser(&mut self, name: String, bytes: Vec<u8>, sheets: Vec<(f64, f64)>) -> Result<PrintStart, String> {
         let job = crate::web_print::WebPrintJob::new(bytes, sheets, name)?;
-        let n = job.total().to_string();
+        let total = job.total();
         self.print_tasks.web_job = Some(job);
-        self.notify_fmt("Preparing {n} sheets for printing…", &[("n", &n)]);
+        let template = if total == 1 { "Preparing 1 sheet for printing…" } else { "Preparing {n} sheets for printing…" };
+        self.notify_fmt(template, &[("n", &total.to_string())]);
         self.print_tasks.wake.wake();
         Ok(PrintStart::Sent)
     }

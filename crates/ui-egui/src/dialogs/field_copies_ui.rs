@@ -154,6 +154,7 @@ pub(crate) fn finish(ctx: &egui::Context, app: &mut PdfCraftApp, fields: &Dialog
     let made = copies_of(&edit).len().to_string();
     if app.apply_edit(ctx, edit) {
         match names.as_slice() {
+            [name] if made == "1" => app.notify_fmt("Made 1 copy of {name}", &[("name", name)]),
             [name] => app.notify_fmt("Made {n} copies of {name}", &[("n", &made), ("name", name)]),
             _ => app.notify_fmt("Made {n} copies of {count} fields", &[("n", &made), ("count", &names.len().to_string())]),
         }

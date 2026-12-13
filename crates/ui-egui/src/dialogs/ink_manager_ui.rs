@@ -153,7 +153,11 @@ impl PdfCraftApp {
             notes.push((
                 Tone::Info,
                 crate::i18n::fmt(
-                    tl!("{n} nested structures were too deep to read and were left alone."),
+                    if found.skipped_nested == 1 {
+                        tl!("1 nested structure was too deep to read and was left alone.")
+                    } else {
+                        tl!("{n} nested structures were too deep to read and were left alone.")
+                    },
                     &[("n", &found.skipped_nested.to_string())],
                 ),
             ));

@@ -164,7 +164,11 @@ impl StackDialog for WordCountDialog {
                     Row::new().show(ui, |ui, _| {
                         Spinner::new().show(ui);
                         let n = done.load(Ordering::Relaxed);
-                        Text::new(crate::i18n::fmt(tl!("Counting words… {n} pages read"), &[("n", &n.to_string())])).show(ui);
+                        Text::new(crate::i18n::fmt(
+                            if n == 1 { tl!("Counting words… 1 page read") } else { tl!("Counting words… {n} pages read") },
+                            &[("n", &n.to_string())],
+                        ))
+                        .show(ui);
                     });
                 }
             }

@@ -126,12 +126,24 @@ impl PdfCraftApp {
             return;
         }
         if self.apply_edit(ctx, Edit::ConvertColours { pages, settings }) {
-            self.notify_fmt(
-                "Converted {c} colours and {i} pictures on {p} pages",
-                &[("c", &found.colours.to_string()), ("i", &found.images.to_string()), ("p", &found.pages.to_string())],
-            );
+            self.notify(converted_message(found.colours, found.images, found.pages));
         }
     }
+}
+
+/// What a finished conversion says.
+fn converted_message(colours: usize, pictures: usize, pages: usize) -> String {
+    let (c, i, p) = (colours.to_string(), pictures.to_string(), pages.to_string());
+    // With no count of one, the sentence is the one catalogs already translate whole.
+    if ![colours, pictures, pages].contains(&1) {
+        return crate::i18n::fmt(tl!("Converted {c} colours and {i} pictures on {p} pages"), &[("c", &c), ("i", &i), ("p", &p)]);
+    }
+    let lang = crate::i18n::current();
+    let counted = |n: usize, one: &str, many: &str| crate::i18n::trn(lang, n as u64, one, many);
+    let colours = counted(colours, "{n} colour", "{n} colours");
+    let pictures = counted(pictures, "{n} picture", "{n} pictures");
+    let pages = counted(pages, "{n} page", "{n} pages");
+    crate::i18n::fmt(tl!("Converted {colours} and {pictures} on {pages}"), &[("colours", &colours), ("pictures", &pictures), ("pages", &pages)])
 }
 
 #[cfg(test)]
@@ -151,5 +163,12 @@ mod tests {
         d.for_document(b);
         assert_eq!(d.range, PageRange::default());
         assert_eq!(d.range.pages(1, 0, &[]), vec![0]);
+    }
+
+    #[test]
+    fn a_count_of_one_takes_the_singular() {
+        assert_eq!(super::converted_message(2, 0, 1), "Converted 2 colours and 0 pictures on 1 page");
+        assert_eq!(super::converted_message(1, 1, 3), "Converted 1 colour and 1 picture on 3 pages");
+        assert_eq!(super::converted_message(4, 2, 3), "Converted 4 colours and 2 pictures on 3 pages");
     }
 }

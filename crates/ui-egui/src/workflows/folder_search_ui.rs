@@ -215,7 +215,10 @@ impl PdfCraftApp {
         let label = if cancelling {
             tl!("Cancelling…").to_string()
         } else {
-            crate::i18n::fmt(tl!("Searching the folder… {n} files done"), &[("n", &done.to_string())])
+            crate::i18n::fmt(
+                if done == 1 { tl!("Searching the folder… 1 file done") } else { tl!("Searching the folder… {n} files done") },
+                &[("n", &done.to_string())],
+            )
         };
         notices::set_progress(self, ProgressKey::FolderSearch, ProgressNotice { label, fraction: 0.0, cancellable: !cancelling });
     }
@@ -372,9 +375,15 @@ pub(crate) fn section(ui: &mut egui::Ui, fs: &mut FolderSearch, can_search: bool
         Text::new(format!("{}: {error}", tl!("The search failed"))).show(ui);
     }
     let status = if running {
-        crate::i18n::fmt(tl!("Searching, {n} files done"), &[("n", &fs.files_done.to_string())])
+        crate::i18n::fmt(
+            if fs.files_done == 1 { tl!("Searching, 1 file done") } else { tl!("Searching, {n} files done") },
+            &[("n", &fs.files_done.to_string())],
+        )
     } else if fs.stopped {
-        crate::i18n::fmt(tl!("Stopped, {n} files searched"), &[("n", &fs.files_done.to_string())])
+        crate::i18n::fmt(
+            if fs.files_done == 1 { tl!("Stopped, 1 file searched") } else { tl!("Stopped, {n} files searched") },
+            &[("n", &fs.files_done.to_string())],
+        )
     } else if let Some(s) = &fs.summary {
         count_line(fs.found(), s.files_searched)
     } else {

@@ -1128,14 +1128,24 @@ impl OcrVerify {
         let total = self.pages.len();
         self.message = if cancelled {
             crate::i18n::fmt(
-                tl!("Cancelled — {n} words were read on {m} of {t} pages; the rest were not read"),
+                match (found_words, total) {
+                    (1, 1) => tl!("Cancelled — 1 word was read on {m} of 1 page; the rest were not read"),
+                    (1, _) => tl!("Cancelled — 1 word was read on {m} of {t} pages; the rest were not read"),
+                    (_, 1) => tl!("Cancelled — {n} words were read on {m} of 1 page; the rest were not read"),
+                    _ => tl!("Cancelled — {n} words were read on {m} of {t} pages; the rest were not read"),
+                },
                 &[("n", &found_words.to_string()), ("m", &read.to_string()), ("t", &total.to_string())],
             )
         } else if found_words == 0 {
             tl!("OCR complete — no text recognized on this page.").to_string()
         } else {
             crate::i18n::fmt(
-                tl!("Read {n} words on {m} of {t} pages"),
+                match (found_words, total) {
+                    (1, 1) => tl!("Read 1 word on {m} of 1 page"),
+                    (1, _) => tl!("Read 1 word on {m} of {t} pages"),
+                    (_, 1) => tl!("Read {n} words on {m} of 1 page"),
+                    _ => tl!("Read {n} words on {m} of {t} pages"),
+                },
                 &[("n", &found_words.to_string()), ("m", &read.to_string()), ("t", &total.to_string())],
             )
         };
@@ -1338,7 +1348,14 @@ fn apply(app: &mut PdfCraftApp, ctx: &egui::Context, n: Intents) {
                     if let Some(doc) = v.doc {
                         refresh_view(app, ctx, doc);
                     }
-                    app.notify_fmt(tl!("The page's words were applied as one undoable step ({n} words)"), &[("n", &count.to_string())]);
+                    app.notify_fmt(
+                        if count == 1 {
+                            tl!("The page's words were applied as one undoable step (1 word)")
+                        } else {
+                            tl!("The page's words were applied as one undoable step ({n} words)")
+                        },
+                        &[("n", &count.to_string())],
+                    );
                 }
                 Ok(_) => {}
                 Err(why) => app.notify_error(why),
@@ -1377,7 +1394,14 @@ fn do_accept(v: &mut OcrVerify, app: &mut PdfCraftApp, ctx: &egui::Context) {
                     refresh_view(app, ctx, doc);
                 }
                 if count > 0 {
-                    app.notify_fmt(tl!("Recognized text applied ({n} words, one undoable step)"), &[("n", &count.to_string())]);
+                    app.notify_fmt(
+                        if count == 1 {
+                            tl!("Recognized text applied (1 word, one undoable step)")
+                        } else {
+                            tl!("Recognized text applied ({n} words, one undoable step)")
+                        },
+                        &[("n", &count.to_string())],
+                    );
                 }
             }
             Err(why) => app.notify_error(why),

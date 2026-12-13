@@ -222,7 +222,14 @@ pub(super) fn notices(
         Some((
             IconId::new("text-cursor-input"),
             Tone::Info,
-            crate::i18n::fmt(tl!("This document contains {n} interactive form fields."), &[("n", &info.fields.len().to_string())]),
+            crate::i18n::fmt(
+                if info.fields.len() == 1 {
+                    tl!("This document contains 1 interactive form field.")
+                } else {
+                    tl!("This document contains {n} interactive form fields.")
+                },
+                &[("n", &info.fields.len().to_string())],
+            ),
             true,
         ))
     } else {

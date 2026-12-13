@@ -624,7 +624,10 @@ fn body(ui: &mut egui::Ui, d: &mut Draft, lock: Option<Locked>) -> Option<usize>
     let summary = if d.shown() == d.total() {
         crate::i18n::fmt(tl!("{n} scripts"), &[("n", &d.total().to_string())])
     } else {
-        crate::i18n::fmt(tl!("Showing {shown} of {n} scripts"), &[("shown", &d.shown().to_string()), ("n", &d.total().to_string())])
+        crate::i18n::fmt(
+            if d.total() == 1 { tl!("Showing {shown} of 1 script") } else { tl!("Showing {shown} of {n} scripts") },
+            &[("shown", &d.shown().to_string()), ("n", &d.total().to_string())],
+        )
     };
     Text::new(summary).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
     if d.capped() {
