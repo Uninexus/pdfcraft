@@ -461,7 +461,7 @@ impl Automation {
         old: pdfcraft_engine::DocId,
         new: pdfcraft_engine::DocId,
         pages: &[usize],
-    ) -> Result<Vec<pdfcraft_engine::compare::VisualRegion>> {
+    ) -> Result<(Vec<pdfcraft_engine::compare::VisualRegion>, pdfcraft_engine::compare::PageSimilarity)> {
         let count = |id| self.session.get(id).map_or(0, |d| d.info.pages.len());
         let shared = count(old).min(count(new));
         let selected: std::collections::BTreeSet<usize> = pages.iter().copied().filter(|p| *p < shared).collect();
@@ -472,12 +472,14 @@ impl Automation {
                 _ => runs.push((p, p)),
             }
         }
-        let mut out = Vec::new();
+        let (mut out, mut similarity) = (Vec::new(), Vec::new());
         for (first, last) in runs {
             let range = Some(pdfcraft_engine::compare::PageRange { from: first + 1, to: last + 1 });
-            out.extend(self.session.compare_visual_regions_in(old, new, 72.0, range, range).map_err(failed)?);
+            let (regions, scored) = self.session.compare_visual_scored_in(old, new, 72.0, range, range).map_err(failed)?;
+            out.extend(regions);
+            similarity.extend(scored);
         }
-        Ok(out)
+        Ok((out, similarity))
     }
 
     /// The optional 1-based `pages` to compare, 0-based; empty when the argument is left out.
@@ -543,14 +545,17 @@ impl Automation {
             .map(|ch| json!({ "kind": ch.kind.label().to_lowercase(), "old": side(&ch.old), "new": side(&ch.new) }))
             .collect();
         let mut hidden_visual = 0usize;
+        let mut similarity: Vec<Value> = Vec::new();
         let visual: Vec<Value> = if a.opt_bool("visual")?.unwrap_or(false) && kinds.visual {
             // Pages of the ranges are paired by position (old from + k with new from + k).
             let ranged = old_range.is_some() || new_range.is_some();
-            let regions = if pages.is_empty() {
-                self.session.compare_visual_regions_in(old, new, 72.0, old_range, new_range).map_err(failed)?
+            let (regions, scored) = if pages.is_empty() {
+                self.session.compare_visual_scored_in(old, new, 72.0, old_range, new_range).map_err(failed)?
             } else {
                 self.compare_visual_of(old, new, &pages)?
             };
+            similarity =
+                scored.into_iter().map(|(p, ssim)| json!({ "page": p + 1, "ssim": ssim.map(|v| (v * 10_000.0).round() / 10_000.0) })).collect();
             regions
                 .iter()
                 .filter(|v| {
@@ -581,6 +586,7 @@ impl Automation {
         };
         let out = json!({
             "visual": visual,
+            "similarity": similarity,
             "kinds": kinds.names(),
             "hidden": hidden_counts,
             "hidden_visual": hidden_visual,

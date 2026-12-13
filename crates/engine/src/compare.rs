@@ -17,6 +17,23 @@ use crate::{DocId, Edit, EditError, Markup, NewAnnotation, NoteIcon, Session, Sh
 /// (the Word and PowerPoint writers keep at most 512 MiB of them as well).
 pub const MAX_EXPORT_IMAGE_BYTES: usize = 512 << 20;
 
+/// One page of a visual compare ([`Session::compare_visual_pages`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct VisualPage {
+    /// 0-based page.
+    pub page: usize,
+    /// Where the newer page looks different, as user-space boxes in the newer document.
+    pub regions: Vec<[f64; 4]>,
+    /// How alike the two renderings look ([`pdfcraft_compare::structural_similarity`]): 1 for
+    /// the same picture, lower the more they differ. `None` when the page was not compared: a
+    /// render failed or the two pages render at different sizes.
+    pub similarity: Option<f64>,
+}
+
+/// Each scored page of a visual compare: the newer document's page (0-based) and its structural
+/// similarity, `None` as in [`VisualPage::similarity`].
+pub type PageSimilarity = Vec<(usize, Option<f64>)>;
+
 /// Acrobat's compare colours: replaced blue, inserted green, deleted red.
 pub fn colour(kind: Kind) -> crate::Rgb {
     match kind {
@@ -95,6 +112,13 @@ fn with_scan_words(mut words: Vec<pdfcraft_compare::Word>, found: &[crate::ocr::
 
 /// A visual difference: old page, new page, its box on the new page and on the old one.
 type VisualPair = (usize, usize, [f64; 4], [f64; 4]);
+
+/// One compared page pair: the newer page, how alike the renderings are and where they differ.
+struct RenderedPair {
+    page: usize,
+    similarity: Option<f64>,
+    regions: Vec<VisualPair>,
+}
 
 /// A 1-based, inclusive range of pages of one document for Compare files ("Pages N to M").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,7 +294,14 @@ fn compared_words(doc: &crate::Document, sel: &[usize], found: &[crate::ocr::Ocr
 }
 
 /// The visual differences of each (old page, new page) pair, rendered at `dpi`.
-fn visual_of_pairs(a: &crate::Document, b: &crate::Document, dpi: f32, pairs: impl Iterator<Item = (usize, usize)>) -> Vec<VisualPair> {
+/// Similarity is scored only when `score` is set.
+fn visual_of_pairs(
+    a: &crate::Document,
+    b: &crate::Document,
+    dpi: f32,
+    pairs: impl Iterator<Item = (usize, usize)>,
+    score: bool,
+) -> Vec<RenderedPair> {
     let renderer = |d: &crate::Document| {
         pdfcraft_render::PageRenderer::new(
             d.bytes.clone(),
@@ -284,8 +315,13 @@ fn visual_of_pairs(a: &crate::Document, b: &crate::Document, dpi: f32, pairs: im
         let (Some(info), Some(old_info)) = (b.info.pages.get(page), a.info.pages.get(old_page)) else { continue };
         let x = ra.render(pdfcraft_render::RenderRequest { page: old_page, scale, ..Default::default() });
         let y = rb.render(pdfcraft_render::RenderRequest { page, scale, ..Default::default() });
+        let mut entry = RenderedPair { page, similarity: None, regions: Vec::new() };
         if x.error.is_some() || y.error.is_some() {
+            out.push(entry);
             continue;
+        }
+        if score {
+            entry.similarity = pdfcraft_compare::structural_similarity((&x.rgba, x.width, x.height), (&y.rgba, y.width, y.height));
         }
         let s = y.width as f32 / info.width.max(1e-3);
         let old_s = x.width as f32 / old_info.width.max(1e-3);
@@ -299,8 +335,9 @@ fn visual_of_pairs(a: &crate::Document, b: &crate::Document, dpi: f32, pairs: im
         for r in pdfcraft_compare::visual_regions((&y.rgba, y.width, y.height), (&x.rgba, x.width, x.height), 24) {
             let r = r.map(|v| v as f32);
             let on_old = [r[0] * kx, r[1] * ky, r[2] * kx, r[3] * ky];
-            out.push((old_page, page, user(info, s, r), user(old_info, old_s, on_old)));
+            entry.regions.push((old_page, page, user(info, s, r), user(old_info, old_s, on_old)));
         }
+        out.push(entry);
     }
     out
 }
@@ -497,11 +534,26 @@ impl Session {
     /// [`Session::compare_visual`] of the 0-based `pages` only (every shared page when
     /// empty): pages not selected are skipped before any of them is rendered.
     pub fn compare_visual_on_pages(&self, old: DocId, new: DocId, dpi: f32, pages: &[usize]) -> Result<Vec<(usize, [f64; 4])>, EditError> {
+        let pages = self.visual_pages(old, new, dpi, pages, false)?;
+        Ok(pages.into_iter().flat_map(|p| p.regions.into_iter().map(move |r| (p.page, r))).collect())
+    }
+
+    /// [`Session::compare_visual_on_pages`] page by page, with each page's structural
+    /// similarity: one entry for every selected page both documents have, in order.
+    pub fn compare_visual_pages(&self, old: DocId, new: DocId, dpi: f32, pages: &[usize]) -> Result<Vec<VisualPage>, EditError> {
+        self.visual_pages(old, new, dpi, pages, true)
+    }
+
+    /// The visual compare by page number, scoring each page's similarity only when `score` is set.
+    fn visual_pages(&self, old: DocId, new: DocId, dpi: f32, pages: &[usize], score: bool) -> Result<Vec<VisualPage>, EditError> {
         let a = self.get(old).ok_or(EditError::NoDocument)?;
         let b = self.get(new).ok_or(EditError::NoDocument)?;
         let shared = a.info.pages.len().min(b.info.pages.len());
         let pairs = (0..shared).filter(|p| pages.is_empty() || pages.contains(p)).map(|p| (p, p));
-        Ok(visual_of_pairs(a, b, dpi, pairs).into_iter().map(|(_, page, rect, _)| (page, rect)).collect())
+        Ok(visual_of_pairs(a, b, dpi, pairs, score)
+            .into_iter()
+            .map(|p| VisualPage { page: p.page, regions: p.regions.into_iter().map(|(_, _, rect, _)| rect).collect(), similarity: p.similarity })
+            .collect())
     }
 
     /// [`Session::compare_visual`] of page ranges: the pages of the ranges are paired by position
@@ -517,7 +569,8 @@ impl Session {
         old_range: Option<PageRange>,
         new_range: Option<PageRange>,
     ) -> Result<Vec<(usize, usize, [f64; 4])>, EditError> {
-        Ok(self.visual_pairs(old, new, dpi, old_range, new_range)?.into_iter().map(|(o, n, rect, _)| (o, n, rect)).collect())
+        let compared = self.visual_pairs(old, new, dpi, old_range, new_range, false)?;
+        Ok(compared.into_iter().flat_map(|p| p.regions).map(|(o, n, rect, _)| (o, n, rect)).collect())
     }
 
     /// [`Session::compare_visual_in`] with each region's box on the older page as well.
@@ -528,7 +581,8 @@ impl Session {
         dpi: f32,
         old_range: Option<PageRange>,
         new_range: Option<PageRange>,
-    ) -> Result<Vec<VisualPair>, EditError> {
+        score: bool,
+    ) -> Result<Vec<RenderedPair>, EditError> {
         let a = self.get(old).ok_or(EditError::NoDocument)?;
         let b = self.get(new).ok_or(EditError::NoDocument)?;
         // With a range for one file only, the other file's pages are paired by page number: the
@@ -542,7 +596,7 @@ impl Session {
         };
         let old_pages = pages_of(old_range, new_range, a.info.pages.len())?;
         let new_pages = pages_of(new_range, old_range, b.info.pages.len())?;
-        Ok(visual_of_pairs(a, b, dpi, old_pages.zip(new_pages)))
+        Ok(visual_of_pairs(a, b, dpi, old_pages.zip(new_pages), score))
     }
 
     /// [`Session::compare_visual_in`] telling which regions are comment annotation changes: a
@@ -560,7 +614,33 @@ impl Session {
         old_range: Option<PageRange>,
         new_range: Option<PageRange>,
     ) -> Result<Vec<VisualRegion>, EditError> {
-        let regions = self.visual_pairs(old, new, dpi, old_range, new_range)?;
+        Ok(self.visual_regions_of(old, new, dpi, old_range, new_range, false)?.0)
+    }
+
+    /// [`Session::compare_visual_regions_in`] with each compared page's structural similarity.
+    pub fn compare_visual_scored_in(
+        &self,
+        old: DocId,
+        new: DocId,
+        dpi: f32,
+        old_range: Option<PageRange>,
+        new_range: Option<PageRange>,
+    ) -> Result<(Vec<VisualRegion>, PageSimilarity), EditError> {
+        self.visual_regions_of(old, new, dpi, old_range, new_range, true)
+    }
+
+    fn visual_regions_of(
+        &self,
+        old: DocId,
+        new: DocId,
+        dpi: f32,
+        old_range: Option<PageRange>,
+        new_range: Option<PageRange>,
+        score: bool,
+    ) -> Result<(Vec<VisualRegion>, PageSimilarity), EditError> {
+        let compared = self.visual_pairs(old, new, dpi, old_range, new_range, score)?;
+        let similarity: PageSimilarity = compared.iter().map(|p| (p.page, p.similarity)).collect();
+        let regions = compared.into_iter().flat_map(|p| p.regions);
         let a = self.get(old).ok_or(EditError::NoDocument)?;
         let b = self.get(new).ok_or(EditError::NoDocument)?;
         type Key<'a> = (&'a str, Option<&'a str>, [i64; 4]);
@@ -579,8 +659,7 @@ impl Session {
         }
         // The annotations of each file that the other lacks, each in its own page's space.
         let mut changed: HashMap<(usize, usize), [Vec<[f64; 4]>; 2]> = HashMap::new();
-        Ok(regions
-            .into_iter()
+        let regions = regions
             .map(|(old_page, page, rect, old_rect)| {
                 let [olds, news] = changed.entry((old_page, page)).or_insert_with(|| {
                     let (olds, news) = (keyed(a, old_page), keyed(b, page));
@@ -597,7 +676,8 @@ impl Session {
                 let hit = touches(olds, old_rect) || touches(news, rect);
                 VisualRegion { old_page, page, rect, old_rect, cause: if hit { VisualCause::Annotation } else { VisualCause::Other } }
             })
-            .collect())
+            .collect();
+        Ok((regions, similarity))
     }
 
     /// The compare report as a new PDF (not opened).

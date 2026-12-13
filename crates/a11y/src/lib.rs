@@ -25,6 +25,8 @@ mod reading_order;
 mod report;
 mod structure;
 mod tags;
+mod untagged;
+mod untagged_wraps;
 
 #[cfg(test)]
 thread_local! {
@@ -84,6 +86,7 @@ pub struct ReviewDecision {
     pub note: Option<String>,
 }
 pub use tags::{TagContentItem, TagError, TagInfo, TagPlacement, TagProperty, move_tag, set_tag_property, tag_content, tags};
+pub use untagged::{MarkedPage, NO_TAGS, SkippedPage, UntaggedArtifacts, UntaggedError, mark_untagged_artifacts, plan_untagged_artifacts};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Category {

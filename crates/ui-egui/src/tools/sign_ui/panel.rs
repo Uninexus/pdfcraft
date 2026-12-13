@@ -122,10 +122,8 @@ enum Child {
     Pair(&'static str, String),
     /// The field's page, as a link that goes there.
     Page(usize),
-    /// The "Properties…" button, on a line of its own: a row holds four buttons at most.
-    Properties,
-    /// The buttons under the details.
-    Buttons,
+    /// One action under the details, with its own line in the tree.
+    Button(Label, PanelAction),
 }
 
 /// The lines under the head of `s`, in the order they show.
@@ -161,8 +159,18 @@ fn children(s: &SignatureInfo) -> Vec<Child> {
         Some(p) => Child::Page(p),
         None => Child::Pair("Field", s.field.clone()),
     });
-    lines.push(Child::Properties);
-    lines.push(Child::Buttons);
+    lines.push(Child::Button(tl!("Properties…").into(), PanelAction::Properties(s.field.clone())));
+    // Trust only the signer shown above. The Certificate Viewer handles trust in an issuer.
+    if let Some(c) = &s.certificate
+        && s.status == SignatureStatus::Unknown
+    {
+        lines.push(Child::Button(tl!("Add to trusted certificates").into(), PanelAction::Trust(Box::new(c.clone()))));
+    }
+    lines.push(Child::Button(tl!("View signed version").into(), PanelAction::ViewSigned { len: s.signed_len, revision: s.revision }));
+    if let Some(c) = &s.certificate {
+        lines.push(Child::Button(tl!("Show certificate…").into(), PanelAction::ViewCertificate(certificate_chain(s, c))));
+        lines.push(Child::Button(tl!("Export certificate…").into(), PanelAction::ExportCertificate(Box::new(c.clone()))));
+    }
     lines
 }
 
@@ -214,7 +222,7 @@ fn head_row(s: &SignatureInfo, open: bool) -> ListRow<'static> {
 }
 
 /// One line under a head. The buttons and the page link put what they ask for in `action`.
-fn line_row<'a>(s: &SignatureInfo, child: &Child, action: &'a RefCell<Option<PanelAction>>) -> ListRow<'a> {
+fn line_row<'a>(s: &SignatureInfo, child: &'a Child, action: &'a RefCell<Option<PanelAction>>) -> ListRow<'a> {
     let row = |label: Label| ListRow::new(label).depth(1);
     match child {
         Child::Sign => {
@@ -245,50 +253,14 @@ fn line_row<'a>(s: &SignatureInfo, child: &Child, action: &'a RefCell<Option<Pan
                 }
             })
         }
-        Child::Properties => {
-            let field = s.field.clone();
-            row(Label::Empty).accessible_name(tl!("Signature properties")).below(Button::new(tl!("Properties…")), move |out| {
+        Child::Button(label, request) => {
+            // The name starts with the button's label but is not the label itself, so the row and the button inside it are not two exact matches.
+            let name = crate::i18n::fmt(tl!("{action} (signature action)"), &[("action", label.as_str())]);
+            row(Label::Empty).accessible_name(name).trailing_field(Button::new(label.clone()), move |out| {
                 if out.clicked() {
-                    *action.borrow_mut() = Some(PanelAction::Properties(field));
+                    *action.borrow_mut() = Some(request.clone());
                 }
             })
-        }
-        Child::Buttons => {
-            let mut row = row(Label::Empty).accessible_name(tl!("Signature actions"));
-            // Trust exactly the signer shown above (s.certificate), not the chain top the
-            // document embedded: trusting an issuer or root is a separate, explicit step in
-            // the Certificate Viewer's Trust tab, which names that certificate.
-            if let Some(c) = s.certificate.as_ref()
-                && s.status == SignatureStatus::Unknown
-            {
-                let c = c.clone();
-                row = row.below(Button::new(tl!("Add to trusted certificates")), move |out| {
-                    if out.clicked() {
-                        *action.borrow_mut() = Some(PanelAction::Trust(Box::new(c)));
-                    }
-                });
-            }
-            let (len, revision) = (s.signed_len, s.revision);
-            row = row.below(Button::new(tl!("View signed version")), move |out| {
-                if out.clicked() {
-                    *action.borrow_mut() = Some(PanelAction::ViewSigned { len, revision });
-                }
-            });
-            if let Some(c) = &s.certificate {
-                let chain = certificate_chain(s, c);
-                row = row.below(Button::new(tl!("Show certificate…")), move |out| {
-                    if out.clicked() {
-                        *action.borrow_mut() = Some(PanelAction::ViewCertificate(chain));
-                    }
-                });
-                let c = c.clone();
-                row = row.below(Button::new(tl!("Export certificate…")), move |out| {
-                    if out.clicked() {
-                        *action.borrow_mut() = Some(PanelAction::ExportCertificate(Box::new(c)));
-                    }
-                });
-            }
-            row
         }
     }
 }
@@ -311,7 +283,8 @@ pub(crate) fn panel(ui: &mut egui::Ui, sigs: &[SignatureInfo], open: &mut OpenSe
             Notice::new(Tone::Info, tl!("This document has no signatures.")).show(ui);
             return;
         }
-        let mut ordered: Vec<(&SignatureInfo, Vec<Child>)> = sigs.iter().map(|s| (s, children(s))).collect();
+        let mut ordered: Vec<(&SignatureInfo, Vec<Child>)> =
+            sigs.iter().map(|s| (s, if open.is_open(&s.field) { children(s) } else { Vec::new() })).collect();
         ordered.sort_by_key(|(s, _)| (!s.signed, s.revision));
         let heads: Vec<SigRow> = ordered.iter().map(|(s, _)| SigRow::Head(s.field.clone())).collect();
         let fields: Vec<String> = ordered.iter().map(|(s, _)| s.field.clone()).collect();

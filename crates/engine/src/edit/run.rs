@@ -186,6 +186,7 @@ pub(crate) fn check_permission(edit: &Edit, p: &pdfcraft_cos::Permissions) -> Re
         | Edit::MoveTag { .. }
         | Edit::MarkDecorative { .. }
         | Edit::MarkTagArtifact { .. }
+        | Edit::MarkUntaggedArtifact { .. }
         | Edit::LayoutTableToBlocks { .. }
         | Edit::AddOcrText { .. }
         | Edit::EnhanceScan { .. }
@@ -252,6 +253,22 @@ fn note_skipped(doc: &mut pdfcraft_cos::Document, report: &pdfcraft_xfdf::Report
         report.skipped.len(),
         if report.skipped.len() == 1 { "" } else { "s" },
         if report.skipped.len() == 1 { "it" } else { "them" },
+        shown.join("; ")
+    ));
+}
+
+/// The comments whose actions an import did not carry in (an action can run code or open a file),
+/// in the repair log as one line of their own: the comments themselves were imported.
+fn note_actions_dropped(doc: &mut pdfcraft_cos::Document, report: &pdfcraft_xfdf::Report) {
+    let count = report.actions_dropped.len();
+    if count == 0 {
+        return;
+    }
+    let shown: Vec<String> = report.actions_dropped.iter().take(5).map(|s| skipped_text(s)).collect();
+    let more = if count > shown.len() { format!("; and {} more", count - shown.len()) } else { String::new() };
+    doc.note_repair(format!(
+        "didn't import the actions of {count} comment{} (an action can run code or open a file): {}{more}",
+        if count == 1 { "" } else { "s" },
         shown.join("; ")
     ));
 }
@@ -862,6 +879,7 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
                 return Err(EditError::Invalid("the clipboard holds no comments".into()));
             }
             note_skipped(doc, &report);
+            note_actions_dropped(doc, &report);
         }
         Edit::AddCustomStamp { page, rect, name, file, author, line } => {
             let stamp = PictureStamp { page: *page, rect: *rect, name, file, author, line: line.as_deref(), keep_on_page: false };
@@ -1220,6 +1238,9 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
         Edit::MarkTagArtifact { object } => {
             a11y::mark_tag_artifact(doc, *object).map_err(|e| EditError::Accessibility(e.to_string()))?;
         }
+        Edit::MarkUntaggedArtifact { pages } => {
+            a11y::mark_untagged_artifacts(doc, pages).map_err(|e| EditError::Accessibility(e.to_string()))?;
+        }
         Edit::LayoutTableToBlocks { object } => {
             a11y::layout_table_to_blocks(doc, *object).map_err(|e| EditError::Accessibility(e.to_string()))?;
         }
@@ -1363,6 +1384,7 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
                                 return Err(pdfcraft_xfdf::DataError::Refused(listed_names(&report.rejected)).into());
                             }
                             note_skipped(&mut data, &report);
+                            note_actions_dropped(&mut data, &report);
                             note_rejected(&mut data, &report);
                             note_unread(&mut data, &report);
                             cx.import_left_out.extend(left_out(name, &report));

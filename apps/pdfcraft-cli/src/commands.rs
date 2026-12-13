@@ -364,14 +364,13 @@ pub(crate) fn split(args: &[String]) -> Result<(), CliError> {
     // An output folder that does not exist yet is created (#249); one that can't be is reported
     // as the folder's problem, not as the first part's.
     std::fs::create_dir_all(&dir).map_err(|e| format!("split: --out-dir {}: {e}", dir.display()))?;
-    let named: Vec<_> = parts
-        .into_iter()
-        .map(|(a, b, bytes)| (dir.join(if a == b { format!("{stem}-p{a}.pdf") } else { format!("{stem}-p{a}-{b}.pdf") }), bytes))
+    let files: Vec<(PathBuf, &[u8])> = parts
+        .iter()
+        .map(|(a, b, bytes)| (dir.join(if a == b { format!("{stem}-p{a}.pdf") } else { format!("{stem}-p{a}-{b}.pdf") }), bytes.as_slice()))
         .collect();
     // A part's name was not typed, so a file already there is never replaced: refused before the
     // first part is written.
-    let taken: Vec<String> =
-        named.iter().filter(|(name, _)| name.symlink_metadata().is_ok_and(|m| !m.is_dir())).map(|(name, _)| name.display().to_string()).collect();
+    let taken: Vec<String> = files.iter().filter(|(name, _)| name.symlink_metadata().is_ok()).map(|(name, _)| name.display().to_string()).collect();
     if !taken.is_empty() {
         let mut listed = taken.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
         if taken.len() > 5 {
@@ -379,8 +378,10 @@ pub(crate) fn split(args: &[String]) -> Result<(), CliError> {
         }
         return Err(format!("split: already there, so nothing was written (delete or move them, or choose another --out-dir): {listed}").into());
     }
-    for (name, bytes) in named {
-        write_pdf(&name, &bytes)?;
+    // Every part is staged before any is put in place, so a part that can't be written fails
+    // the split with nothing written (#1793).
+    super::all_or_none::write_all_or_none(&files)?;
+    for (name, _) in &files {
         stdout_line(format_args!("{}", name.display()))?;
     }
     Ok(())

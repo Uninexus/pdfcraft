@@ -80,18 +80,26 @@ fn clip(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
     (r[2] > r[0] && r[3] > r[1]).then_some(r)
 }
 
-/// The effective boxes of every page: media, crop, bleed, trim, art.
+/// The effective boxes of every page: media, crop, bleed, trim, art. Each is normalized and
+/// clipped as the renderer reads it ([`pdfcraft_model::Page::crop`]), so the crop box is the
+/// region a viewer shows, whatever corners, extra entries or overflowing numbers the file has.
 pub fn page_boxes(doc: &Document) -> Result<Vec<[[f64; 4]; 5]>, OrganizeError> {
+    const OWN: [&[u8]; 3] = [b"BleedBox", b"TrimBox", b"ArtBox"];
     Ok(walk(doc)?
-        .iter()
-        .map(|(page, inherited)| {
-            let obj = doc.get(*page);
-            let d = obj.as_dict().cloned().unwrap_or_default();
-            let own = |k: &[u8]| rect_of(d.get(k).or_else(|| inherited.get(k)), doc);
-            let media = own(b"MediaBox").unwrap_or([0.0, 0.0, 612.0, 792.0]);
-            let crop = own(b"CropBox").and_then(|c| clip(c, media)).unwrap_or(media);
-            let child = |k: &[u8]| rect_of(d.get(k), doc).and_then(|c| clip(c, media)).unwrap_or(crop);
-            [media, crop, child(b"BleedBox"), child(b"TrimBox"), child(b"ArtBox")]
+        .into_iter()
+        .map(|(obj, mut dict)| {
+            // `walk` gives the inherited attributes (media and crop box among them); the other
+            // three boxes are the page's own.
+            if let Some(own) = doc.get(obj).as_dict() {
+                for k in OWN {
+                    if let Some(v) = own.get(k) {
+                        dict.set(k.to_vec(), v.clone());
+                    }
+                }
+            }
+            let page = pdfcraft_model::Page { obj, dict };
+            let [bleed, trim, art] = OWN.map(|k| page.boundary_box(doc, k));
+            [page.media(doc), page.crop(doc), bleed, trim, art]
         })
         .collect())
 }
@@ -117,9 +125,12 @@ pub struct PageBoxReport {
 /// Every page's boxes with which are set or ignored and the rotation, for a headless read of Set
 /// Page Boxes.
 pub fn page_box_report(doc: &Document) -> Result<Vec<PageBoxReport>, OrganizeError> {
+    // The rectangles are the viewer's own reading ([`page_boxes`]); the flags say what the file holds.
+    let effective = page_boxes(doc)?;
     Ok(walk(doc)?
         .iter()
-        .map(|(page, inherited)| {
+        .zip(effective)
+        .map(|((page, inherited), boxes)| {
             let obj = doc.get(*page);
             let d = obj.as_dict().cloned().unwrap_or_default();
             let entry = |k: &[u8], inheritable: bool| if inheritable { d.get(k).or_else(|| inherited.get(k)) } else { d.get(k) };
@@ -128,7 +139,6 @@ pub fn page_box_report(doc: &Document) -> Result<Vec<PageBoxReport>, OrganizeErr
             let media = media_set.unwrap_or([0.0, 0.0, 612.0, 792.0]);
             let crop_key = entry(b"CropBox", true).is_some();
             let crop_set = rect_of(entry(b"CropBox", true), doc).and_then(|c| clip(c, media));
-            let crop = crop_set.unwrap_or(media);
             let child = |k: &[u8]| rect_of(entry(k, false), doc).and_then(|c| clip(c, media));
             let (bleed, trim, art) = (child(b"BleedBox"), child(b"TrimBox"), child(b"ArtBox"));
             let present =
@@ -138,12 +148,7 @@ pub fn page_box_report(doc: &Document) -> Result<Vec<PageBoxReport>, OrganizeErr
             for (i, flag) in ignored.iter_mut().enumerate() {
                 *flag = present[i] && !explicit[i];
             }
-            PageBoxReport {
-                boxes: [media, crop, bleed.unwrap_or(crop), trim.unwrap_or(crop), art.unwrap_or(crop)],
-                explicit,
-                ignored,
-                rotate: resolved_rotation(doc, inherited).rem_euclid(360),
-            }
+            PageBoxReport { boxes, explicit, ignored, rotate: resolved_rotation(doc, inherited).rem_euclid(360) }
         })
         .collect())
 }
