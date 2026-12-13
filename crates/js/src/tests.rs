@@ -3157,3 +3157,23 @@ fn set_items_and_set_action_change_the_field() {
         assert!(out.error.as_deref().is_some_and(|e| e.contains(expected)), "{script}: {out:?}");
     }
 }
+
+/// A date a script builds is that date when read back, on whatever time zone the tests run in. On British Columbia
+/// time on Windows, 1 January 2026 came back as 31 December 2025.
+#[test]
+fn a_date_built_from_parts_reads_back_as_the_same_date() {
+    let script = "var bad = []; var d = new Date(2000, 0, 1);
+        for (var y = 2020; y <= 2030; y++) for (var m = 0; m < 12; m++) for (var day = 1; day <= 28; day++) {
+            d = new Date(y, m, day);
+            var s = util.scand('yyyy-mm-dd', y + '-' + (m + 1) + '-' + day);
+            var want = y + '-' + (m + 1) + '-' + day;
+            [d, s].forEach(function (x) {
+                var got = x.getFullYear() + '-' + (x.getMonth() + 1) + '-' + x.getDate();
+                if (got !== want && bad.length < 4) bad.push(want + ' reads ' + got);
+            });
+        }
+        event.value = bad.join('; ');";
+    let o = go(script, &Event::field("Format", "total", ""));
+    assert_eq!(o.error, None);
+    assert_eq!(o.value, "");
+}
