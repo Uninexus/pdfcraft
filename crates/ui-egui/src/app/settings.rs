@@ -175,6 +175,7 @@ pub struct View {
     pub author: Option<String>,
     pub hide_empty_highlight_hover: Option<bool>,
     pub connector_lines: Option<bool>,
+    pub popup_text_size: Option<String>,
     pub comment_tool_pinned: Option<bool>,
 }
 
@@ -798,6 +799,7 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
             author: r.string("author"),
             hide_empty_highlight_hover: r.bool("hide_empty_highlight_hover"),
             connector_lines: r.bool("connector_lines"),
+            popup_text_size: r.string("popup_text_size"),
             comment_tool_pinned: r.bool("comment_tool_pinned"),
         }
     };

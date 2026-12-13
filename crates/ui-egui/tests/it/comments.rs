@@ -4104,6 +4104,35 @@ fn a_double_click_on_a_replace_text_opens_its_one_window() {
     }
 }
 
+/// The pop-up text size setting changes how large a comment's text reads in its window.
+#[test]
+fn the_pop_up_text_size_setting_makes_the_comments_text_larger() {
+    use pdfcraft_engine::{Edit, NewAnnotation, Shape, Style};
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app.open_bytes(&egui::Context::default(), "text.pdf", None, TEXT_FIXTURE.to_vec()).expect("opens");
+        app
+    });
+    h.run_steps(4);
+    crate::support::settle(&mut h);
+    let ctx = h.ctx.clone();
+    let shape = Shape::Note { at: [60.0, 160.0], icon: Default::default() };
+    let note = NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: "Please check".into(), author: "Tester".into() };
+    assert!(h.state_mut().apply_edit(&ctx, Edit::AddAnnotation(note)));
+    let open = Edit::SetAnnotationPopup { page: 0, index: 0, rect: Some([80.0, 40.0, 380.0, 240.0]), open: Some(true) };
+    assert!(h.state_mut().apply_edit(&ctx, open));
+    let mut height = |size: &str| {
+        h.state_mut().set_option(&ctx, "popup-text-size", size).unwrap();
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::MultilineTextInput, "Add a comment").rect().height()
+    };
+    let (small, medium, large) = (height("small"), height("medium"), height("large"));
+    assert!(small < medium && medium < large, "{small} {medium} {large}");
+    assert!(h.state_mut().set_option(&ctx, "popup-text-size", "huge").is_err());
+}
+
 /// A double-click on a sticky note opens its pop-up window on the page, where its text is read
 /// and edited; the title bar drags it (saved as the pop-up's place, one undo step); × closes it
 /// (comment.popups).

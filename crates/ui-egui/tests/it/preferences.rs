@@ -137,6 +137,12 @@ fn cases() -> Vec<Case> {
             applied: |a| a.comment_prefs.pinned,
         },
         Case {
+            name: "pop-up text size",
+            page: "Comment",
+            edit: |h| choose(h, "Pop-up text size", "Large"),
+            applied: |a| a.comment_prefs.popup_text.name() == "large",
+        },
+        Case {
             name: "tools side and rail side",
             page: "General & Interface",
             edit: |h| {
