@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::colour::{Space, rgb, space_of};
 use crate::page_streams::PageStreams;
-use crate::{EditError, check, page_list};
+use crate::{EditError, check, page_list, page_now};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColourTarget {
@@ -425,7 +425,7 @@ pub fn convert_colours(
     let mut result = Converted::default();
     let mut run = Run { done: HashMap::new(), shared: drawn_elsewhere(doc, pages) };
     for &i in pages {
-        let Some(page) = page_list(doc).get(i).cloned() else { continue };
+        let Some(page) = all.get(i).map(|p| page_now(doc, p)) else { continue };
         let resources = page.dict.get(b"Resources").map(|r| doc.resolve(r)).and_then(|r| r.as_dict().cloned());
         let cs = cs_resources(doc, resources.as_ref());
         let before = (result.colours, result.images);

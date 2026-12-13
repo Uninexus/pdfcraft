@@ -16,7 +16,7 @@ use pdfcraft_cos::{Dict, Document, Name, ObjRef, Object, Stream};
 use std::collections::{HashMap, HashSet};
 
 use crate::page_streams::PageStreams;
-use crate::{EditError, check, n, page_list};
+use crate::{EditError, check, n, page_list, page_now};
 
 /// The stream `r` holds, if it is one.
 fn stream_of(doc: &Document, r: ObjRef) -> Option<Stream> {
@@ -500,7 +500,7 @@ pub fn fix_hairlines(doc: &mut Document, pages: &[usize], h: &Hairlines) -> Resu
         Run { done: HashMap::new(), shared: drawn_elsewhere(doc, pages), used: HashMap::new(), original: HashMap::new(), budget: MAX_FORMS };
     let mut done_glyphs: HashSet<ObjRef> = HashSet::new();
     for &i in pages {
-        let Some(page) = page_list(doc).get(i).cloned() else { continue };
+        let Some(page) = all.get(i).map(|p| page_now(doc, p)) else { continue };
         let resources = page.dict.get(b"Resources").map(|r| doc.resolve(r)).and_then(|r| r.as_dict().cloned());
         let mut page_fixed = 0usize;
         // The page's streams, each rewritten on its own (state carries across them), and the

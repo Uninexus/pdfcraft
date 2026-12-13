@@ -6,7 +6,7 @@ use super::marks::{
 };
 use super::place::{
     END, Isolation, add_page_resources, add_resources, begin, check, check_on_top, content_list, contents, first_wrapper, free_font_name, isolation,
-    page_fonts, page_list, place, place_at, place_inside_wrapper, stream_tag, undrawable, wrapper_role,
+    page_fonts, page_list, page_now, place, place_at, place_inside_wrapper, stream_tag, undrawable, wrapper_role,
 };
 use super::{Document, EditError, ObjRef, Object, added, backdrop, helvetica_width};
 
@@ -382,9 +382,9 @@ fn add_header_footer_in_place(doc: &mut Document, pages: &[usize], hf: &HeaderFo
         if !page_fonts(doc, page).contains(resource.as_bytes()) {
             add_page_resources(doc, page, None, &[(resource.into_bytes(), base)])?;
         }
-        thai.add_to(doc, &page_list(doc)[i])?;
+        thai.add_to(doc, &page_now(doc, &all[i]))?;
         for (kind, content) in streams {
-            let page = &page_list(doc)[i];
+            let page = &page_now(doc, &all[i]);
             let slot = match replacing {
                 Replacing::Only(old) => mark_slot_of(doc, &content_list(doc, page), old, Some(kind)),
                 Replacing::Nothing | Replacing::OnThosePages => None,
@@ -403,7 +403,7 @@ fn add_header_footer_in_place(doc: &mut Document, pages: &[usize], hf: &HeaderFo
                 if kind == MarkKind::Bates && !redraws_bates {
                     continue;
                 }
-                let page = page_list(doc)[i].clone();
+                let page = page_now(doc, &all[i]);
                 if let Some(at) = mark_slot_of(doc, &content_list(doc, &page), old, Some(kind)) {
                     let mut list = contents(doc, &page)?;
                     if at < list.len() {
@@ -415,7 +415,7 @@ fn add_header_footer_in_place(doc: &mut Document, pages: &[usize], hf: &HeaderFo
         }
         if let Some(Some(m)) = shrinks.get(k) {
             let cm = format!("{} cm\n", m.map(matrix_number).join(" "));
-            let page = &page_list(doc)[i];
+            let page = &page_now(doc, &all[i]);
             // The shrink goes with its header: it records the same settings, so Update takes it too.
             if let Some(shrink) = place_inside_wrapper(doc, page, shrink_kind.tag(), cm.into_bytes())? {
                 doc.update_dict(shrink, |d| d.set(SETTINGS_KEY.to_vec(), settings.clone()))?;
@@ -462,9 +462,11 @@ fn add_watermark_in_place(doc: &mut Document, pages: &[usize], wm: &Watermark, r
     }
     let opacity = wm.opacity.clamp(0.0, 1.0);
     let lines: Vec<&str> = text.lines().collect();
-    let thai = if wm.source.is_none() { MarkText::new(doc, &page_list(doc), pages, lines.iter().copied())? } else { MarkText::default() };
+    // Listed once, after the removal above: each page is then read again on its own.
+    let listed = page_list(doc);
+    let thai = if wm.source.is_none() { MarkText::new(doc, &listed, pages, lines.iter().copied())? } else { MarkText::default() };
     for &i in pages {
-        let page = page_list(doc)[i].clone();
+        let page = page_now(doc, &listed[i]);
         let (w, h) = page.display_size(doc);
         if let Some(src) = &wm.source {
             let mut content = begin(MarkKind::Watermark, "Watermark", page.view_matrix(doc));
@@ -473,8 +475,8 @@ fn add_watermark_in_place(doc: &mut Document, pages: &[usize], wm: &Watermark, r
             content.push_str(&picture(src, (w, h), wm.scale, wm.rotation, [cx - w / 2.0, cy - h / 2.0]));
             content.push_str(END);
             add_resources(doc, &page, Some(opacity), None)?;
-            add_picture_resource(doc, &page_list(doc)[i].clone(), src)?;
-            let page = &page_list(doc)[i];
+            add_picture_resource(doc, &page_now(doc, &listed[i]), src)?;
+            let page = &page_now(doc, &listed[i]);
             place(doc, page, MarkKind::Watermark, content.into_bytes(), wm.behind)?;
             continue;
         }
@@ -518,8 +520,8 @@ fn add_watermark_in_place(doc: &mut Document, pages: &[usize], wm: &Watermark, r
         content.extend_from_slice(b"ET\n");
         content.extend_from_slice(END.as_bytes());
         add_resources(doc, &page, Some(opacity), None)?;
-        thai.add_to(doc, &page_list(doc)[i])?;
-        let page = &page_list(doc)[i];
+        thai.add_to(doc, &page_now(doc, &listed[i]))?;
+        let page = &page_now(doc, &listed[i]);
         place(doc, page, MarkKind::Watermark, content, wm.behind)?;
     }
     Ok(())
@@ -540,10 +542,11 @@ fn add_background_in_place(doc: &mut Document, pages: &[usize], bg: &Background,
         remove_marks(doc, pages, MarkKind::Background)?;
     }
     let opacity = if bg.opacity.is_finite() { bg.opacity.clamp(0.0, 1.0) } else { 1.0 };
+    let listed = page_list(doc);
     for &i in pages {
-        let mut page = page_list(doc)[i].clone();
+        let mut page = page_now(doc, &listed[i]);
         if bg.replace_backdrop && backdrop::replace(doc, &page)? {
-            page = page_list(doc)[i].clone();
+            page = page_now(doc, &listed[i]);
         }
         let (w, h) = page.display_size(doc);
         let mut content = begin(MarkKind::Background, "Background", page.view_matrix(doc));
@@ -557,9 +560,9 @@ fn add_background_in_place(doc: &mut Document, pages: &[usize], bg: &Background,
         content.push_str(END);
         add_resources(doc, &page, Some(opacity), None)?;
         if let Some(src) = &bg.source {
-            add_picture_resource(doc, &page_list(doc)[i].clone(), src)?;
+            add_picture_resource(doc, &page_now(doc, &listed[i]), src)?;
         }
-        let page = &page_list(doc)[i];
+        let page = &page_now(doc, &listed[i]);
         place(doc, page, MarkKind::Background, content.into_bytes(), true)?;
     }
     Ok(())

@@ -11,7 +11,7 @@ use pdfcraft_cos::{Dict, Document, Object};
 use pdfcraft_fonts::{literal, win_ansi};
 
 use crate::marks::{MarkKind, n};
-use crate::place::{END, add_resources, begin, check, page_list, place};
+use crate::place::{END, add_resources, begin, check, page_list, page_now, place};
 use crate::{EditError, remove_marks};
 
 /// Which marks, and how heavy.
@@ -256,6 +256,7 @@ pub fn add_printer_marks(doc: &mut Document, pages: &[usize], marks: &PrinterMar
     }
     let count = all.len();
     let mut widened = Vec::new();
+    let listed = page_list(doc);
     for &i in pages {
         let [media, crop, bleed, trim, art] = pdfcraft_organize_boxes(doc, i)?;
         let side = side_reach(marks, trim, bleed);
@@ -290,7 +291,7 @@ pub fn add_printer_marks(doc: &mut Document, pages: &[usize], marks: &PrinterMar
                 ],
             };
             let rect = |r: [f64; 4]| Object::Array(r.iter().map(|v| Object::Real(*v)).collect());
-            let page = page_list(doc)[i].clone();
+            let page = page_now(doc, &listed[i]);
             doc.update_dict(page.obj, |d| {
                 if let Some(m) = new_media {
                     d.set(b"MediaBox".to_vec(), rect(m));
@@ -306,18 +307,18 @@ pub fn add_printer_marks(doc: &mut Document, pages: &[usize], marks: &PrinterMar
             })?;
             widened.push(i);
         }
-        let page = page_list(doc)[i].clone();
+        let page = page_now(doc, &listed[i]);
         let content = marks.content(trim, bleed, i + 1, count);
         let body = format!("{}{}{}", begin(MarkKind::PrinterMarks, "PrinterMarks", [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]), content, END);
         add_resources(doc, &page, None, Some(body.as_bytes()))?;
-        let page = page_list(doc)[i].clone();
+        let page = page_now(doc, &listed[i]);
         // add_resources gave the page resources of its own.
         let mut res = page.dict.get(b"Resources").map(|r| doc.resolve(r)).and_then(|r| r.as_dict().cloned()).unwrap_or_default();
         let mut spaces = res.get(b"ColorSpace").map(|c| doc.resolve(c)).and_then(|c| c.as_dict().cloned()).unwrap_or_default();
         spaces.set(REGISTRATION.as_bytes().to_vec(), registration());
         res.set(b"ColorSpace".to_vec(), Object::Dict(spaces));
         doc.update_dict(page.obj, |d| d.set(b"Resources".to_vec(), Object::Dict(res)))?;
-        let page = page_list(doc)[i].clone();
+        let page = page_now(doc, &listed[i]);
         place(doc, &page, MarkKind::PrinterMarks, body.into_bytes(), false)?;
     }
     Ok(widened)
