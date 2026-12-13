@@ -55,6 +55,7 @@ pub fn panel_body(app: &mut PdfCraftApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>,
         RightPanel::Destinations => super::destinations::show(app, ui, cx),
         RightPanel::Articles => super::articles::show(app, ui, cx),
         RightPanel::History => super::history::show(app, ui, cx),
+        RightPanel::PanZoom => super::pan_zoom::body(app, ui),
         _ => PanelResult::default(),
     };
     let mut sig_action: Option<crate::sign_ui::PanelAction> = None;

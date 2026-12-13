@@ -68,6 +68,7 @@ pub(crate) const PANELS: &[(RightPanel, &str, &str)] = &[
     (RightPanel::Destinations, "destinations", "Destinations"),
     (RightPanel::Articles, "articles", "Articles"),
     (RightPanel::History, "history", "Undo history"),
+    (RightPanel::PanZoom, "panzoom", "Pan and zoom"),
 ];
 
 /// The English titles of the menus and submenus, for the bar's mnemonics in languages whose

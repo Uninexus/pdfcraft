@@ -438,6 +438,8 @@ pub struct PdfCraftApp {
     pub(crate) toolbar_tools_open: bool,
     /// The last input was a key, not the pointer: the focus then shows on controls the framework draws no ring for.
     pub(crate) keyboard_last: bool,
+    /// Key presses kept for the Pan and zoom panel's page picture this frame.
+    pub(crate) pan_zoom_keys: Vec<egui::Key>,
     /// What had the focus when no dialog was open, and, once the last one has closed, the passes left before the focus
     /// goes back there.
     pub(crate) focus_before_dialog: Option<egui::Id>,

@@ -1084,11 +1084,11 @@ title = "Pan and zoom overview window"
 area = "B"
 tier = "P2"
 milestone = "M3"
-status = "planned"
+status = "shipped"
 commands = []
 tools = []
-evidence = []
-notes = ""
+evidence = ["crates/ui-egui/tests/it/pan_zoom.rs::the_overview_pans_by_key_and_pointer_and_zooms_without_leaving_the_page"]
+notes = "View ▸ Side panels ▸ Pan and zoom: the current page whole with a frame on the part in the window; click or drag to move there, arrow keys pan and + / − zoom when it has the keyboard. It pans within the current page only. Headless: the control channel opens it with ui.set panel=panzoom"
 
 [[feature]]
 id = "view.hand-tool"

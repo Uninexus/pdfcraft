@@ -215,6 +215,7 @@ impl PdfCraftApp {
                     "destinations" => Some(RightPanel::Destinations),
                     "articles" => Some(RightPanel::Articles),
                     "history" => Some(RightPanel::History),
+                    "panzoom" => Some(RightPanel::PanZoom),
                     "none" => None,
                     other => return Err(format!("unknown panel {other}")),
                 };
