@@ -389,9 +389,10 @@ impl<'a> MeasureTool<'a> {
             return;
         }
         let points = self.vertices(true);
+        let turn = self.view.page.and_then(|p| self.pages.info.pages.get(p)).map_or(0, |p| i64::from(p.rotation)) + i64::from(self.pages.rotation);
         if let Some(scale) = &self.view.scale {
             match measure::reading(self.tool.kind(), &points, scale) {
-                Ok(reading) => self.view.reading = Some(reading),
+                Ok(reading) => self.view.reading = Some(reading.turned(turn)),
                 Err(e) => self.view.error = Some(e.to_string()),
             }
         }
@@ -809,7 +810,9 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     if let Some((page, annotation, reading, scale)) = select {
         app.views[index].go_to_page(page);
         app.views[index].session.comments.select_only((page, annotation));
-        app.views[index].session.measure.reading = Some(reading);
+        // The listing turns it by the page's rotation; the view's own turn comes on top.
+        let turn = i64::from(app.views[index].view.rotation);
+        app.views[index].session.measure.reading = Some(reading.turned(turn));
         app.views[index].session.measure.scale = Some(scale);
         app.quick_tool = QuickTool::Select;
     }
