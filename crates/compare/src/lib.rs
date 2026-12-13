@@ -379,8 +379,9 @@ pub fn report(c: &Comparison, old_name: &str, new_name: &str) -> String {
 /// has taken changes out of it.
 pub fn report_with_notes(c: &Comparison, old_name: &str, new_name: &str, notes: &[String], identical: bool) -> String {
     let mut s = format!(
-        "Compare Report\n\nOld file: {old_name}\nNew file: {new_name}\n\n{} changes: {} replaced, {} inserted, {} deleted.\n",
+        "Compare Report\n\nOld file: {old_name}\nNew file: {new_name}\n\n{} {}: {} replaced, {} inserted, {} deleted.\n",
         c.changes.len(),
+        if c.changes.len() == 1 { "change" } else { "changes" },
         c.count(Kind::Replaced),
         c.count(Kind::Inserted),
         c.count(Kind::Deleted)

@@ -11971,7 +11971,7 @@ fn compare_kinds_limit_the_changes_the_report_and_the_marks() {
     ok(&mut a, "doc_compare_report", json!({ "doc": v2, "other": v1, "path": "kinds.pdf", "kinds": ["inserted"] }));
     let d = ok(&mut a, "doc_open", json!({ "path": "kinds.pdf" }))["doc"].as_u64().unwrap();
     let t = page_text(&mut a, d).join(" ");
-    assert!(t.contains("1 changes: 0 replaced, 1 inserted, 0 deleted") && t.contains("Parking") && !t.contains("950"), "{t}");
+    assert!(t.contains("1 change: 0 replaced, 1 inserted, 0 deleted") && t.contains("Parking") && !t.contains("950"), "{t}");
     assert!(t.contains("Hidden by the filter: 1 replaced, 1 deleted") && t.contains("not told apart"), "{t}");
     // Marks: only the kinds asked for; visual alone marks nothing.
     assert_eq!(ok(&mut a, "doc_compare_mark", json!({ "doc": v2, "other": v1, "kinds": ["visual"] }))["comments"], 0);
@@ -12048,7 +12048,7 @@ fn compare_report_and_mark_honour_page_ranges() {
     assert!(t.contains("2 changes") && t.contains("ALPHA") && t.contains("DELTA"), "{t}");
     // Pages 3 to 4 of each: only DELTA, on its own page 4, and the report names the ranges.
     let t = report(&mut a, "late.pdf", json!({ "doc_from": 3, "doc_to": 4, "other_from": 3, "other_to": 4 }));
-    assert!(t.contains("1 changes") && t.contains("DELTA") && !t.contains("ALPHA"), "{t}");
+    assert!(t.contains("1 change:") && t.contains("DELTA") && !t.contains("ALPHA"), "{t}");
     assert!(t.contains("old page 4, new page 4") && t.contains("(pages 3 to 4)"), "{t}");
     // Different ranges: old page 4 against new pages 3 to 4; both document's own pages are shown.
     let t = report(&mut a, "skew.pdf", json!({ "doc_from": 3, "doc_to": 4, "other_from": 4 }));
