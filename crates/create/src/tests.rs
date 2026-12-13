@@ -147,8 +147,25 @@ fn text_keeps_leading_spaces_and_tabs() {
     let Object::Stream(s) = &*c else { panic!() };
     let content = String::from_utf8_lossy(&s.decoded().unwrap()).into_owned();
     assert!(content.contains("(    indented) Tj"), "{content}");
-    assert!(content.contains("(    tabbed) Tj"), "{content}");
+    let tabbed = content.lines().find(|l| l.ends_with("tabbed) Tj T*")).unwrap();
+    assert!(tabbed.starts_with("(    ") && tabbed.trim_start_matches(['(', ' ']) == "tabbed) Tj T*", "{content}");
     assert!(content.contains("(plain) Tj"), "{content}");
+}
+
+/// A tab goes to the next tab stop, not a fixed number of spaces on, so the columns of
+/// tab-separated text line up whatever the width of the words before them.
+#[test]
+fn text_tabs_line_up_columns() {
+    let doc = reopen(&from_text("t", "Name\tQty\r\nItem\t2\r\nA\t10\r\n\tx", LETTER, 11.0).unwrap());
+    let content = page_contents(&doc).remove(0);
+    let space = pdfcraft_fonts::helvetica_width(" ", 11.0);
+    let starts: Vec<f64> = content
+        .lines()
+        .filter_map(|l| l.strip_prefix('(')?.strip_suffix(") Tj T*"))
+        .map(|l| pdfcraft_fonts::helvetica_width(&l[..l.rfind(' ').unwrap() + 1], 11.0))
+        .collect();
+    assert_eq!(starts.len(), 4, "{content}");
+    assert!(starts.iter().all(|x| (x - starts[0]).abs() <= space), "{starts:?}");
 }
 
 /// Text Helvetica can't draw is refused with its line and character, never set as `?`; text
