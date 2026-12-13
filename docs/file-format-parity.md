@@ -72,7 +72,7 @@ features total).
 | HTML file, web page URL | yes | no | none | `create.from-html`, `create.from-web-page` planned |
 | RTF | yes | yes, through LibreOffice (as Office documents) | good where LibreOffice is | `create.from-office` partial |
 | PostScript / EPS (Distiller) | yes | no | none | `create.distiller` planned (P3) |
-| Markdown | no | yes (File ▸ Open, Insert pages, Combine files, `doc_create`) | text, headings with bookmarks, lists, quotes, code, tables and links; pictures are named, not embedded | `create.from-markdown` (P2; not an Acrobat feature) |
+| Markdown | no | yes (File ▸ Open, Insert pages, Combine files, `doc_create`) | text, headings with bookmarks, lists, quotes, code, tables, links, and PNG or JPEG pictures from the file's own folder | `create.from-markdown` (P2; not an Acrobat feature) |
 | Scanner | yes | no | none | `ocr.scanner-acquire` planned |
 | Several files at once | yes | yes: combine PDFs, images, text and (through LibreOffice) Office documents into one document, or create a separate PDF for each non-PDF source (GUI and `doc_create_multiple mode=separate`); existing outputs get numbered names | good for supported source types | `create.create-multiple`, `separate_batch_creates_one_pdf_per_source_without_replacing_existing_files` |
 

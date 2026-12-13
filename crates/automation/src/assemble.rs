@@ -70,16 +70,18 @@ impl Automation {
                 (format!("{title}.pdf"), bytes)
             }
             "markdown" => {
-                let (title, text) = match (a.opt_str("text")?, a.opt_str("path")?) {
-                    (Some(t), _) => ("Markdown".to_string(), t.to_string()),
+                // Text given directly has no folder, so no pictures to find.
+                let (title, text, folder) = match (a.opt_str("text")?, a.opt_str("path")?) {
+                    (Some(t), _) => ("Markdown".to_string(), t.to_string(), None),
                     (None, Some(p)) => {
                         let path = self.resolve(p, false)?;
                         let t = read_input(&path)?;
-                        (path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), pdfcraft_engine::decode_text(&t))
+                        let folder = path.parent().map(std::path::Path::to_path_buf);
+                        (path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), pdfcraft_engine::decode_text(&t), folder)
                     }
                     (None, None) => return Err(ToolError::InvalidArgs("markdown needs `text` or `path`".into())),
                 };
-                let bytes = self.session.create_from_markdown(&title, &text).map_err(|e| match e {
+                let bytes = self.session.create_from_markdown_in(&title, &text, folder.as_deref()).map_err(|e| match e {
                     pdfcraft_engine::EditError::Create(pdfcraft_engine::CreateError::Invalid(m)) => ToolError::InvalidArgs(m),
                     e => failed(e),
                 })?;

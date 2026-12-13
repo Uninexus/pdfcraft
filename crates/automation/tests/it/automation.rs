@@ -19197,3 +19197,34 @@ fn creating_from_markdown_makes_headed_pages_with_bookmarks() {
     assert!(matches!(a.call("doc_create", &json!({ "from": "markdown" })), Err(ToolError::InvalidArgs(_))));
     assert!(matches!(a.call("doc_create", &json!({ "from": "markdown", "text": "漢" })), Err(ToolError::InvalidArgs(_))));
 }
+
+#[test]
+fn markdown_pictures_are_read_from_the_files_folder_only() {
+    let dir = workdir("create-markdown-pictures");
+    let docs = dir.join("docs");
+    std::fs::create_dir_all(docs.join("img")).unwrap();
+    let img = craft_image_codecs::Image::from_u8(4, 4, craft_image_codecs::ChannelLayout::Rgb, vec![120u8; 4 * 4 * 3]).unwrap();
+    let png = craft_image_codecs::encode(&img, craft_image_codecs::Format::Png, &craft_image_codecs::EncodeOptions::default()).unwrap();
+    std::fs::write(docs.join("img/in side.png"), &png).unwrap();
+    std::fs::write(dir.join("outside.png"), &png).unwrap();
+    let absolute = dir.join("outside.png").to_string_lossy().replace('\\', "/");
+    let text = format!("![inside](img/in%20side.png)\n\n![above](../outside.png)\n\n![rooted](</{absolute}>)\n\n![through](img/../../outside.png)");
+    std::fs::write(docs.join("notes.md"), &text).unwrap();
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_create", json!({ "from": "markdown", "path": "docs/notes.md" }))["doc"].as_u64().unwrap();
+    let said = page_text(&mut a, doc).join("\n");
+    assert!(!said.contains("inside"), "embedded, so not named: {said}");
+    for left_out in ["above", "rooted", "through"] {
+        assert!(said.contains(&format!("Picture not included: {left_out}")), "{said}");
+    }
+    // Text given directly belongs to no folder.
+    let typed = ok(&mut a, "doc_create", json!({ "from": "markdown", "text": "![inside](docs/img/in%20side.png)" }))["doc"].as_u64().unwrap();
+    assert!(page_text(&mut a, typed).join("").contains("Picture not included: inside"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.join("outside.png"), docs.join("link.png")).unwrap();
+        std::fs::write(docs.join("linked.md"), "![linked](link.png)").unwrap();
+        let linked = ok(&mut a, "doc_create", json!({ "from": "markdown", "path": "docs/linked.md" }))["doc"].as_u64().unwrap();
+        assert!(page_text(&mut a, linked).join("").contains("Picture not included: linked"));
+    }
+}

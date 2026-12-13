@@ -385,3 +385,21 @@ fn opening_a_markdown_file_makes_a_pdf_of_it() {
     assert_eq!((docs.len(), docs[0].info.pages.len(), docs[0].dirty), (1, 1, true));
     assert_eq!(docs[0].info.outline.len(), 1, "the heading is a bookmark");
 }
+
+#[test]
+fn a_markdown_file_opened_from_disk_shows_the_pictures_beside_it() {
+    let dir = std::env::temp_dir().join(format!("pdfcraft-markdown-pictures-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("shot.png"), png()).unwrap();
+    let file = dir.join("notes.md");
+    let mut h = scripted(Arc::new(ScriptedFiles::new()), Arc::new(ManualJobs::new()), egui::vec2(1200.0, 800.0), |_| {});
+    let ctx = h.ctx.clone();
+    for (path, embedded) in [(Some(file.to_string_lossy().into_owned()), true), (None, false)] {
+        h.state_mut().open_bytes(&ctx, "notes.md", path, b"![shot](shot.png)".to_vec()).unwrap();
+        h.run_steps(2);
+        let doc = h.state().session.docs().last().unwrap();
+        let pdf = String::from_utf8_lossy(&doc.bytes).into_owned();
+        assert_eq!(pdf.contains("/Subtype /Image"), embedded, "embedded only when the file's folder is known");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
