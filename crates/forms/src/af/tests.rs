@@ -624,3 +624,26 @@ fn a_phone_field_takes_a_number_without_its_area_code() {
     // The other special formats keep their one length.
     assert!(keystroke(&Format::Special(3), "ssn", "5551234").is_err());
 }
+
+#[test]
+fn a_date_typed_without_its_year_takes_the_year_given() {
+    let date = |fmt: &str| Actions { format: Format::Date(fmt.into()), ..Default::default() };
+    for (fmt, typed, want) in [
+        ("mm/dd/yyyy", "10/2", "10/02/2026"),
+        ("mm/dd/yyyy", "Oct 2", "10/02/2026"),
+        ("dd/mm/yy", "2/10", "02/10/26"),
+        ("yyyy-mm-dd", "10-2", "2026-10-02"),
+        ("mmmm d, yyyy", "march 17", "March 17, 2026"),
+    ] {
+        assert_eq!(date(fmt).with_year(typed, 2026).as_deref(), Some(want), "{fmt} {typed}");
+    }
+    // A year typed stays; what is no month and day is left to be refused.
+    for typed in ["10/2/2025", "10", "13/2", "2/30", "soon", ""] {
+        assert_eq!(date("mm/dd/yyyy").with_year(typed, 2026), None, "{typed}");
+    }
+    assert_eq!(date("mm/dd/yyyy").with_year("2/29", 2026), None, "no 29 February in 2026");
+    assert_eq!(date("mm/dd/yyyy").with_year("2/29", 2028).as_deref(), Some("02/29/2028"));
+    // A format that shows no year, or no day, is left alone.
+    assert_eq!(date("mm/dd").with_year("10/2", 2026), None);
+    assert_eq!(date("mm/yyyy").with_year("10", 2026), None);
+}

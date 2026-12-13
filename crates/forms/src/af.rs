@@ -147,6 +147,25 @@ impl Actions {
         self.format == Format::None && self.validate == Validate::None && self.calculate == Calculate::None
     }
 
+    /// A date typed without its year ("10/2") in a date field whose format shows one, completed
+    /// with `year` as the format writes it, as Acrobat takes such a date. `None` for any other
+    /// text, which is checked as typed.
+    pub fn with_year(&self, value: &str, year: i32) -> Option<String> {
+        let Format::Date(fmt) = &self.format else { return None };
+        if self.xfa_date || !fmt.contains('y') || parse_date(value, fmt).is_some() {
+            return None;
+        }
+        let no_year = fmt.replace('y', "");
+        // A month and a day are needed: a number alone is not a date.
+        if !(no_year.contains('m') && no_year.contains('d')) {
+            return None;
+        }
+        let typed = DateTime { y: year, ..parse_date(value, &no_year)? };
+        let full = format_date(typed, fmt);
+        // 29 February is a date only in some years.
+        parse_date(&full, fmt).is_some().then_some(full)
+    }
+
     /// The Keystroke event on commit ([`keystroke`]); an XFA date field checks the text against its
     /// edit pattern and keeps what that doesn't read, as typed.
     pub fn keystroke(&self, field: &str, value: &str) -> Result<String, String> {
