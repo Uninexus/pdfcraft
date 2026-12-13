@@ -403,3 +403,34 @@ fn a_markdown_file_opened_from_disk_shows_the_pictures_beside_it() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn markdown_pictures_come_along_into_insert_pages_and_combine_files() {
+    let dir = std::env::temp_dir().join(format!("pdfcraft-markdown-insert-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("shot.png"), png()).unwrap();
+    let file = dir.join("notes.md");
+    std::fs::write(&file, b"![shot](shot.png)").unwrap();
+    let files = Arc::new(ScriptedFiles::answering([Picked::Paths(vec![file.clone()])]));
+    let mut h = scripted(files, Arc::new(ManualJobs::new()), egui::vec2(1200.0, 800.0), |_| {});
+    let ctx = h.ctx.clone();
+    let has_picture = |bytes: &[u8]| String::from_utf8_lossy(bytes).contains("/Subtype /Image");
+
+    h.state_mut().open_bytes(&ctx, "host.md", None, b"host".to_vec()).unwrap();
+    h.run_steps(2);
+    h.state_mut().insert_from_file_dialog();
+    h.run_steps(4);
+    let doc = h.state().session.docs().last().unwrap();
+    assert_eq!(doc.info.pages.len(), 2);
+    let id = doc.id;
+    let saved = h.state().session.save_bytes(id).unwrap();
+    assert!(has_picture(&saved), "inserted page shows the picture");
+
+    h.state_mut().combine_paths(&ctx, &[file.to_string_lossy().into_owned()]);
+    h.run_steps(4);
+    h.state_mut().combine_staged(&ctx);
+    h.run_steps(4);
+    let combined = h.state().session.docs().last().unwrap();
+    assert!(combined.id != id && has_picture(&combined.bytes), "combined file shows the picture");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

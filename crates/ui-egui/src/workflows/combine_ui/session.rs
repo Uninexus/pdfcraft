@@ -324,7 +324,7 @@ impl PdfCraftApp {
             return;
         }
         let mut added = Vec::new();
-        for Incoming { name, bytes, modified, note, open_doc } in files {
+        for Incoming { name, bytes, modified, note, open_doc, path } in files {
             // Images and text files become PDFs as they join the list (#569): from then on they
             // are ordinary files, with pages, thumbnails and page ranges.
             // A file that can't be read joins the list all the same, with why (the Warnings
@@ -337,6 +337,10 @@ impl PdfCraftApp {
                 notes: Vec::new(),
             };
             let source = bytes.clone();
+            let bytes = match &path {
+                Some(path) => Arc::new(self.session.with_markdown_pictures(&name, path, Arc::unwrap_or_clone(bytes))),
+                None => bytes,
+            };
             let (bytes, assessed) = match self.session.as_pdf_inline(&name, &bytes) {
                 Ok(pdf) => {
                     let assessed = assess(&pdf, None);
@@ -564,7 +568,7 @@ impl PdfCraftApp {
             let modified = None;
             let note = doc.dirty.then(|| tl!("Includes unsaved changes").to_string());
             let name = if doc.name.to_ascii_lowercase().ends_with(".pdf") { doc.name.clone() } else { format!("{}.pdf", doc.name) };
-            incoming.push(Incoming { name, bytes: doc.bytes.clone(), modified, note, open_doc: Some(doc.id) });
+            incoming.push(Incoming { name, bytes: doc.bytes.clone(), modified, note, open_doc: Some(doc.id), path: None });
         }
         self.stage_combine_with(incoming);
     }

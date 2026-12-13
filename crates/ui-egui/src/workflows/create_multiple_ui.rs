@@ -79,7 +79,9 @@ impl PdfCraftApp {
                     continue;
                 }
             };
-            if kind == SourceKind::Pdf && !converted.contains(&position) {
+            // A Markdown file with pictures arrives already made into a PDF.
+            let ready = converted.contains(&position) || pdfcraft_engine::source_kind(&name, &[]) == Some(SourceKind::Markdown);
+            if kind == SourceKind::Pdf && !ready {
                 refused.push(format!("{name} ({})", tl!("already a PDF")));
                 continue;
             }
