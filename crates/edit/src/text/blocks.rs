@@ -501,8 +501,10 @@ pub struct ReadingBlocks {
 /// whose `/Contents` alone runs past its decode budget is an [`EditError::Invalid`], not a
 /// truncated result.
 pub fn reading_blocks_checked(doc: &Document, page: usize) -> Result<ReadingBlocks, EditError> {
-    let (lines, truncated) = reading_lines(doc, page)?;
-    Ok(ReadingBlocks { blocks: regions::group_reading_blocks(&lines), truncated })
+    // A page whose rules can't be read is read as if it had none.
+    let rules = crate::rules::page_rules(doc, page).unwrap_or_default();
+    let (lines, truncated) = reading_lines(doc, page, &rules)?;
+    Ok(ReadingBlocks { blocks: regions::group_reading_blocks(&lines, &rules), truncated })
 }
 
 // An ideographic space carries intentional Japanese spacing, including paragraph indentation.

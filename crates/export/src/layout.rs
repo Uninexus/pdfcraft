@@ -288,6 +288,9 @@ fn is_cell_like(b: &Block) -> bool {
 /// A rule at most this thick (points) is a line, not a filled area.
 const RULE_THICK: f64 = 3.0;
 
+/// How far left of a table's first column its side rule may stand: the cell's padding.
+const SIDE_REACH: f64 = 20.0;
+
 /// Rule comparisons one page may spend deciding whether its tables are ruled; past it a table
 /// counts as unruled, so a hostile page of many rules and cells stays quick.
 const RULE_BUDGET: usize = 4_000_000;
@@ -575,11 +578,23 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
         }
         let end = i; // run = rows[start..end]
         let mut pieces: Vec<Vec<(usize, usize)>> = Vec::new();
-        if start > 0 && rows[start - 1].len() == 1 && spans_run(&run_edges(&rows[start..end]), rows[start - 1][0].1) {
+        // Where a rule runs down the left of these rows, a row outside it is not part of the grid.
+        let left = run_edges(&rows[start..end]).first().copied().unwrap_or_default();
+        let mut beside = |bi: usize| {
+            let Some(b) = blocks.get(bi) else { return false };
+            let mid = (b.rect[1] + b.rect[3]) / 2.0;
+            rules.iter().any(|r| {
+                budget = budget.saturating_sub(1);
+                budget > 0 && r[2] - r[0] <= RULE_THICK && r[0] <= left + COL_TOL && r[2] >= left - SIDE_REACH && r[1] <= mid && mid <= r[3]
+            })
+        };
+        let bordered = rows[start..end].iter().all(|row| row.first().is_some_and(|(_, bi)| beside(*bi)));
+        let mut inside = |bi: usize| !bordered || beside(bi);
+        if start > 0 && rows[start - 1].len() == 1 && spans_run(&run_edges(&rows[start..end]), rows[start - 1][0].1) && inside(rows[start - 1][0].1) {
             pieces.push(rows[start - 1].clone());
         }
         pieces.extend(rows[start..end].iter().cloned());
-        if end < rows.len() && rows[end].len() == 1 && spans_run(&run_edges(&rows[start..end]), rows[end][0].1) {
+        if end < rows.len() && rows[end].len() == 1 && spans_run(&run_edges(&rows[start..end]), rows[end][0].1) && inside(rows[end][0].1) {
             pieces.push(rows[end].clone());
         }
         flush(&mut pieces, &mut out, &mut consumed, &mut budget);

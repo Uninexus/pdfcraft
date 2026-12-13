@@ -1204,6 +1204,30 @@ fn two_column_and_turned_text_export_in_reading_order() {
 /// #5149: two columns of two rows are a table when ruled lines draw its grid, and the docx keeps
 /// its borders; the same text without rules (or with rules that only underline it) stays paragraphs.
 #[test]
+fn text_above_a_ruled_grid_is_not_a_row_of_it() {
+    // A sentence over the grid starts at its first column and is wide enough to span both.
+    let blocks = vec![
+        block("The prices are listed below.", 25.0, 280.0, 250.0, 291.0),
+        block("Name", 25.0, 250.0, 55.0, 261.0),
+        block("Value", 165.0, 250.0, 195.0, 261.0),
+        block("Alpha", 25.0, 225.0, 55.0, 236.0),
+        block("One", 165.0, 225.0, 185.0, 236.0),
+    ];
+    let grid = vec![
+        [20.0, 270.0, 300.0, 270.0],
+        [20.0, 245.0, 300.0, 245.0],
+        [20.0, 220.0, 300.0, 220.0],
+        [20.0, 220.0, 20.0, 270.0],
+        [160.0, 220.0, 160.0, 270.0],
+        [300.0, 220.0, 300.0, 270.0],
+    ];
+    let (found, consumed) = tables(&blocks, &grid);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].rows.len(), 2);
+    assert!(!consumed[0], "the sentence stays a paragraph");
+}
+
+#[test]
 fn a_ruled_two_by_two_grid_is_a_table() {
     let blocks = vec![
         block("Name", 25.0, 250.0, 55.0, 261.0),

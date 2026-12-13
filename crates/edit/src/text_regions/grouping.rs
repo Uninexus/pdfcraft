@@ -1,4 +1,6 @@
-use super::{BlockStyle, HashMap, Matrix, TextBlock, TextLine, paragraph_separator, same_base_font, same_font, strip_subset_tag, union};
+use super::{
+    BlockStyle, HashMap, Matrix, TextBlock, TextLine, cell_border_between, paragraph_separator, same_base_font, same_font, strip_subset_tag, union,
+};
 
 fn same_plane(a: &TextLine, b: &TextLine) -> bool {
     let at = Matrix(a.origin.tm).then(&Matrix(a.origin.ctm));
@@ -113,13 +115,13 @@ pub(crate) fn is_centred(block: &TextBlock, lines: &[TextLine], page_centre: f64
 }
 
 pub(crate) fn group_blocks(lines: &[TextLine]) -> Vec<TextBlock> {
-    group_layout(lines, true)
+    group_layout(lines, true, &[])
 }
 
 /// Exporters currently represent a block with one style. Keep their style boundaries until
 /// they support rich runs, while edit selection may encompass the complete visual region.
 /// Dotted-leader entries stay on one row and use the title run's style.
-pub(crate) fn group_reading_blocks(lines: &[TextLine]) -> Vec<TextBlock> {
+pub(crate) fn group_reading_blocks(lines: &[TextLine], rules: &[[f64; 4]]) -> Vec<TextBlock> {
     let mut blocks = Vec::new();
     let mut start = 0;
     let mut offset = 0;
@@ -139,16 +141,16 @@ pub(crate) fn group_reading_blocks(lines: &[TextLine]) -> Vec<TextBlock> {
         {
             // Tab leaders are a single reading row, even when the title, dots and page
             // number are separate text objects far apart. Do not merge neighbouring entries.
-            blocks.extend(group_layout(lines.get(start..offset).unwrap_or_default(), false));
+            blocks.extend(group_layout(lines.get(start..offset).unwrap_or_default(), false, rules));
             let mut line = first.clone();
             line.text = text;
             line.rect = row.iter().map(|line| line.rect).reduce(union).unwrap_or(first.rect);
-            blocks.extend(group_layout(std::slice::from_ref(&line), false));
+            blocks.extend(group_layout(std::slice::from_ref(&line), false, rules));
             start = offset + row.len();
         }
         offset += row.len();
     }
-    blocks.extend(group_layout(lines.get(start..).unwrap_or_default(), false));
+    blocks.extend(group_layout(lines.get(start..).unwrap_or_default(), false, rules));
     blocks
 }
 
@@ -235,7 +237,7 @@ fn starts_list_item(row: &[usize], lines: &[TextLine]) -> bool {
     row.iter().filter_map(|i| lines.get(*i)).map(|l| l.text.trim_start()).find(|t| !t.is_empty()).is_some_and(opens_with_marker)
 }
 
-fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
+fn group_layout(lines: &[TextLine], mixed: bool, rules: &[[f64; 4]]) -> Vec<TextBlock> {
     let mut rows: Vec<Vec<usize>> = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         let joins = rows.last().and_then(|r| r.last()).and_then(|i| lines.get(*i)).is_some_and(|prev| {
@@ -260,6 +262,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
                         && (prev.frame_origin().1 - line.frame_origin().1).abs() < prev.size.max(line.size) * 0.5))
                 && gap >= -prev.size.min(line.size) * 0.2
                 && gap < prev.size.max(line.size) * 1.5
+                && !cell_border_between(rules, prev.rect, line.rect, line.size)
                 // Separate same-style text objects that merely touch or overlap, with no space
                 // between them, are separate labels (for example a paragraph dragged against
                 // another, #594). Style runs and words separated by a space or gap still join.
@@ -796,9 +799,9 @@ mod wrap_tests {
         ];
         let content: String = rows.iter().enumerate().map(|(i, r)| format!("BT /F1 10 Tf 72 {} Td ({r}) Tj ET\n", 700.0 - 12.0 * i as f64)).collect();
         let mut lines = crate::text_lines(&page(&content), 0).unwrap();
-        let with_ink = group_layout(&lines, false);
+        let with_ink = group_layout(&lines, false, &[]);
         lines.iter_mut().for_each(|l| l.ink.clear());
-        let without = group_layout(&lines, false);
+        let without = group_layout(&lines, false, &[]);
         assert_eq!(with_ink.len(), 1);
         assert_eq!(with_ink[0].joins, without[0].joins);
         assert!(without[0].joins.iter().all(|j| *j == Some(1)), "{:?}", without[0].joins);
