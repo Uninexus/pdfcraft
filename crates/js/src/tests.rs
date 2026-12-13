@@ -2984,6 +2984,20 @@ fn af_simple_calculate_expands_groups_and_duplicate_names() {
     }
 }
 #[test]
+fn af_simple_calculate_counts_a_blank_field_as_zero() {
+    let fields = vec![
+        FieldState::new("price", FieldType::Text, vec!["10".into()]),
+        FieldState::new("qty", FieldType::Text, vec![]),
+        FieldState::new("go", FieldType::Button, vec![]),
+    ];
+    for (op, expected) in [("PRD", 0.0), ("AVG", 5.0), ("MIN", 0.0), ("MAX", 10.0), ("SUM", 10.0)] {
+        let script = format!("event.value=AFSimple_Calculate('{op}',['price','qty','go']);event.value;");
+        let out = run(&script, &Event::field("Calculate", "out", ""), &Default::default(), &fields, &[], Default::default());
+        assert_eq!(out.result.and_then(|v| v.parse::<f64>().ok()), Some(expected), "{script}");
+    }
+}
+
+#[test]
 fn af_simple_calculate_bounds_selector_work_before_expansion() {
     let fields = vec![FieldState::new("n", FieldType::Text, vec!["1".into()]); 4096];
     let out =
