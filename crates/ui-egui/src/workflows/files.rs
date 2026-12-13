@@ -211,8 +211,17 @@ fn name_of(path: &std::path::Path) -> String {
 /// A picked file's name and bytes, read through the host's file service as every pick is, or its
 /// name and why it can't be read.
 #[cfg(not(target_arch = "wasm32"))]
-fn read_named(host: &craft::host::Host, path: &std::path::Path) -> Result<(String, Vec<u8>), (String, String)> {
+/// `host` reading `path` as a flow takes it. A Markdown file in `markdown` was already made into a
+/// PDF with its pictures ([`PdfCraftApp::markdown_made`]).
+fn read_named(
+    host: &craft::host::Host,
+    markdown: &std::collections::HashMap<std::path::PathBuf, Vec<u8>>,
+    path: &std::path::Path,
+) -> Result<(String, Vec<u8>), (String, String)> {
     let name = name_of(path);
+    if let Some(pdf) = markdown.get(path) {
+        return Ok((name, pdf.clone()));
+    }
     match host.files().read(path) {
         Ok(bytes) => Ok((name, bytes)),
         Err(e) => Err((name, e.to_string())),
@@ -288,15 +297,22 @@ impl PdfCraftApp {
         if matches!(purpose, FilePurpose::DigitalId | FilePurpose::SignGraphic | FilePurpose::SignedCopy) {
             return;
         }
+        // A file that is only its bytes from here on has no folder to find pictures in, so
+        // Markdown files are made into PDFs before the lazy reads below.
+        let markdown = if matches!(purpose, FilePurpose::CreateMultiple | FilePurpose::CreateMultipleSeparate) {
+            self.markdown_made(paths)
+        } else {
+            Default::default()
+        };
         if purpose == FilePurpose::CreateMultiple {
             // Each file is read when its turn comes, so the selection's bytes are not all held at once.
             if !paths.is_empty() {
                 let host = self.host.clone();
                 // Unless Office documents need converting first, which holds the batch.
                 if paths.iter().any(|p| crate::office_batch::has_office_name(&name_of(p))) {
-                    self.stage_create_multiple_converting(paths.iter().map(|p| read_named(&host, p)).collect());
+                    self.stage_create_multiple_converting(paths.iter().map(|p| read_named(&host, &markdown, p)).collect());
                 } else {
-                    self.stage_create_multiple(paths.iter().map(|p| read_named(&host, p)));
+                    self.stage_create_multiple(paths.iter().map(|p| read_named(&host, &markdown, p)));
                 }
             }
             return;
@@ -306,7 +322,7 @@ impl PdfCraftApp {
                 let host = self.host.clone();
                 // The reads run once the folder is chosen, so the iterator owns the paths.
                 #[allow(clippy::unnecessary_to_owned)]
-                self.ask_separate_folder(paths.to_vec().into_iter().map(move |p| read_named(&host, &p)));
+                self.ask_separate_folder(paths.to_vec().into_iter().map(move |p| read_named(&host, &markdown, &p)));
             }
             return;
         }
@@ -329,6 +345,10 @@ impl PdfCraftApp {
                 std::fs::read(p)
             };
             match read {
+                Ok(b) if matches!(purpose, FilePurpose::InsertPages | FilePurpose::InsertPageRange) => {
+                    let b = self.session.with_markdown_pictures(&name, p, b);
+                    files.push((name, b));
+                }
                 Ok(b) => files.push((name, b)),
                 Err(e) => {
                     self.notify_fmt("Couldn't read {name}: {e}", &[("name", &name), ("e", &e.to_string())]);
@@ -345,12 +365,27 @@ impl PdfCraftApp {
             let incoming = files
                 .into_iter()
                 .zip(modified)
-                .map(|((name, bytes), modified)| crate::combine_ui::Incoming { name, bytes: Arc::new(bytes), modified, note: None, open_doc: None })
+                .zip(paths)
+                .map(|(((name, bytes), modified), path)| crate::combine_ui::Incoming {
+                    modified,
+                    path: Some(path.clone()),
+                    ..crate::combine_ui::Incoming::new(name, bytes)
+                })
                 .collect();
             self.stage_combine_with(incoming);
         } else {
             self.use_files(ctx, purpose, files);
         }
+    }
+
+    /// The PDFs made from the Markdown files among `paths`, with the pictures beside them.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn markdown_made(&self, paths: &[std::path::PathBuf]) -> std::collections::HashMap<std::path::PathBuf, Vec<u8>> {
+        paths
+            .iter()
+            .filter(|p| pdfcraft_engine::source_kind(&name_of(p), &[]) == Some(pdfcraft_engine::SourceKind::Markdown))
+            .filter_map(|p| Some((p.clone(), self.session.with_markdown_pictures(&name_of(p), p, self.host.files().read(p).ok()?))))
+            .collect()
     }
 
     /// Ask for the folder the separate PDFs go to, then convert `sources` into it. Where there
@@ -386,7 +421,11 @@ impl PdfCraftApp {
                 }
                 let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
                 match std::fs::read(path) {
-                    Ok(bytes) => incoming.push(crate::combine_ui::Incoming { modified, ..crate::combine_ui::Incoming::new(name, bytes) }),
+                    Ok(bytes) => incoming.push(crate::combine_ui::Incoming {
+                        modified,
+                        path: Some(path.to_path_buf()),
+                        ..crate::combine_ui::Incoming::new(name, bytes)
+                    }),
                     Err(e) => self.notify_fmt("Couldn't read {name}: {e}", &[("name", &name), ("e", &e.to_string())]),
                 }
                 continue;

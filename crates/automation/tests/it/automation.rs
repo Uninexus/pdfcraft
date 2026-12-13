@@ -19446,3 +19446,27 @@ fn markdown_pictures_are_read_from_the_files_folder_only() {
         assert!(page_text(&mut a, linked).join("").contains("Picture not included: linked"));
     }
 }
+
+#[test]
+fn insert_and_combine_embed_the_pictures_beside_a_markdown_file() {
+    let dir = workdir("insert-markdown-pictures");
+    let img = craft_image_codecs::Image::from_u8(4, 4, craft_image_codecs::ChannelLayout::Rgb, vec![120u8; 4 * 4 * 3]).unwrap();
+    let png = craft_image_codecs::encode(&img, craft_image_codecs::Format::Png, &craft_image_codecs::EncodeOptions::default()).unwrap();
+    std::fs::write(dir.join("shot.png"), &png).unwrap();
+    std::fs::write(dir.join("notes.md"), "![shot](shot.png)").unwrap();
+    let mut a = auto(&dir);
+    let has_picture = |file: &str| String::from_utf8_lossy(&std::fs::read(dir.join(file)).unwrap()).contains("/Subtype /Image");
+
+    let doc = ok(&mut a, "doc_create", json!({ "from": "markdown", "text": "host" }))["doc"].as_u64().unwrap();
+    ok(&mut a, "page_insert_image", json!({ "doc": doc, "paths": ["notes.md"], "at": 1 }));
+    ok(&mut a, "doc_save", json!({ "doc": doc, "path": "inserted.pdf" }));
+    assert!(has_picture("inserted.pdf"), "inserted");
+    assert!(!page_text(&mut a, doc).join("").contains("Picture not included"));
+
+    ok(&mut a, "doc_combine", json!({ "paths": ["notes.md", "notes.md"], "out": "combined.pdf" }));
+    assert!(has_picture("combined.pdf"), "combined");
+    ok(&mut a, "doc_create_multiple", json!({ "paths": ["notes.md"], "out": "multiple.pdf" }));
+    assert!(has_picture("multiple.pdf"), "created from several");
+    ok(&mut a, "doc_create_multiple", json!({ "paths": ["notes.md"], "mode": "separate", "out_dir": "each" }));
+    assert!(has_picture("each/notes.pdf"), "one PDF per file");
+}

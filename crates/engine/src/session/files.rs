@@ -179,6 +179,34 @@ impl Session {
         Ok((SourceKind::Markdown, created?))
     }
 
+    /// [`Self::convert_file_to_pdf`], putting an image source on `page`.
+    pub fn convert_file_to_pdf_with(
+        &self,
+        name: &str,
+        file: &Path,
+        bytes: &Arc<Vec<u8>>,
+        page: ImagePage,
+    ) -> Result<(SourceKind, Arc<Vec<u8>>), EditError> {
+        if source_kind(name, bytes) == Some(SourceKind::Markdown) {
+            self.convert_file_to_pdf(name, file, bytes)
+        } else {
+            self.convert_to_pdf_with(name, bytes, page)
+        }
+    }
+
+    /// The bytes to hand a flow that only takes a name and bytes (Insert pages, Combine) for the
+    /// file at `file`: a Markdown file is made into a PDF here, while the folder holding its
+    /// pictures is known. Anything else, and a Markdown file that can't be converted (the flow
+    /// then says why), is returned as it is.
+    pub fn with_markdown_pictures(&self, name: &str, file: &Path, bytes: Vec<u8>) -> Vec<u8> {
+        if source_kind(name, &bytes) != Some(SourceKind::Markdown) {
+            return bytes;
+        }
+        let bytes = Arc::new(bytes);
+        let made = self.convert_file_to_pdf(name, file, &bytes).map(|(_, pdf)| pdf);
+        Arc::unwrap_or_clone(made.unwrap_or(bytes))
+    }
+
     /// [`Self::create_from_text`] for a report PdfCraft writes from documents (comment summaries,
     /// compare reports), which can quote any language: when the bundled Inter face can't draw it
     /// all, characters Helvetica can't draw are written as `[U+XXXX]`, and the report's first line

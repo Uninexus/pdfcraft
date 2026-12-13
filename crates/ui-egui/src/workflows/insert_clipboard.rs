@@ -139,7 +139,10 @@ impl PdfCraftApp {
                 }
                 for (file, name) in sized {
                     match read_file(file, name) {
-                        Ok(source) => sources.push(source),
+                        Ok((name, bytes)) => {
+                            let bytes = self.session.with_markdown_pictures(&name, file, Arc::unwrap_or_clone(bytes));
+                            sources.push((name, Arc::new(bytes)));
+                        }
                         Err(skipped) => left_out.push(skipped),
                     }
                 }

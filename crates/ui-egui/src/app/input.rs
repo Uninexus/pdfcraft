@@ -129,6 +129,10 @@ impl PdfCraftApp {
                     (None, Some(path)) => std::fs::read(path).map_err(|e| e.to_string()),
                     (None, None) => Err("the file has no contents".to_string()),
                 };
+                let bytes = match &file.path {
+                    Some(path) => bytes.map(|bytes| self.session.with_markdown_pictures(&name, path, bytes)),
+                    None => bytes,
+                };
                 bytes.map(|bytes| (name.clone(), bytes)).map_err(|error| (name, error))
             })
             .collect();

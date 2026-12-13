@@ -337,6 +337,7 @@ impl Automation {
                 return Err(too_much());
             }
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let bytes = self.session.with_markdown_pictures(&name, &path, bytes);
             use pdfcraft_engine::SourceKind::{Image, Markdown, Office, Pdf, Text};
             if !matches!(pdfcraft_engine::source_kind(&name, &bytes), Some(Pdf | Image | Text | Markdown | Office)) {
                 return Err(ToolError::InvalidArgs(format!(
@@ -397,7 +398,7 @@ impl Automation {
             let path = self.resolve(p, false)?;
             let bytes = read_input(&path)?;
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let (_, pdf) = self.session.convert_to_pdf_with(&name, &Arc::new(bytes), page).map_err(failed)?;
+            let (_, pdf) = self.session.convert_file_to_pdf_with(&name, &path, &Arc::new(bytes), page).map_err(failed)?;
             let title = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             Ok((title, pdf, range))
         });
@@ -417,7 +418,7 @@ impl Automation {
                     let bytes = read_input_bytes(&src).map_err(|e| format!("{}: {e}", src.display()))?;
                     let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     let stem = src.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document".into());
-                    let (kind, pdf) = self.session.convert_to_pdf_with(&name, &Arc::new(bytes), page).map_err(|e| e.to_string())?;
+                    let (kind, pdf) = self.session.convert_file_to_pdf_with(&name, &src, &Arc::new(bytes), page).map_err(|e| e.to_string())?;
                     Ok((kind, stem, pdf))
                 });
                 out.push(match converted {
@@ -551,6 +552,7 @@ impl Automation {
                     let bytes = Arc::new(read_input(&path)?);
                     // Images and text files are made into PDFs first (#569), as in the Combine files tab.
                     let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let bytes = Arc::new(self.session.with_markdown_pictures(&file_name, &path, Arc::unwrap_or_clone(bytes)));
                     self.session.as_pdf(&file_name, &bytes).map_err(failed)?
                 }
             };
