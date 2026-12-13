@@ -21,6 +21,17 @@ fn displayed(p: &pdfcraft_render::PageInfo, rotation: u16) -> (f32, f32) {
     if rotation % 180 == 90 { (p.height, p.width) } else { (p.width, p.height) }
 }
 
+/// Where the window's centre goes along one side of the page: kept so the window stays on the
+/// page. `shown` is the part of the side the window shows now, `at` where the centre is wanted and
+/// `now` where it is.
+fn centre(at: f32, now: f32, shown: f32) -> f32 {
+    if shown >= 0.999 {
+        return now;
+    }
+    let half = (shown / 2.0).clamp(0.0, 0.5);
+    at.clamp(half, 1.0 - half)
+}
+
 impl DocView {
     /// Where a bookmark made now should go: the page and the `/XYZ` position `[left, top]` in user
     /// space. With text selected it is the corner of the selection that shows at its top-left
@@ -127,6 +138,18 @@ impl DocView {
         }
         let at = |p: egui::Pos2| egui::pos2((p.x - placed.left()) / placed.width(), (p.y - placed.top()) / placed.height());
         Some(egui::Rect::from_min_max(at(shown.min), at(shown.max)))
+    }
+
+    /// [`Self::centre_on`], keeping the window on the page where the page was drawn, so that
+    /// panning never turns to the next one.
+    pub(crate) fn pan_to(&mut self, x: f32, y: f32, info: &DocInfo) {
+        let Some(p) = info.pages.get(self.view.current) else { return };
+        let (mut x, mut y) = (x, y);
+        if let Some(shown) = self.visible_fraction() {
+            x = centre(x, shown.center().x, shown.width());
+            y = centre(y, shown.center().y, shown.height());
+        }
+        self.centre_on(x, y, displayed(p, self.view.rotation));
     }
 
     /// Scroll the current page so the point at these fractions of it is at the window's centre,
@@ -311,5 +334,18 @@ impl DocView {
         let page = page.min(self.page_count.saturating_sub(1));
         self.view.go_to(page);
         true
+    }
+}
+
+#[cfg(test)]
+mod pan_tests {
+    use super::centre;
+
+    #[test]
+    fn the_window_stays_on_the_page() {
+        assert!(centre(0.0, 0.5, 0.4) > 0.0 && centre(1.0, 0.5, 0.4) < 1.0);
+        assert!(centre(0.6, 0.5, 0.4) > centre(0.4, 0.5, 0.4));
+        // The whole side showing: there is nowhere to pan.
+        assert!((centre(0.9, 0.5, 1.0) - 0.5).abs() < f32::EPSILON);
     }
 }

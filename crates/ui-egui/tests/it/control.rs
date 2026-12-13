@@ -2449,3 +2449,26 @@ fn an_image_comment_command_says_it_is_waiting() {
     assert_eq!(reply["pending"], true, "{reply}");
     assert_eq!(reply["waiting_for"], "file", "{reply}");
 }
+
+#[test]
+fn pan_to_moves_the_window_to_a_point_of_the_current_page() {
+    let (mut h, c) = harness_pages(3);
+    ok(&mut h, &c, "ui.set", json!({"key":"zoom","value":"1200"}));
+    h.run_steps(3);
+    let mut visible = |h: &mut Harness<'static, PdfCraftApp>, to: &str| {
+        ok(h, &c, "ui.set", json!({"key":"pan-to","value":to}));
+        h.run_steps(3);
+        let state = ok(h, &c, "ui.state", json!({}));
+        assert_eq!(state["active"]["page"], 1, "panning stays on the page");
+        let v = state["active"]["visible"].as_array().expect("the page is drawn").iter().filter_map(Value::as_f64).collect::<Vec<_>>();
+        (v[0], v[1], v[2], v[3])
+    };
+    let start = visible(&mut h, "0,0");
+    let end = visible(&mut h, "1,1");
+    let middle = visible(&mut h, "0.5,0.5");
+    assert!(start.0 < middle.0 && middle.0 < end.0 && start.1 < middle.1 && middle.1 < end.1, "{start:?} {middle:?} {end:?}");
+    assert!(start.0 < 0.01 && start.1 < 0.01 && end.2 > 0.99 && end.3 > 0.99, "{start:?} {end:?}");
+    for invalid in ["2,0", "0.5", "a,b", "NaN,0", "-0.1,0"] {
+        assert!(call(&mut h, &c, "ui.set", json!({"key":"pan-to","value":invalid})).is_err(), "{invalid}");
+    }
+}

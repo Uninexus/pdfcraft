@@ -358,6 +358,10 @@ returns to page tops, does not restore zoom, does not switch documents, and is n
 restarts. Standalone engine/MCP sessions have no viewport, so they do not have a separate
 navigation-history tool; use the opt-in UI control channel to navigate the displayed document.
 
+To move the open window to a point of the current page, send `ui.set {"key":"pan-to","value":"x,y"}`
+(each from 0 to 1, from the top left of the page as displayed); it stays on that page, and
+`ui.state` reports the part now showing as `active.visible` (left, top, right, bottom).
+
 ## Fill & Sign text appearance
 
 `fill_sign_add` accepts `font_size` (4–300 pt, default 10) and `color`

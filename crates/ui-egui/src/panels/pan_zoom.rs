@@ -19,17 +19,6 @@ const SIDE: f32 = 320.0;
 /// How far an arrow key moves the window, as a part of what it shows.
 const KEY_STEP: f32 = 0.25;
 
-/// Where the window's centre goes along one side of the page: kept so the window stays on the
-/// page, so that panning never turns to the next page. `shown` is the part of the side the window
-/// shows now, `at` where the centre is wanted and `now` where it is.
-fn centre(at: f32, now: f32, shown: f32) -> f32 {
-    if shown >= 0.999 {
-        return now;
-    }
-    let half = (shown / 2.0).clamp(0.0, 0.5);
-    at.clamp(half, 1.0 - half)
-}
-
 /// The page picture's widget, which holds the keyboard.
 fn picture_id() -> egui::Id {
     egui::Id::unique("pan-zoom-picture")
@@ -138,13 +127,12 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut Ui) -> PanelResult {
                 result.command = Some("view.zoom.out");
             }
         }
-        to = to.map(|(x, y)| (centre(x, now.x, shown.width()), centre(y, now.y, shown.height())));
     }
     if response.has_focus() {
         ui.painter().rect_stroke(rect.expand(2.0), CornerRadius::ZERO, ui.visuals().selection.stroke, StrokeKind::Outside);
     }
     if let Some((x, y)) = to {
-        view.centre_on(x, y, (w, h));
+        view.pan_to(x, y, &doc.info);
         ui.ctx().request_repaint();
     }
 
@@ -158,17 +146,4 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut Ui) -> PanelResult {
     });
     Text::new(format!("{:.0}%", view.zoom() * 100.0)).show(ui);
     result
-}
-
-#[cfg(test)]
-mod tests {
-    use super::centre;
-
-    #[test]
-    fn the_window_stays_on_the_page() {
-        assert!(centre(0.0, 0.5, 0.4) > 0.0 && centre(1.0, 0.5, 0.4) < 1.0);
-        assert!(centre(0.6, 0.5, 0.4) > centre(0.4, 0.5, 0.4));
-        // The whole side showing: there is nowhere to pan.
-        assert!((centre(0.9, 0.5, 1.0) - 0.5).abs() < f32::EPSILON);
-    }
 }
