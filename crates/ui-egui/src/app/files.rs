@@ -568,7 +568,7 @@ impl PdfCraftApp {
             (Err(e), _) => self.notify_fmt("Couldn't read {name}: {e}", &[("name", &att.name), ("e", &e.to_string())]),
             (Ok(bytes), true) if looks_like_pdf(&bytes) => {
                 // The tab name later names files written from the tab (Split, Extract pages).
-                let name = safe_file_name(&att.name, "attachment");
+                let name = safe_file_name(&crate::panels::attachments::file_name_of(&att.name), "attachment");
                 // Already open: the tab opened from this attachment of this document (its bytes
                 // may have grown since, as a form laid out on open appends its layout).
                 let origin = (doc, att.name.clone());
@@ -589,19 +589,23 @@ impl PdfCraftApp {
             }
             (Ok(bytes), _) => {
                 #[cfg(not(target_arch = "wasm32"))]
-                self.pick_first(PickRequest::save("attachment").file_name(safe_file_name(&att.name, "attachment")), None, move |app, _, path| {
-                    match app.host.files().write(&path, &bytes, craft::host::WriteIntent::SaveAs) {
-                        Ok(taken_by_host) => {
-                            // Windows: the file keeps the document's Mark-of-the-Web (#3990). Best
-                            // effort: a volume without alternate data streams can't carry it.
-                            if !taken_by_host {
-                                let _ = pdfcraft_platform::zone::mark_from(&path, source.as_deref().map(std::path::Path::new));
+                self.pick_first(
+                    PickRequest::save("attachment").file_name(safe_file_name(&crate::panels::attachments::file_name_of(&att.name), "attachment")),
+                    None,
+                    move |app, _, path| {
+                        match app.host.files().write(&path, &bytes, craft::host::WriteIntent::SaveAs) {
+                            Ok(taken_by_host) => {
+                                // Windows: the file keeps the document's Mark-of-the-Web (#3990). Best
+                                // effort: a volume without alternate data streams can't carry it.
+                                if !taken_by_host {
+                                    let _ = pdfcraft_platform::zone::mark_from(&path, source.as_deref().map(std::path::Path::new));
+                                }
+                                app.notify_fmt("Saved {name}", &[("name", &path.display().to_string())])
                             }
-                            app.notify_fmt("Saved {name}", &[("name", &path.display().to_string())])
+                            Err(e) => app.notify_fmt("Couldn't save: {e}", &[("e", &e.to_string())]),
                         }
-                        Err(e) => app.notify_fmt("Couldn't save: {e}", &[("e", &e.to_string())]),
-                    }
-                });
+                    },
+                );
                 #[cfg(target_arch = "wasm32")]
                 self.notify_fmt("Downloading attachments on the web arrives with M3.10 ({n} bytes ready)", &[("n", &bytes.len().to_string())]);
             }
@@ -744,7 +748,8 @@ impl PdfCraftApp {
         if pdfcraft_engine::source_kind(&att.name, &bytes) != Some(pdfcraft_engine::SourceKind::Pdf) {
             return;
         }
-        if let Err(e) = self.open_attachment_tab(ctx, doc, &safe_file_name(&att.name, "attachment"), bytes) {
+        if let Err(e) = self.open_attachment_tab(ctx, doc, &safe_file_name(&crate::panels::attachments::file_name_of(&att.name), "attachment"), bytes)
+        {
             self.notify_fmt("Couldn't open {name}: {e}", &[("name", &att.name), ("e", &e.to_string())]);
         }
     }
