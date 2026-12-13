@@ -276,6 +276,19 @@ fn closing_preferences_returns_the_focus_to_its_opener() {
     assert_eq!(focused(&h), Some((Role::Button, "Preferences…".into())));
 }
 
+/// Enter after typing a search in Preferences is not OK: the window stays open with the search.
+#[test]
+fn enter_in_the_preferences_search_keeps_the_window_open() {
+    let mut h = open(book());
+    command(&mut h, Key::Comma);
+    h.run_steps(8);
+    type_text(&mut h, "units");
+    press(&mut h, Key::Enter);
+    h.run_steps(8);
+    assert!(h.query_by_role(Role::Dialog).is_some(), "Preferences closed");
+    assert_eq!(focused(&h), Some((Role::TextInput, "Search settings".into())));
+}
+
 /// Select All of a continuous view of several pages, then a text markup tool, marks the text of every page.
 #[test]
 fn markup_after_select_all_marks_every_page() {
