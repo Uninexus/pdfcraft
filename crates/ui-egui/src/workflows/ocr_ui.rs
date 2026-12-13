@@ -1377,11 +1377,13 @@ pub(crate) fn low_confidence_note(name: &str, res: &pdfcraft_engine::ocr::FileRe
 /// The batch summary: what was read, the skipped files as their own bucket, the failures, the
 /// low-confidence notes and (on a cancel) how many files were not run.
 fn batch_summary(ok: usize, words: usize, skipped: usize, failed: &[String], notes: &[String], not_run: Option<usize>) -> String {
-    let mut msg = if ok == 1 {
-        crate::i18n::fmt(tl!("Recognized {w} words in 1 file"), &[("w", &words.to_string())])
-    } else {
-        crate::i18n::fmt(tl!("Recognized {w} words in {n} files"), &[("w", &words.to_string()), ("n", &ok.to_string())])
+    let template = match (words, ok) {
+        (1, 1) => tl!("Recognized 1 word in 1 file"),
+        (1, _) => tl!("Recognized 1 word in {n} files"),
+        (_, 1) => tl!("Recognized {w} words in 1 file"),
+        _ => tl!("Recognized {w} words in {n} files"),
     };
+    let mut msg = crate::i18n::fmt(template, &[("w", &words.to_string()), ("n", &ok.to_string())]);
     if skipped > 0 {
         msg.push_str(&crate::i18n::fmt(
             if skipped == 1 { tl!("; 1 file already had text") } else { tl!("; {n} files already had text") },
@@ -1657,6 +1659,12 @@ mod tests {
     /// A batch over two text files (the engine never runs on them: they are skipped files):
     /// the summary counts them in their own bucket, nothing is written, and a cancel before
     /// the first file leaves the rest not run.
+    #[test]
+    fn the_batch_summary_counts_one_word_in_the_singular() {
+        assert_eq!(batch_summary(1, 1, 0, &[], &[], None), "Recognized 1 word in 1 file");
+        assert_eq!(batch_summary(2, 1, 0, &[], &[], None), "Recognized 1 word in 2 files");
+    }
+
     #[test]
     fn batch_counts_skipped_files_and_honours_a_cancel() {
         let s = pdfcraft_engine::Session::new();
