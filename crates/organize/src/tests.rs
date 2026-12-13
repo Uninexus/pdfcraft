@@ -3270,6 +3270,39 @@ fn duplicate_pages_at_inserts_the_copies_there() {
     assert_eq!(labels(&doc), ["Page 1", "Page 2", "Page 3", "Page 1"]);
 }
 
+/// A duplicated page stays in its document, so what its links and buttons point at is still there.
+#[test]
+fn a_duplicated_page_keeps_its_links_to_pages_not_duplicated() {
+    let b: Vec<String> = vec![
+        "<< /Type /Catalog /Pages 2 0 R /Names << /Dests << /Names [(last) [5 0 R /Fit]] >> >> >>".into(), // 1
+        "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 200 200] >>".into(),            // 2
+        "<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>".into(),                                          // 3
+        "<< /Type /Page /Parent 2 0 R /Contents 7 0 R /Annots [9 0 R 10 0 R 11 0 R] >>".into(),            // 4
+        "<< /Type /Page /Parent 2 0 R /Contents 8 0 R >>".into(),                                          // 5
+        body("P1"),                                                                                        // 6
+        body("P2"),                                                                                        // 7
+        body("P3"),                                                                                        // 8
+        "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /Dest [3 0 R /Fit] >>".into(),                   // 9
+        "<< /Type /Annot /Subtype /Link /Rect [0 20 10 30] /A << /S /GoTo /D [3 0 R /Fit] >> >>".into(),   // 10
+        "<< /Type /Annot /Subtype /Link /Rect [0 40 10 50] /Dest (last) >>".into(),                        // 11
+    ];
+    let mut doc = open(build(&b, "/Root 1 0 R"));
+    duplicate_pages(&mut doc, &[1], None).unwrap();
+    let doc = open(write_full(&doc, &SaveOptions::default()).unwrap());
+    let all = pages(&doc).unwrap();
+    let links = |page: usize| -> Vec<Dict> {
+        let annots = doc.get(all[page].obj).as_dict().unwrap().get(b"Annots").map(|a| doc.resolve(a)).unwrap();
+        annots.as_array().unwrap().iter().map(|a| doc.resolve(a).as_dict().unwrap().clone()).collect()
+    };
+    let (original, copy) = (links(1), links(2));
+    for key in [b"Dest".as_slice(), b"A"] {
+        for (before, after) in original.iter().zip(&copy) {
+            assert_eq!(before.get(key), after.get(key), "the copy's link goes where the original's does");
+        }
+    }
+    assert!(copy.iter().all(|l| l.contains(b"Dest") || l.contains(b"A")));
+}
+
 #[test]
 fn replace_pages_swaps_content_but_keeps_annotations() {
     // Page 2 of the target gets an annotation; replacing its content keeps it.
