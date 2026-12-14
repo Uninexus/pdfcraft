@@ -363,21 +363,21 @@ fn one_call_mixing_bates_and_other_text_loses_only_the_bates_numbers() {
     let original = streams(&doc, 0);
     add_header_footer(&mut doc, &[0], &shrinking("CONFIDENTIAL", "<<Bates Number#6#1#X-#>>"), false, &cx()).unwrap();
     let mut doc = reopen(&doc);
-    assert_eq!(remove_bates(&mut doc, &[0]).unwrap(), 2, "the Bates footer and its shrink");
+    assert_eq!(remove_bates(&mut doc, &[0]).unwrap(), 1, "the Bates footer");
     let s = streams(&doc, 0);
     assert!(s.iter().all(|x| !x.contains("X-000001")), "{s:?}");
     assert!(s.iter().any(|x| x.contains("(CONFIDENTIAL)")), "the header from the same call stays: {s:?}");
     let shrinks = |s: &[String]| s.iter().filter(|x| x.contains(" cm") && !x.contains("/PCMark")).count();
-    assert_eq!(shrinks(&s), shrinks(&original), "no shrink is left: {s:?}");
+    assert_eq!(shrinks(&s), shrinks(&original) + 1, "the header that stays keeps its shrink: {s:?}");
     let left = newest_header_footer(&doc, 0).flatten().expect("the header left records its settings");
-    assert_eq!((left.text[1].as_str(), left.text[5].as_str(), left.shrink), ("CONFIDENTIAL", "", false), "only what it still draws");
+    assert_eq!((left.text[1].as_str(), left.text[5].as_str(), left.shrink), ("CONFIDENTIAL", "", true), "only what it still draws");
     let mut changed = left.clone();
     changed.text[1] = "DRAFT".into();
     update_header_footer(&mut doc, &left, &[0], &changed, &cx()).unwrap();
     let s = streams(&doc, 0);
     assert!(s.iter().any(|x| x.contains("(DRAFT)")) && s.iter().all(|x| !x.contains("X-000001")), "Update brings no Bates back: {s:?}");
-    assert_eq!(shrinks(&s), shrinks(&original), "nor the shrink: {s:?}");
-    assert_eq!(remove_marks(&mut doc, &[0], MarkKind::HeaderFooter).unwrap(), 1);
+    assert_eq!(shrinks(&s), shrinks(&original) + 1, "the header's shrink is not doubled: {s:?}");
+    assert_eq!(remove_marks(&mut doc, &[0], MarkKind::HeaderFooter).unwrap(), 2, "the header and its shrink");
     assert_eq!(streams(&reopen(&doc), 0), original, "back to exactly the original content");
 }
 
@@ -393,10 +393,10 @@ fn removing_bates_from_one_page_leaves_a_stream_it_shares_with_another_alone() {
         |doc: &Document, page: usize| header_footers(doc).into_iter().filter(|m| m.pages.contains(&page)).map(|m| m.settings).collect::<Vec<_>>();
     let before = on(&doc, 1);
     assert_eq!(before.len(), 1, "page 2 draws the same header: {before:?}");
-    assert_eq!(remove_bates(&mut doc, &[0]).unwrap(), 2);
+    assert_eq!(remove_bates(&mut doc, &[0]).unwrap(), 1);
     assert_eq!(on(&doc, 1), before, "the page not chosen still records one header, unchanged");
     let left = newest_header_footer(&doc, 0).flatten().expect("page 1 keeps its plain header");
-    assert_eq!((left.text[1].as_str(), left.text[5].as_str(), left.shrink), ("CONFIDENTIAL", "", false));
+    assert_eq!((left.text[1].as_str(), left.text[5].as_str(), left.shrink), ("CONFIDENTIAL", "", true));
 }
 
 /// Both pages are chosen, but only the first draws the Bates stream: the plain stream they share
@@ -413,10 +413,10 @@ fn a_chosen_page_without_the_bates_stream_keeps_the_settings_it_shares() {
         |doc: &Document, page: usize| header_footers(doc).into_iter().filter(|m| m.pages.contains(&page)).map(|m| m.settings).collect::<Vec<_>>();
     let before = on(&doc, 1);
     assert_eq!(before.len(), 1, "page 2 draws the plain stream: {before:?}");
-    assert_eq!(remove_bates(&mut doc, &[0, 1]).unwrap(), 2, "page 1's two Bates streams");
+    assert_eq!(remove_bates(&mut doc, &[0, 1]).unwrap(), 1, "page 1's Bates stream");
     assert_eq!(on(&doc, 1), before, "page 2 had no Bates stream removed and records its header unchanged");
     let left = newest_header_footer(&doc, 0).flatten().expect("page 1 keeps its plain header");
-    assert_eq!((left.text[1].as_str(), left.text[5].as_str(), left.shrink), ("CONFIDENTIAL", "", false));
+    assert_eq!((left.text[1].as_str(), left.text[5].as_str(), left.shrink), ("CONFIDENTIAL", "", true));
 }
 
 /// Page 2 shares the first header's plain stream but has no Bates stream of
@@ -541,7 +541,7 @@ fn update_puts_both_streams_of_a_bates_header_in_its_place() {
     assert!(!s.iter().any(|x| x.contains("(Under)") || x.contains("X-000001")), "the old streams are gone: {s:?}");
     let found: Vec<_> = header_footers(&doc).into_iter().map(|m| (m.settings, m.pages)).collect();
     assert_eq!(found, [(new.clone(), vec![0]), (over.clone(), vec![0])], "its two streams list as one");
-    assert_eq!(remove_bates(&mut doc, &[0]).unwrap(), 2, "the new Bates footer and its shrink");
+    assert_eq!(remove_bates(&mut doc, &[0]).unwrap(), 1, "the new Bates footer; the header keeps the shrink");
     let s = streams(&doc, 0);
     assert!(s.iter().any(|x| x.contains("(New)")) && s.iter().any(|x| x.contains("(Over)")), "{s:?}");
 }
