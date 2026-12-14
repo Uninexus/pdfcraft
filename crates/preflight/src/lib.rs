@@ -26,6 +26,7 @@
 mod gstate;
 mod header;
 pub mod icc;
+mod inks;
 mod limits;
 mod spot;
 /// The colorants of DeviceCMYK: not spot colours, however a DeviceN space names them.
@@ -37,6 +38,7 @@ mod xmp;
 mod xmp_extension;
 mod xmp_types;
 
+pub use inks::{Ink, InkList, MAX_INKS, inks};
 use pdfcraft_cos::{Dict, Document, ObjRef, Object, PdfString, Stream};
 
 /// The PDF/A part and conformance level.

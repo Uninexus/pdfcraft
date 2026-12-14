@@ -577,6 +577,17 @@ pub fn remove_marks(doc: &mut Document, pages: &[usize], kind: MarkKind) -> Resu
     remove_tagged(doc, pages, kind, true)
 }
 
+/// [`remove_marks`] of the Bates numbering alone.
+pub fn remove_bates(doc: &mut Document, pages: &[usize]) -> Result<usize, EditError> {
+    remove_marks(doc, pages, MarkKind::Bates)
+}
+
+/// Whether `o` is a stream of Bates numbers (or the shrink that goes with them alone).
+#[cfg(test)]
+pub(crate) fn is_bates(doc: &Document, o: &Object) -> bool {
+    stream_tag(doc, o).as_deref() == Some(MarkKind::Bates.tag())
+}
+
 /// [`remove_marks`]; `with_bates` lets removing header & footer take Bates streams too.
 fn remove_tagged(doc: &mut Document, pages: &[usize], kind: MarkKind, with_bates: bool) -> Result<usize, EditError> {
     remove_matching(doc, pages, kind, |doc, o| stream_tag(doc, o).is_some_and(|t| removes(kind, &t, with_bates)), |_, _, _| Vec::new())
@@ -705,7 +716,7 @@ fn remove_matching(
         if before != kept.len() {
             let wrappers = match isolation(doc, &kept) {
                 Isolation::Clean { wrappers, .. } => wrappers,
-                Isolation::Unknown { .. } | Isolation::TooDeep => {
+                Isolation::Unknown { .. } | Isolation::TooDeep | Isolation::TooLarge => {
                     let mut opens = Vec::new();
                     let mut pairs = Vec::new();
                     for (i, o) in kept.iter().enumerate() {

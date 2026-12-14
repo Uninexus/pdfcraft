@@ -41,6 +41,7 @@ mod prune;
 pub mod reference_xobjects;
 pub mod role_map;
 pub mod screen_action;
+mod separation;
 pub mod signature_lock;
 pub mod signature_seed;
 pub mod signing_handoff;
@@ -334,6 +335,8 @@ pub fn delete_pages(doc: &mut Document, indices: &[usize]) -> Result<(), Organiz
     }
     drop_widgets(doc, widgets)?;
     drop_destinations_to(doc, &gone, &keep)?;
+    // The plates of a preseparated page that stay list only each other.
+    separation::drop_deleted_plates(doc, &keep.iter().map(|(r, _)| *r).collect::<Vec<_>>(), &gone)?;
     for r in gone {
         doc.free(r);
     }

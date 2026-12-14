@@ -174,8 +174,8 @@ pub use pdfcraft_edit::lists;
 pub use pdfcraft_edit::paragraph_align;
 pub use pdfcraft_edit::{
     Added, AddedImage, AddedText, Align as TextAlign, Background, ColourTarget, ColoursConverted, Content as AddedContent, ConvertColours,
-    Family as FontFamily, Hairlines, HairlinesFixed, HeaderFooter, HeaderFooterMark, Ink as TextInk, InkAliases, InksAliased, MarkEdge, MarkKind,
-    PrinterMarks, SpotInk, Watermark,
+    Family as FontFamily, Hairlines, HairlinesFixed, HeaderFooter, HeaderFooterMark, Ink as TextInk, InkAliases, InkRenamed, InksAliased, MarkEdge,
+    MarkKind, PrinterMarks, SpotInk, SpotRefusal, SpotsConverted, Watermark, ink_rename_refusal, spot_selection_refusal,
 };
 pub use pdfcraft_forms::{
     BorderStyle, CalculatedField, CalculationIssue, CalculationOrder, CheckStyle, Field as FormField, FieldAction, FieldChange, FieldCopy, FieldFont,
@@ -293,5 +293,7 @@ mod document_actions_tests;
 mod edit_all_javascripts_tests;
 #[cfg(test)]
 mod link_javascript_tests;
+#[cfg(test)]
+mod measurement_group_tests;
 #[cfg(test)]
 mod tests;

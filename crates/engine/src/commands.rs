@@ -34,8 +34,12 @@ pub enum Needs {
     FillForms,
     /// The document has comments and allows changes.
     HasComments,
+    /// Comments that may be exported: exporting copies them out of the document.
+    HasCommentsCopying,
     /// The document has form fields and allows changes.
     HasFields,
+    /// Form data that may be exported: exporting copies it out of the document.
+    HasFieldsCopying,
     /// The document has redaction marks and allows changes.
     HasRedactions,
     /// The document is an XFA form that can be made a static one, and allows changes.
@@ -397,8 +401,8 @@ const ALL_COMMANDS: &[CommandSpec] = &[
     c("comment.flatten", "Flatten comments", None, None, HasComments, "layers"),
     c("comment.import", "Import comments…", None, None, Modification, "file-input"),
     c("comment.stamp", "Add a stamp", None, None, Annotate, "stamp"),
-    c("comment.export", "Export all comments to data file…", None, None, HasComments, "file-output"),
-    c("comment.export_selected", "Export selected comments to data file…", None, None, HasComments, "file-output"),
+    c("comment.export", "Export all comments to data file…", None, None, HasCommentsCopying, "file-output"),
+    c("comment.export_selected", "Export selected comments to data file…", None, None, HasCommentsCopying, "file-output"),
     c("comment.hide_all", "Hide all comments", None, None, Document, "eye_off"),
     c("comment.show_all_types", "Show all comment types", None, None, Document, "eye_off"),
     c("comment.toggle_type.text", "Show or hide Note comments", None, None, Document, "eye_off"),
@@ -420,7 +424,7 @@ const ALL_COMMANDS: &[CommandSpec] = &[
     c("comment.toggle_type.redact", "Show or hide Redaction mark comments", None, None, Document, "eye_off"),
     c("comment.summarize", "Summarize comments", None, None, HasComments, "file-text"),
     c("form.import_data", "Import form data…", None, None, HasFields, "file-input"),
-    c("form.export_data", "Export form data…", None, None, HasFields, "file-output"),
+    c("form.export_data", "Export form data…", None, None, HasFieldsCopying, "file-output"),
     c("standards.pdfa", "PDF/A…", None, None, Document, "file-check"),
     c("edit.media_actions", "Media Actions…", None, None, Document, "film"),
     c("standards.pdfx_verify", "Verify PDF/X…", None, None, Document, "file-check"),
@@ -684,6 +688,10 @@ pub fn is_enabled(spec: &CommandSpec, session: &Session, active: Option<DocId>) 
         Marks(k) => doc.is_some_and(|d| d.allows_modification() && d.marks().contains(&k)),
         HasComments => doc.is_some_and(|d| d.allows_modification() && !d.info.annotations.is_empty()),
         HasFields => doc.is_some_and(|d| d.allows_modification() && !d.form.is_empty()),
+        // Exporting comments or form data copies the document's content out of it (Table 22,
+        // bit 5), which is what `export_data` checks, so the entry must not offer it otherwise.
+        HasCommentsCopying => doc.is_some_and(|d| d.allows_modification() && d.allows_copying() && !d.info.annotations.is_empty()),
+        HasFieldsCopying => doc.is_some_and(|d| d.allows_modification() && d.allows_copying() && !d.form.is_empty()),
         HasRedactions => doc.is_some_and(|d| d.allows_modification() && d.redaction_marks() > 0),
         StaticXfa => doc.is_some_and(|d| d.allows_modification() && d.xfa_can_be_static()),
         Security => doc.is_some_and(|d| d.allows_security_change() || d.can_unlock()),

@@ -118,7 +118,9 @@ pub(crate) fn scope_of(edit: &Edit) -> Scope {
         | Edit::AddWatermark { .. }
         | Edit::AddBackground { .. }
         | Edit::RemoveMarks { .. }
+        | Edit::RemoveBates
         | Edit::ConvertColours { .. }
+        | Edit::ConvertSpotsToProcess { .. }
         | Edit::FixHairlines { .. }
         | Edit::AliasInks { .. }
         // Recognized text is an invisible text layer stamped on its page, with its font in the

@@ -12,7 +12,9 @@
 //! readers and screen readers skip it:
 //! `/Artifact <</Type /Pagination /Subtype /Header /PCMark /HeaderFooter>> BDC … EMC`. The
 //! `/PCMark` entry (also in the stream dictionary) names the kind of mark, which is how Update and
-//! Remove find them again without decompressing page content. When
+//! Remove find them again without decompressing page content. A header and footer that draws
+//! Bates numbers also has `/PCBates true` in its stream dictionary, so Remove Bates numbering
+//! takes it off and leaves the other headers and footers. When
 //! anything is drawn on top, the page's original content is wrapped in `q … Q` (two tiny streams)
 //! so its graphics state cannot reach the mark. The closing stream also ends known unfinished
 //! marked-content sequences before the new mark.
@@ -52,7 +54,9 @@ pub use objects::{
 
 mod flatten;
 pub use flatten::{flatten, flatten_fill_sign};
+mod image_opacity;
 pub mod images;
+pub use image_opacity::image_opacities;
 mod ungroup;
 pub use images::{
     ArrangeOrder, ImageChange, PageImage, PatternPictures, change_image, draws_pattern_picture, draws_picture, page_images, page_images_of,
@@ -79,6 +83,10 @@ pub use convert_colours::{ColourTarget, ConvertColours, Converted as ColoursConv
 pub use hairlines::{Fixed as HairlinesFixed, Hairlines, fix_hairlines, fix_hairlines_watched};
 pub mod ink_aliases;
 pub use ink_aliases::{Aliased as InksAliased, Ink as SpotInk, InkAliases, InkList, alias_inks, list_inks, preview_aliases};
+pub mod rename_ink;
+pub mod spots_to_process;
+pub use rename_ink::{InkRenamed, MAX_INK_NAME, ink_name_bytes, ink_rename_refusal, rename_ink};
+pub use spots_to_process::{SpotRefusal, SpotsConverted, convert_spots_to_process, spot_selection_refusal};
 pub mod added;
 pub use added::{
     Added, AddedImage, AddedText, Align, Content, Family, Ink, MarkerScan, add_content, delete_content, first_undrawable, isolate_content,
@@ -90,8 +98,8 @@ mod marks;
 mod place;
 
 pub use apply::{
-    add_background, add_header_footer, add_watermark, header_footers, marks_present, newest_header_footer, over_header_footer, remove_header_footer,
-    remove_marks, under_header_footer, unrecorded_header_footer_pages, update_header_footer,
+    add_background, add_header_footer, add_watermark, header_footers, marks_present, newest_header_footer, over_header_footer, remove_bates,
+    remove_header_footer, remove_marks, under_header_footer, unrecorded_header_footer_pages, update_header_footer,
 };
 #[cfg(test)]
 use marks::bates_start;
@@ -101,7 +109,7 @@ pub(crate) use place::undrawable;
 #[cfg(test)]
 use place::{ISOLATION_MAX_DEPTH, OLD_WRAP_CLOSE, WRAP_CLOSE, WRAP_OPEN, is_wrap_close, page_fonts, stream_bytes, stream_tag, tagged, wrapper_role};
 use place::{Reach, check, check_on_top, contents, draw_on_top, lift_on_top, page_list, page_now, place_tagged, revealed_under_paint};
-pub use place::{add_type3_fonts, stamp, stamp_with_fonts, undrawable_message};
+pub use place::{add_type3_fonts, stamp, stamp_redaction, stamp_with_fonts, undrawable_message};
 
 #[cfg(test)]
 mod find_replace_rows_tests;
