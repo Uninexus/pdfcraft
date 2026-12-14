@@ -120,6 +120,15 @@ pub fn select_pages(count: usize, range: Option<&str>, labels: &[String], subset
                 if selected > limit { Err(PrintError::TooManySelected(limit)) } else { Ok(()) }
             };
             for part in r.split([',', ';']).map(str::trim).filter(|p| !p.is_empty()) {
+                // Editors and word processors turn "1-3" into "1–3" or "1—3". A label spelled
+                // with such a dash still names its own page.
+                let plain;
+                let part = if labels.contains_key(part) || !part.contains(['\u{2013}', '\u{2014}']) {
+                    part
+                } else {
+                    plain = part.replace(['\u{2013}', '\u{2014}'], "-");
+                    plain.as_str()
+                };
                 // A complete label (e.g. "A-1") still wins over interpreting it as a range.
                 // A range of such labels (e.g. "A-1-A-3") needs a later '-' split.
                 if !labels.contains_key(part)
@@ -234,6 +243,15 @@ mod tests {
         assert!(e.to_string().contains("more than 100000 pages"), "{e}");
         // A document longer than the limit can still be printed whole, once.
         assert_eq!(select_pages(MAX_SELECTED + 1, Some("1-"), &[], Subset::All, false).unwrap().len(), MAX_SELECTED + 1);
+    }
+
+    #[test]
+    fn en_and_em_dashes_are_range_dashes() {
+        let pick = |r| select_pages(10, Some(r), &[], Subset::All, false).unwrap();
+        assert_eq!(pick("1\u{2013}3, 7, 9\u{2014}"), pick("1-3, 7, 9-"));
+        assert_eq!(pick("\u{2013}2"), vec![0, 1]);
+        let labels = vec!["A\u{2013}1".to_string(), "b".to_string()];
+        assert_eq!(select_pages(2, Some("A\u{2013}1"), &labels, Subset::All, false).unwrap(), vec![0]);
     }
 
     /// Labels resolve through one index: the first page with a label wins, and a hyphenated
