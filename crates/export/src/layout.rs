@@ -381,6 +381,52 @@ fn ruled(blocks: &[Block], rules: &[[f64; 4]], rows: &[Vec<usize>], edges: &[f64
     Some([top, left_ruled, bottom, right_ruled])
 }
 
+/// A cell with at least this many words reads as a line of running text.
+const PROSE_WORDS: usize = 4;
+
+/// The rows (indices into `rows`) that are lines of text set in columns, not table rows: at
+/// least two consecutive rows whose every cell is a line of running text, with no rule between
+/// them, and the shorter last lines that follow in the same columns.
+fn text_columns(blocks: &[Block], rules: &[[f64; 4]], rows: &[Vec<(usize, usize)>], budget: &mut usize) -> Vec<usize> {
+    let columns = |row: &[(usize, usize)]| {
+        let mut cs: Vec<usize> = row.iter().map(|(c, _)| *c).collect();
+        cs.sort_unstable();
+        cs
+    };
+    // Whether a vertical rule stands between two cells of the row, as a table's grid does.
+    let mut divided = |row: &[(usize, usize)]| {
+        let cells: Vec<&Block> = row.iter().filter_map(|(_, i)| blocks.get(*i)).collect();
+        let (lo, hi) = cells.iter().fold((f64::MAX, f64::MIN), |(lo, hi), b| (lo.min(b.rect[0]), hi.max(b.rect[0])));
+        let Some(mid) = cells.first().map(|b| (b.rect[1] + b.rect[3]) / 2.0) else { return false };
+        rules.iter().any(|r| {
+            *budget = budget.saturating_sub(1);
+            *budget > 0 && r[2] - r[0] <= RULE_THICK && lo < r[0] && r[2] <= hi && r[1] <= mid && mid <= r[3]
+        })
+    };
+    let words = |i: usize| blocks.get(i).map_or(0, |b| b.text.split_whitespace().take(PROSE_WORDS).count());
+    let prose: Vec<bool> = rows.iter().map(|row| row.len() >= 2 && row.iter().all(|(_, i)| words(*i) >= PROSE_WORDS) && !divided(row)).collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < rows.len() {
+        let Some(first) = rows.get(i).map(|r| columns(r)) else { break };
+        let same = |k: usize| rows.get(k).is_some_and(|r| columns(r) == first);
+        let mut end = i;
+        while prose.get(end) == Some(&true) && same(end) {
+            end += 1;
+        }
+        if end - i < 2 {
+            i += 1;
+            continue;
+        }
+        while rows.get(end).is_some_and(|r| !divided(r)) && same(end) {
+            end += 1;
+        }
+        out.extend(i..end);
+        i = end;
+    }
+    out
+}
+
 /// Detect tables in a page's blocks from their text layout: columns are left edges shared by
 /// several short blocks, rows are blocks whose vertical spans overlap. Two columns of two rows
 /// are a table only when `rules` (the page's ruled lines) draw its grid. Returns the tables and,
@@ -566,6 +612,12 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
             apart && cs.len() >= 2
         })
         .collect();
+    let mut qual = qual;
+    for i in text_columns(blocks, rules, &rows, &mut budget) {
+        if let Some(q) = qual.get_mut(i) {
+            *q = false;
+        }
+    }
     let mut i = 0;
     while i < rows.len() {
         if !qual[i] {
