@@ -25,6 +25,7 @@ mod as_xml;
 mod clip;
 mod flow;
 mod layout;
+mod links;
 mod word_lists;
 
 #[cfg(test)]
@@ -43,10 +44,11 @@ pub(crate) use craft_html::standalone::esc;
 use craft_html::standalone::{allowed, base64};
 #[cfg(test)]
 use flow::list_item;
-pub use layout::{Block, Cell, Image, Page, Table};
+pub use layout::{Block, Cell, Image, Page, Table, table_texts};
 #[cfg(test)]
 use layout::{LOOKUP_STEPS, MAX_COLS, body_size};
 pub(crate) use layout::{Run, flowing_paragraphs, reading_order, tables};
+pub use links::{exportable_link, mark_link, unmarked};
 
 #[cfg(test)]
 mod tests;

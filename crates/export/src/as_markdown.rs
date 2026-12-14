@@ -36,7 +36,11 @@ pub fn markdown(pages: &[Page]) -> String {
             Item::PageBreak => writer.page_break(),
         }
     }
-    writer.finish()
+    crate::links::resolve(writer.finish(), |url| {
+        // A destination holds no spaces or brackets.
+        let url = url.replace(' ', "%20").replace('(', "%28").replace(')', "%29").replace('<', "%3C").replace('>', "%3E");
+        ("[".to_string(), format!("]({url})"))
+    })
 }
 
 #[cfg(test)]

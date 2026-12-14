@@ -18883,6 +18883,40 @@ fn utf8_text_strings_read_everywhere() {
     }
 }
 
+/// A web link stays a link in every export format; plain text writes its address.
+#[test]
+fn exports_keep_web_links() {
+    let dir = workdir("export-links");
+    let mut a = auto(&dir);
+    let text = "Figures are at [our investor page](https://example.com/investors) today.";
+    let doc = ok(&mut a, "doc_create", json!({ "from": "markdown", "text": text }))["doc"].as_u64().unwrap();
+    let said = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    for (name, link) in [
+        ("l.md", "[our investor page](https://example.com/investors)"),
+        ("l.html", "<a href=\"https://example.com/investors\">our investor page</a>"),
+        ("l.xml", "<link href=\"https://example.com/investors\">our investor page</link>"),
+        ("l.rtf", "HYPERLINK \"https://example.com/investors\""),
+    ] {
+        ok(&mut a, "doc_export_office", json!({ "doc": doc, "path": name }));
+        assert!(said(name).contains(link), "{name}: {}", said(name));
+    }
+    ok(&mut a, "doc_export_text", json!({ "doc": doc, "path": "l.txt" }));
+    assert!(said("l.txt").contains("our investor page <https://example.com/investors> today."), "{}", said("l.txt"));
+}
+
+/// The text export reads a table row by row, its cells parted by tabs.
+#[test]
+fn text_export_reads_tables_row_by_row() {
+    let dir = workdir("export-text-rows");
+    let mut a = auto(&dir);
+    let text = "Sales by region:\n\n| Region | Q1 | Q2 |\n|---|---|---|\n| Canada | 1,200 | 1,450 |\n| Mexico | 500 | 650 |\n\nEnd of report.";
+    let doc = ok(&mut a, "doc_create", json!({ "from": "markdown", "text": text }))["doc"].as_u64().unwrap();
+    ok(&mut a, "doc_export_text", json!({ "doc": doc, "path": "rows.txt" }));
+    let said = std::fs::read_to_string(dir.join("rows.txt")).unwrap();
+    let lines: Vec<&str> = said.lines().map(str::trim_end).collect();
+    assert_eq!(lines, ["Sales by region:", "Region\tQ1\tQ2", "Canada\t1,200\t1,450", "Mexico\t500\t650", "End of report."], "{said}");
+}
+
 /// doc_export_office reads scanned pages first, unless told not to, and leaves the document alone.
 #[test]
 fn office_export_recognizes_scanned_pages() {

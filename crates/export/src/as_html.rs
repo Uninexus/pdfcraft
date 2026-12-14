@@ -122,7 +122,8 @@ fn html_with_mode(pages: &[Page], title: &str, simple: bool, language: Option<&s
             Item::PageBreak => blocks.push(HtmlBlock::PageBreak),
         }
     }
-    html::render(&blocks, title, simple, language_tag(language))
+    let out = html::render(&blocks, title, simple, language_tag(language));
+    crate::links::resolve(out, |url| (format!("<a href=\"{}\">", crate::esc(url)), "</a>".to_string()))
 }
 
 #[cfg(test)]

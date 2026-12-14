@@ -1246,8 +1246,55 @@ impl crate::Document {
         Ok(self.office_file(format, pages, truncated_pages))
     }
 
+    /// Each page's tables, placed on the displayed page in points from the top left.
+    pub(crate) fn table_places(&self, cos: &pdfcraft_cos::Document) -> Vec<crate::export::PageTable> {
+        let mut work = pdfcraft_cos::ImageBudget::new(cos);
+        let (pages, _) = self.export_pages_from(cos, false, 0, &mut work);
+        let mut out = Vec::new();
+        for (i, page) in pages.iter().enumerate() {
+            for ([x0, y0, x1, y1], text) in pdfcraft_export::table_texts(page) {
+                let rect = [x0 as f32, (page.height - y1) as f32, x1 as f32, (page.height - y0) as f32];
+                out.push(crate::export::PageTable { page: i, rect, text });
+            }
+        }
+        out
+    }
+
+    /// Mark the words under each web or email link of `pages` (all the document's pages, in
+    /// order), so the writers make them links.
+    fn mark_links(&self, pages: &mut [pdfcraft_export::Page]) {
+        for block in pages.iter_mut().flat_map(|p| p.blocks.iter_mut()) {
+            block.text = pdfcraft_export::unmarked(&block.text);
+        }
+        let links = self.web_links();
+        if links.is_empty() {
+            return;
+        }
+        let mut text = crate::export::Exporter::from_source(self.export_source());
+        let mut read = HashMap::new();
+        for link in links {
+            let (Some(page), Some(info)) = (pages.get_mut(link.page), self.info.pages.get(link.page)) else { continue };
+            let Some(on) = read.entry(link.page).or_insert_with(|| text.page_text(link.page)) else { continue };
+            // A link over several lines marks each line's words.
+            for (words, rect) in link.words(on) {
+                // Export measures up from the foot of the page.
+                let (middle, x0) = (f64::from(info.height) - f64::from(rect[1] + rect[3]) / 2.0, f64::from(rect[0]));
+                let x1 = f64::from(rect[2]);
+                let under = |b: &pdfcraft_export::Block| b.rect[1] <= middle && middle <= b.rect[3] && b.rect[0] < x1 && b.rect[2] > x0;
+                for block in page.blocks.iter_mut().filter(|b| under(b)) {
+                    let at = (x0 - block.rect[0]) / (block.rect[2] - block.rect[0]).max(1.0);
+                    if let Some(marked) = pdfcraft_export::mark_link(&block.text, &words, at.clamp(0.0, 1.0), &link.url) {
+                        block.text = marked;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     /// `pages` written in `format`.
-    fn office_file(&self, format: OfficeFormat, pages: Vec<pdfcraft_export::Page>, mut truncated_pages: Vec<usize>) -> OfficeExport {
+    fn office_file(&self, format: OfficeFormat, mut pages: Vec<pdfcraft_export::Page>, mut truncated_pages: Vec<usize>) -> OfficeExport {
+        self.mark_links(&mut pages);
         let title = self.info.title.clone().unwrap_or_else(|| self.name.trim_end_matches(".pdf").to_string());
         // Word and HTML name the document's language (`/Lang`), so spelling is checked in it.
         let language = self.initial_view().language;

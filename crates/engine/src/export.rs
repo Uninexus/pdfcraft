@@ -54,6 +54,10 @@ pub struct Exporter {
     pages: usize,
     /// Each page's displayed size in points, for [`Exporter::dpi_used`].
     sizes: Vec<(f32, f32)>,
+    /// The web and email links, whose addresses the text export writes.
+    links: std::sync::Arc<Vec<PageLink>>,
+    /// Where the tables are, which the text export reads row by row.
+    tables: std::sync::Arc<Vec<PageTable>>,
 }
 
 /// What an export needs from a document, as plain values that can move to a worker thread.
@@ -64,6 +68,78 @@ pub struct ExportSource {
     pub pages: usize,
     /// Each page's displayed size in points (after `/Rotate` and `/UserUnit`).
     pub sizes: Vec<(f32, f32)>,
+    /// The web and email links, in page order.
+    pub links: std::sync::Arc<Vec<PageLink>>,
+    /// The tables, which the text export writes row by row. Empty unless the source was made
+    /// for text.
+    pub tables: std::sync::Arc<Vec<PageTable>>,
+}
+
+/// A page's text in reading order, with each of the page's tables written row by row.
+fn rows_text(text: &pdfcraft_render::PageText, tables: &[&PageTable]) -> String {
+    let mut table_of = vec![None; text.glyphs.len()];
+    for (k, table) in tables.iter().enumerate() {
+        for i in text.glyphs_in(table.rect) {
+            if let Some(slot) = table_of.get_mut(i) {
+                *slot = Some(k);
+            }
+        }
+    }
+    let mut done = vec![false; tables.len()];
+    let mut parts = Vec::new();
+    let mut from = 0;
+    for run in table_of.chunk_by(|a, b| a == b) {
+        let to = from + run.len();
+        match run.first().copied().flatten() {
+            None => parts.push(text.text_of(from..to)),
+            Some(k) => {
+                if let (Some(seen), Some(table)) = (done.get_mut(k), tables.get(k))
+                    && !std::mem::replace(seen, true)
+                {
+                    parts.push(table.text.clone());
+                }
+            }
+        }
+        from = to;
+    }
+    parts.iter().map(|p| p.trim_matches('\n')).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+/// A table as the text export writes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageTable {
+    pub page: usize,
+    /// Where it is on the displayed page, in points from the top left.
+    pub rect: [f32; 4],
+    /// A line for each row, the cells parted by tabs.
+    pub text: String,
+}
+
+/// A web or email link as an export reads it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageLink {
+    pub page: usize,
+    /// Where it is on the displayed page, in points from the top left.
+    pub rect: [f32; 4],
+    pub url: String,
+}
+
+impl PageLink {
+    /// The words under the link, line by line, each with the box its glyphs take.
+    pub(crate) fn words(&self, text: &pdfcraft_render::PageText) -> Vec<(String, [f32; 4])> {
+        let mut lines: Vec<(u32, usize, usize, [f32; 4])> = Vec::new();
+        for i in text.glyphs_in(self.rect) {
+            let (Some(g), Some(&line)) = (text.glyphs.get(i), text.line_of.get(i)) else { continue };
+            match lines.iter_mut().find(|l| l.0 == line) {
+                Some((_, from, to, r)) => {
+                    (*from, *to) = ((*from).min(i), (*to).max(i));
+                    *r = [r[0].min(g.rect[0]), r[1].min(g.rect[1]), r[2].max(g.rect[2]), r[3].max(g.rect[3])];
+                }
+                None => lines.push((line, i, i, g.rect)),
+            }
+        }
+        lines.into_iter().map(|(_, from, to, r)| (text.text_of(from..to + 1), r)).collect()
+    }
 }
 
 impl Document {
@@ -78,7 +154,33 @@ impl Document {
             config: self.config.clone(),
             pages: self.info.pages.len(),
             sizes: self.info.pages.iter().map(|p| (p.width, p.height)).collect(),
+            links: std::sync::Arc::new(self.web_links()),
+            tables: Default::default(),
         }
+    }
+
+    /// [`Self::export_source`] for a text export, with the tables found.
+    pub fn text_export_source(&self) -> ExportSource {
+        let tables = self.editor.as_ref().map(|e| self.table_places(&e.cos)).unwrap_or_default();
+        ExportSource { tables: std::sync::Arc::new(tables), ..self.export_source() }
+    }
+
+    /// The links to web and email addresses, placed on the displayed pages.
+    pub(crate) fn web_links(&self) -> Vec<PageLink> {
+        let mut out: Vec<PageLink> = self
+            .links()
+            .iter()
+            .filter_map(|l| {
+                let pdfcraft_annot::links::LinkAction::Uri(url) = &l.action else { return None };
+                let info = self.info.pages.get(l.page)?;
+                let a = info.user_to_view(l.rect[0] as f32, l.rect[1] as f32);
+                let b = info.user_to_view(l.rect[2] as f32, l.rect[3] as f32);
+                let rect = [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])];
+                pdfcraft_export::exportable_link(url).then(|| PageLink { page: l.page, rect, url: url.clone() })
+            })
+            .collect();
+        out.sort_by_key(|l| l.page);
+        out
     }
 
     /// [`Self::export_source`] with the words `found` on scanned pages (what
@@ -87,14 +189,15 @@ impl Document {
     pub fn export_source_with_ocr(&self, found: &[crate::ocr::OcrPage]) -> Result<ExportSource, String> {
         let mut words = found.iter().filter(|p| !p.words.is_empty()).peekable();
         if words.peek().is_none() {
-            return Ok(self.export_source());
+            return Ok(self.text_export_source());
         }
         let mut cos = self.editor.as_ref().ok_or("this document can't be read for export")?.cos.clone();
         for page in words {
             crate::ocr::layer::add_text(&mut cos, page.page, &lines(&page.words)).map_err(|e| e.to_string())?;
         }
         let bytes = pdfcraft_cos::write_incremental(&cos, &pdfcraft_cos::SaveOptions::default()).map_err(|e| e.to_string())?;
-        Ok(ExportSource { bytes: std::sync::Arc::new(bytes), ..self.export_source() })
+        let tables = std::sync::Arc::new(self.table_places(&cos));
+        Ok(ExportSource { bytes: std::sync::Arc::new(bytes), tables, ..self.export_source() })
     }
 }
 
@@ -165,6 +268,8 @@ impl Exporter {
             config: src.config,
             pages: src.pages,
             sizes: src.sizes,
+            links: src.links,
+            tables: src.tables,
         }
     }
 
@@ -343,9 +448,32 @@ impl Exporter {
         self.check(page)?;
         let r = self.renderer.render(RenderRequest { page, kind: RequestKind::Text, scale: 1.0, ..Default::default() });
         match r.text {
-            Some(t) => Ok(t.plain_text()),
+            Some(t) => {
+                let tables: Vec<&PageTable> = self.tables.iter().filter(|table| table.page == page).collect();
+                let mut text = rows_text(&t, &tables);
+                // Each web or email link's address follows its words.
+                for link in self.links.iter().filter(|l| l.page == page) {
+                    let Some(&last) = t.glyphs_in(link.rect).last() else { continue };
+                    let Some((words, _)) = link.words(&t).pop() else { continue };
+                    // The same words may stand earlier on the page too.
+                    let nth = t.text_of(0..last + 1).matches(&words).count().saturating_sub(1);
+                    let Some((at, _)) = text.match_indices(&words).nth(nth) else { continue };
+                    // A link whose words are the address needs it once.
+                    if !words.ends_with(&link.url) {
+                        text.insert_str(at + words.len(), &format!(" <{}>", link.url));
+                    }
+                }
+                Ok(text)
+            }
             None => Err(format!("page {}: {}", page + 1, r.error.unwrap_or_else(|| "no text layer".into()))),
         }
+    }
+
+    /// The glyphs of a page, when it has a text layer.
+    pub(crate) fn page_text(&mut self, page: usize) -> Option<pdfcraft_render::PageText> {
+        self.check(page).ok()?;
+        let r = self.renderer.render(RenderRequest { page, kind: RequestKind::Text, scale: 1.0, ..Default::default() });
+        r.text.map(|t| (*t).clone())
     }
 
     /// The text of several pages, separated by form feeds (as `pdftotext` does).
