@@ -6894,6 +6894,20 @@ fn named_layers_show_beside_fields_the_viewer_draws() {
     assert!(green > 500, "{green} green pixels");
 }
 
+/// Save As of a document with nothing to save is not a modification: the copies match whenever
+/// they are made. An edited one is dated with the save.
+#[test]
+fn a_full_copy_of_an_unchanged_document_is_the_same_at_any_time() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static CLOCK: AtomicI64 = AtomicI64::new(1_800_000_000);
+    let mut s = Session::new().with_clock(|| CLOCK.fetch_add(60, Ordering::Relaxed));
+    let id = s.open("form.pdf", None, Arc::new(need_appearances_form()), None).unwrap();
+    let first = s.save_full_bytes(id).unwrap();
+    assert_eq!(first, s.save_full_bytes(id).unwrap());
+    s.apply(id, Edit::SetInfo { key: "Title".into(), value: "Changed".into() }).unwrap();
+    assert_ne!(s.save_full_bytes(id).unwrap(), s.save_full_bytes(id).unwrap(), "an edit is dated when saved");
+}
+
 #[test]
 fn a_metadata_edit_keeps_the_regenerated_state() {
     let (mut s, id) = trusted_named_layer_session();
