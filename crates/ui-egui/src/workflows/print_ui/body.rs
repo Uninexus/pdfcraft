@@ -219,13 +219,17 @@ fn paper_section(d: &PrintDraft, sizes: &[(f64, f64)], units: Unit, no_printers:
     // dialog (a printer's own sizes arriving) leaves a pick on the paper it named.
     let mut papers: Vec<(String, Label)> = d.papers.iter().map(|(name, _)| (name.clone(), lbl(tl!(name)))).collect();
     // The line between the standard sizes and the custom ones falls before the first custom size.
+    // Saving a PDF can also keep the document's own page sizes, and starts there.
+    if d.printer.is_none() {
+        papers.insert(0, (OWN_PAPER.to_owned(), lbl(tl!("Document page size"))));
+    }
     let mut separator = papers.len();
     papers.extend(d.custom_papers.iter().map(|p| (p.name.clone(), lbl(format!("{} ({})", p.name, units.size(p.width, p.height))))));
     if detecting {
         papers.insert(0, ("detecting".to_owned(), lbl(tl!("Detecting paper…"))));
         separator += 1;
     }
-    let mut paper = Param::new("paper", row_label(tl!("Paper:")), ParamKind::choice(papers, Some(d.paper_name())));
+    let mut paper = Param::new("paper", row_label(tl!("Paper:")), ParamKind::choice(papers, Some(paper_value(d))));
     if !d.custom_papers.is_empty() {
         paper = paper.separated_at(separator);
     }
@@ -288,6 +292,14 @@ fn paper_section(d: &PrintDraft, sizes: &[(f64, f64)], units: Unit, no_printers:
         ));
     }
     PrintSection::new(lbl(tl!("Paper")), params).untitled()
+}
+
+/// The paper list's key for keeping the document's own page sizes. No paper is named this.
+const OWN_PAPER: &str = "own page size";
+
+/// The paper list's selected key.
+fn paper_value(d: &PrintDraft) -> String {
+    if d.uses_own_paper() { OWN_PAPER.to_owned() } else { d.paper_name() }
 }
 
 /// The paper the custom row has typed, when the paper list would take it.
@@ -508,7 +520,7 @@ pub(super) fn fields_from_draft(d: &PrintDraft) -> DialogFields {
     f.set("as_image", d.as_image);
     f.set("black_only", d.black_only);
     f.set("dpi", (d.dpi.round() as u32).to_string());
-    f.set("paper", d.paper_name());
+    f.set("paper", paper_value(d));
     f.set("custom_open", d.custom_new.is_some());
     if let Some((name, width, height)) = &d.custom_new {
         let typed = |s: &str| s.trim().parse::<f64>().unwrap_or(0.0);
@@ -564,9 +576,12 @@ pub(super) fn draft_from_fields(d: &mut PrintDraft, f: &DialogFields, edited: &[
     {
         d.set_handling(h);
     }
-    if on("paper")
+    if on("paper") && text("paper") == Some(OWN_PAPER) {
+        d.pending_setup_paper = None;
+        d.paper_overridden = false;
+    } else if on("paper")
         && let Some(p) = text("paper").and_then(|t| d.paper_index(t))
-        && p != d.paper
+        && (p != d.paper || d.uses_own_paper())
     {
         d.pending_setup_paper = None;
         let before = d.paper;

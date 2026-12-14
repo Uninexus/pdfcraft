@@ -1992,3 +1992,18 @@ fn texts_read_up_answers_many_pages_from_one_walk() {
     assert!(up.iter().all(|u| !u), "upright text, and no page 3000");
     assert_eq!(up[1], text_reads_up(&doc, 1));
 }
+
+/// With no paper chosen (saving a PDF), each sheet is its page's size at 100%, whatever the size.
+#[test]
+fn own_paper_keeps_each_page_s_size() {
+    let sizes = [(612.0, 1008.0), (1224.0, 792.0), (200.0, 60.0)];
+    let settings = crate::Settings { pages: vec![0, 1, 2], own_paper: true, ..Default::default() };
+    let sheets = crate::layout(&sizes, &settings).unwrap();
+    for (sheet, size) in sheets.iter().zip(sizes) {
+        assert_eq!(sheet.size, size);
+        assert_eq!(sheet.placed[0].matrix.0, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    }
+    // Other layouts take the first printed page's size.
+    let two = crate::Settings { layout: crate::Layout::multiple(4), ..settings };
+    assert_eq!(crate::layout(&sizes, &two).unwrap()[0].size, (612.0, 1008.0));
+}

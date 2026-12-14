@@ -5921,6 +5921,7 @@ fn print_with_comment_summary_covers_printed_pages_and_follows_the_sheets() {
     let settings = |pages: Vec<usize>| print::Settings {
         pages,
         paper: (612.0, 792.0),
+        own_paper: false,
         orientation: print::Orientation::Auto,
         layout: print::Layout::Size(print::SizeMode::Fit),
         content: print::Content::DocumentAndMarkups,
@@ -5953,6 +5954,7 @@ fn print_comment_summary_follows_landscape_n_up_and_reversed_jobs() {
     let job = |layout: print::Layout, orientation: print::Orientation, pages: Vec<usize>| print::Settings {
         pages,
         paper: (612.0, 792.0),
+        own_paper: false,
         orientation,
         layout,
         content: print::Content::DocumentAndMarkups,
@@ -5993,6 +5995,7 @@ fn print_comment_summary_is_refused_up_front_for_documents_and_modes_that_cannot
     let settings = |raster: Option<print::Raster>| print::Settings {
         pages: vec![0],
         paper: (612.0, 792.0),
+        own_paper: false,
         orientation: print::Orientation::Auto,
         layout: print::Layout::Size(print::SizeMode::Fit),
         content: print::Content::DocumentAndMarkups,

@@ -616,6 +616,7 @@ impl Session {
             raster: None,
             area: None,
             paper: settings.paper,
+            own_paper: false,
         };
         let sheets = pdfcraft_print::impose(&summary, &extra).map_err(|e| EditError::Print(e.to_string()))?;
         let sheets = pdfcraft_cos::Document::open(Arc::new(sheets)).map_err(|e| EditError::Print(e.to_string()))?;

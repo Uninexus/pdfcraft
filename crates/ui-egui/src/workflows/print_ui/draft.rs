@@ -652,6 +652,12 @@ impl PrintDraft {
         printers.iter().find(|p| p.name == *last)
     }
 
+    /// Whether the sheets take the document's own page sizes: saving a PDF with no paper chosen.
+    /// (Label always lays out on its label stock.)
+    pub fn uses_own_paper(&self) -> bool {
+        self.printer.is_none() && !self.paper_overridden && self.pending_setup_paper.is_none() && self.handling != Handling::Label
+    }
+
     /// The engine settings for this draft (page count and labels from the document).
     pub fn settings(&self, count: usize, labels: &[String]) -> Result<print::Settings, String> {
         let size = Layout::Size(match self.size {
@@ -669,6 +675,7 @@ impl PrintDraft {
             return Ok(print::Settings {
                 pages: vec![page],
                 paper,
+                own_paper: self.uses_own_paper(),
                 orientation: self.orientation,
                 layout: size,
                 content: self.content,
@@ -716,6 +723,7 @@ impl PrintDraft {
         Ok(print::Settings {
             pages,
             paper,
+            own_paper: self.uses_own_paper(),
             orientation: self.orientation,
             layout,
             content: self.content,
