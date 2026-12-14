@@ -677,3 +677,60 @@ fn export_to_word_html_and_rtf() {
         }
     }
 }
+
+/// The horizontal lines drawn in `colour`, by their height on screen.
+fn lines_in(h: &Harness<'_, PdfCraftApp>, colour: egui::Color32) -> Vec<f32> {
+    fn walk(shape: &egui::Shape, colour: egui::Color32, out: &mut Vec<f32>) {
+        match shape {
+            egui::Shape::Vec(all) => all.iter().for_each(|s| walk(s, colour, out)),
+            egui::Shape::LineSegment { points: [a, b], stroke } if a.y == b.y && stroke.color == colour => out.push(a.y),
+            egui::Shape::Path(path) => {
+                let solid = matches!(&path.stroke.color, egui::epaint::ColorMode::Solid(c) if *c == colour);
+                if let [a, b] = path.points[..]
+                    && a.y == b.y
+                    && solid
+                {
+                    out.push(a.y);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    h.output().shapes.iter().for_each(|s| walk(&s.shape, colour, &mut out));
+    out
+}
+
+/// Inserted and deleted words differ by more than their shading's colour: an underline and a line through.
+#[test]
+fn inserted_words_are_underlined_and_deleted_words_struck_through() {
+    let s = Session::new();
+    let v1 = s.create_from_text("t", "Alpha bravo charlie delta echo foxtrot golf hotel.").unwrap().to_vec();
+    let v2 = s.create_from_text("t", "Alpha charlie delta echo foxtrot golf india hotel.").unwrap().to_vec();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app.open_bytes(&egui::Context::default(), "v1.pdf", None, v1.clone()).unwrap();
+        app.open_bytes(&egui::Context::default(), "v2.pdf", None, v2.clone()).unwrap();
+        app
+    });
+    h.run_steps(4);
+    h.state_mut().compare_old = h.state().views.first().map(|v| v.id);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_compare(&ctx);
+    crate::support::settle(&mut h);
+    let colour = |kind| {
+        let [r, g, b] = pdfcraft_engine::compare::colour(kind);
+        egui::Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
+    };
+    use pdfcraft_engine::compare::Kind;
+    let underlines = lines_in(&h, colour(Kind::Inserted));
+    let strikes = lines_in(&h, colour(Kind::Deleted));
+    assert_eq!((underlines.len(), strikes.len()), (1, 1), "one inserted word on the new file, one deleted on the old");
+    // Both words are on the page's one line of text, so the line through is higher than the underline.
+    assert!(strikes[0] < underlines[0], "strike {strikes:?}, underline {underlines:?}");
+    h.get_by_label("Inserted").click();
+    h.run_steps(2);
+    assert!(lines_in(&h, colour(Kind::Inserted)).is_empty(), "a hidden kind has no line either");
+}

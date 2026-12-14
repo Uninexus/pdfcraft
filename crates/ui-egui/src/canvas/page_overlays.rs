@@ -16,6 +16,7 @@ use craft::ui::contract::{Access, Animate as _, Common, Component, Cx, MeasureCx
 use craft::ui::primitives::{Draw, IconSpec, PaintShape, StrokeColor, StrokeWidth, TextRun};
 use craft::ui::style::{ComponentStyle, DataColor, Metrics, StyleColor, StyleCx, TypeRole};
 use egui::{Color32, CornerRadius, Rect, Response, Vec2, pos2};
+use pdfcraft_engine::compare::Kind;
 use pdfcraft_engine::guides::{Grid, Guide};
 use pdfcraft_engine::{Document, FormFieldKind, LinkItem};
 use pdfcraft_render::{DocInfo, Link, LinkTarget};
@@ -23,6 +24,7 @@ use pdfcraft_render::{DocInfo, Link, LinkTarget};
 use super::area::{MARK_ICON_SHARE, SignTab, mark_anchor, sign_tab_on_page, sign_tabs, signature_badges, verdict_mark_rect};
 use super::page_parts::{Owner, PageLayer, PagePart, PagePress};
 use super::{DocView, PageSession, PageXform};
+use crate::compare_ui::colour;
 use crate::link_ui::{LINK_TOOL_MARGIN, target_label};
 use crate::sign_ui::status_tone;
 
@@ -701,7 +703,8 @@ impl PageOverlays<'_> {
         }
     }
 
-    /// The compare marks on this page, each in its own colour (data, not a theme role).
+    /// The compare marks on this page, each in its own colour (data, not a theme role). Inserted words are also
+    /// underlined and deleted words struck through, so the two can be told apart without the colour.
     fn paint_compare_marks(&self, draw: &Draw<'_>, style: &PageOverlaysStyle) {
         for (page, rect, color) in self.compare {
             if *page != self.page {
@@ -710,6 +713,17 @@ impl PageOverlays<'_> {
             let rect = self.xf.user_rect(&self.doc.info, self.page, *rect).expand(style.grow);
             if rect.is_finite() {
                 draw.faded(COMPARE_SHARE, |draw| draw.data_fill(&PaintShape::Rect(rect, CornerRadius::ZERO), DataColor::new(*color)));
+                let line = if *color == colour(Kind::Inserted) {
+                    Some(rect.bottom())
+                } else if *color == colour(Kind::Deleted) {
+                    Some(rect.center().y)
+                } else {
+                    None
+                };
+                if let Some(y) = line {
+                    let ends = vec![pos2(rect.left(), y), pos2(rect.right(), y)];
+                    draw.stroke(&PaintShape::Path(ends), StrokeWidth::Thick, StrokeColor::Data(DataColor::new(*color)));
+                }
             }
         }
     }
