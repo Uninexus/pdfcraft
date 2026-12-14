@@ -74,6 +74,20 @@ pub struct Table {
     pub ruled: Option<[bool; 4]>,
 }
 
+/// Where `page`'s tables are (`[left, bottom, right, top]`), as the exports find them, each with
+/// its text: a line for each row, the cells parted by tabs.
+pub fn table_texts(page: &Page) -> Vec<([f64; 4], String)> {
+    let row = |cells: &Vec<Cell>| {
+        let cell = |c: &Cell| {
+            // A spanning cell keeps the cells after it under their columns.
+            let text = c.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            format!("{text}{}", "\t".repeat(c.span.saturating_sub(1)))
+        };
+        cells.iter().map(cell).collect::<Vec<_>>().join("\t")
+    };
+    tables(&page.blocks, &page.rules).0.into_iter().map(|t| (t.rect, t.rows.iter().map(row).collect::<Vec<_>>().join("\n"))).collect()
+}
+
 /// What goes into the output, in order.
 pub(crate) enum Item<'a> {
     /// A paragraph's runs (at least one) and its heading level.

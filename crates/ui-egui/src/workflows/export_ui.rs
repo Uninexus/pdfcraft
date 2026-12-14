@@ -402,7 +402,7 @@ impl PdfCraftApp {
             return;
         }
         let Some(doc) = self.session.get(id) else { return };
-        let src = doc.export_source();
+        let src = if kind == ExportKind::Text { doc.text_export_source() } else { doc.export_source() };
         let stem = doc.name.trim_end_matches(".pdf").trim_end_matches(".PDF").to_string();
         let current = self.views[view].current();
         let pages = self.export_draft.range.pages(src.pages, current, &[]);

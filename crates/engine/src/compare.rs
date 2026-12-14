@@ -1246,6 +1246,20 @@ impl crate::Document {
         Ok(self.office_file(format, pages, truncated_pages))
     }
 
+    /// Each page's tables, placed on the displayed page in points from the top left.
+    pub(crate) fn table_places(&self, cos: &pdfcraft_cos::Document) -> Vec<crate::export::PageTable> {
+        let mut work = pdfcraft_cos::ImageBudget::new(cos);
+        let (pages, _) = self.export_pages_from(cos, false, 0, &mut work);
+        let mut out = Vec::new();
+        for (i, page) in pages.iter().enumerate() {
+            for ([x0, y0, x1, y1], text) in pdfcraft_export::table_texts(page) {
+                let rect = [x0 as f32, (page.height - y1) as f32, x1 as f32, (page.height - y0) as f32];
+                out.push(crate::export::PageTable { page: i, rect, text });
+            }
+        }
+        out
+    }
+
     /// Mark the words under each web or email link of `pages` (all the document's pages, in
     /// order), so the writers make them links.
     fn mark_links(&self, pages: &mut [pdfcraft_export::Page]) {

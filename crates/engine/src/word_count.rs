@@ -232,6 +232,7 @@ mod tests {
             pages: bodies.len(),
             sizes: vec![(200.0, 300.0); bodies.len()],
             links: Default::default(),
+            tables: Default::default(),
         }
     }
 
