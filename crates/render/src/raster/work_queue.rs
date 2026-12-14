@@ -57,7 +57,9 @@ fn result_bytes(page: &RenderedPage) -> usize {
             .saturating_add(text.line_of.capacity().saturating_mul(std::mem::size_of::<u32>()))
             .saturating_add(text.space_before.capacity());
         for glyph in &text.glyphs {
-            bytes = bytes.saturating_add(glyph.text.capacity());
+            if glyph.text.is_heap_allocated() {
+                bytes = bytes.saturating_add(glyph.text.len());
+            }
         }
     }
     bytes

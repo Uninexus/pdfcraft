@@ -116,7 +116,7 @@ fn merge(drawn: &[Drawn], text: String) -> Option<Drawn> {
     let rect = quad.iter().fold([f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY], |r, p| {
         [r[0].min(p[0]), r[1].min(p[1]), r[2].max(p[0]), r[3].max(p[1])]
     });
-    Some((quarter, u, TextGlyph { text, rect, quad, direction: first.2.direction }))
+    Some((quarter, u, TextGlyph { text: text.into(), rect, quad, direction: first.2.direction }))
 }
 
 /// The widest or tallest box (view-space points) a glyph, or the paint standing in for one, may
@@ -180,7 +180,7 @@ impl Painted {
         });
         rect.iter()
             .all(|v| v.is_finite())
-            .then(|| (self.quarter, u, TextGlyph { text: String::new(), rect, quad, direction: [u[0] as f32, u[1] as f32] }))
+            .then(|| (self.quarter, u, TextGlyph { text: Default::default(), rect, quad, direction: [u[0] as f32, u[1] as f32] }))
     }
 }
 
@@ -279,7 +279,7 @@ impl TextDevice {
             self.glyphs.extend(drawn.into_iter().filter(|d| !d.2.text.chars().all(char::is_control)));
             return;
         };
-        let originals = drawn.iter().filter(|d| !d.2.text.chars().all(char::is_control)).map(|d| (d.2.text.clone(), d.2.rect)).collect();
+        let originals = drawn.iter().filter(|d| !d.2.text.chars().all(char::is_control)).map(|d| (d.2.text.to_string(), d.2.rect)).collect();
         let at = if text.chars().all(char::is_control) {
             None
         } else {
@@ -539,7 +539,7 @@ impl<'a> Device<'a> for TextDevice {
         // A glyph whose Unicode is several characters (a ligature such as "ffi") stays one glyph
         // with its own box: the PDF gives no position for the characters inside it.
         let glyph = TextGlyph {
-            text,
+            text: text.into(),
             rect: [b.x0 as f32, b.y0 as f32, b.x1 as f32, b.y1 as f32],
             quad: corners.map(|p| [p.x as f32, p.y as f32]),
             direction: direction.map(|d| d as f32),
@@ -763,6 +763,10 @@ pub(crate) fn extract_page_filtered(pdf: &Pdf, page: usize, settings: &Interpret
         emit(&mut text, &f.ids, &f.line_of, &f.space_before, None);
     }
     text.truncated = cut.load(std::sync::atomic::Ordering::Relaxed);
+    // A search keeps the text of every page: spare room in each adds up over a long document.
+    text.glyphs.shrink_to_fit();
+    text.line_of.shrink_to_fit();
+    text.space_before.shrink_to_fit();
     Ok(text)
 }
 

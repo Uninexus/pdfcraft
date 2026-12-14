@@ -6671,6 +6671,7 @@ dependencies = [
  "pdfcraft-testkit",
  "serde",
  "skrifa 0.44.0",
+ "smol_str",
  "thiserror 2.0.21",
  "unicode-bidi",
  "url",

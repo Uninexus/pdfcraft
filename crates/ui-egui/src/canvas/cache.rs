@@ -11,6 +11,18 @@ use super::{Arc, Color32, DocView, HashSet, PT, PageText, RenderRequest, Request
 /// Text layers are glyph structs, far smaller than rasters.
 pub(super) const MAX_CACHED_TEXT_PAGES: usize = 24;
 
+/// Frees dropped text layers. A search of a long document holds thousands of pages' glyphs, and
+/// freeing them all at once on the UI thread stalls the window, so a large batch goes to a thread.
+fn free_text_layers(layers: Vec<Arc<PageText>>) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if layers.len() > MAX_CACHED_TEXT_PAGES {
+        // If no thread can be started, the closure and the layers in it are dropped here.
+        let _spawned = std::thread::Builder::new().name("free-text".into()).spawn(move || drop(layers));
+        return;
+    }
+    drop(layers);
+}
+
 /// Pages whose raster would exceed this many device pixels on a side are drawn in tiles.
 pub(crate) const TILE_THRESHOLD: f32 = 4096.0;
 
@@ -196,7 +208,15 @@ impl DocView {
         let current = self.current();
         rest.sort_by_key(|p| p.abs_diff(current));
         keep.extend(rest.into_iter().take(MAX_CACHED_TEXT_PAGES));
-        self.session.texts.retain(|p, _| keep.contains(p));
+        let mut evicted = Vec::new();
+        self.session.texts.retain(|p, text| {
+            let kept = keep.contains(p);
+            if !kept {
+                evicted.push(text.clone());
+            }
+            kept
+        });
+        free_text_layers(evicted);
     }
 
     /// Device scale of a page raster: exactly the device scale, as a raster at any other scale is

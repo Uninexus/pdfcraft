@@ -412,7 +412,7 @@ fn laid_out(lines: &[(f32, f32, &str)], size: f32) -> PageText {
             let x = x0 + size * k as f32;
             let (y0, y1) = (top, top + size);
             glyphs.push(TextGlyph {
-                text: c.into(),
+                text: c.to_string().into(),
                 rect: [x, y0, x + size, y1],
                 quad: [[x, y1], [x + size, y1], [x + size, y0], [x, y0]],
                 direction: [1.0, 0.0],
@@ -479,7 +479,7 @@ fn columns(cols: &[(f32, f32, &str)], size: f32) -> PageText {
             let y = top + size * k as f32;
             // Written downwards: the em box's edge towards the next line is its left one.
             text.glyphs.push(TextGlyph {
-                text: c.into(),
+                text: c.to_string().into(),
                 rect: [x, y, x + size, y + size],
                 quad: [[x, y], [x, y + size], [x + size, y + size], [x + size, y]],
                 direction: [0.0, 1.0],
@@ -636,7 +636,7 @@ fn turned(lines: &[&str], size: f32, lead: f32, direction: [f32; 2]) -> PageText
                 xs.iter().copied().fold(f32::MIN, f32::max),
                 ys.iter().copied().fold(f32::MIN, f32::max),
             ];
-            glyphs.push(TextGlyph { text: c.into(), rect, quad, direction });
+            glyphs.push(TextGlyph { text: c.to_string().into(), rect, quad, direction });
         }
     }
     let mut text = PageText::default();

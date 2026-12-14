@@ -62,11 +62,16 @@ fn quad_contains(quad: &[[f32; 2]; 4], x: f32, y: f32) -> bool {
     positive != negative
 }
 
+/// The type of [`TextGlyph::text`].
+pub use smol_str::SmolStr;
+
 /// One glyph on the page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextGlyph {
     /// The glyph's Unicode text: one character, or several for a ligature.
-    pub text: String,
+    /// Short text is held inline: a search keeps every page's glyphs, millions of them in a long
+    /// document, and one heap string each cost gigabytes and a stall when they were freed.
+    pub text: SmolStr,
     /// Box in page view space (points, y down): [x0, y0, x1, y1]. The bounding box of `quad`.
     pub rect: [f32; 4],
     /// The glyph's em box in page view space, as it is drawn (rotated, skewed or mirrored): the
