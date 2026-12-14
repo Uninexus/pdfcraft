@@ -359,6 +359,8 @@ pub(crate) fn section(ui: &mut egui::Ui, state: &OpenDocsSearch, can_search: boo
         let (read, all) = state.progress();
         crate::i18n::fmt(tl!("{count}, searching… {s} of {p} pages"), &[("count", &count), ("s", &read.to_string()), ("p", &all.to_string())])
     };
+    let query = state.signature.as_ref().map_or("", |wanted| wanted.query.as_str());
+    crate::panels::search_ui::announce_result(ui.ctx(), query, state.done().then_some(status.as_str()));
     Text::new(status).show(ui);
     if state.total_capped || state.docs.iter().any(|d| d.capped) || state.pages_failed() > 0 {
         Text::new(tl!("Not every match is listed").to_string()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);

@@ -364,7 +364,7 @@ pub(crate) fn section(ui: &mut egui::Ui, fs: &mut FolderSearch, can_search: bool
     let place = fs.folder.as_ref().map_or_else(|| tl!("No folder chosen").to_string(), |p| p.to_string_lossy().into_owned());
     // A path has no spaces to wrap at: cut in the middle, or a long one widens the panel past the window's edge and
     // takes the buttons below it along.
-    Text::new(place).role(TypeRole::Caption).shade(Shade::Muted).elide(Elide::Path).show(ui);
+    Text::new(place.clone()).role(TypeRole::Caption).shade(Shade::Muted).elide(Elide::Path).show(ui);
     let (running, ready) = (fs.running(), fs.folder.is_some() && can_search);
     Row::new().wrap(true).show(ui, |ui, _| {
         if running {
@@ -399,6 +399,10 @@ pub(crate) fn section(ui: &mut egui::Ui, fs: &mut FolderSearch, can_search: bool
     } else {
         String::new()
     };
+    // A failure says why; a running search says nothing until it ends.
+    let failed = fs.error.as_ref().map(|error| format!("{}: {error}", tl!("The search failed")));
+    let finished = failed.as_deref().or((!running && !status.is_empty()).then_some(status.as_str()));
+    crate::panels::search_ui::announce_result(ui.ctx(), &place, finished);
     if !status.is_empty() {
         Text::new(status).show(ui);
     }

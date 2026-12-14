@@ -4,7 +4,7 @@
 use crate::support::{AppHarness as _, step_until};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use pdfcraft_ui_egui::PdfCraftApp;
 
 /// A PDF with one line of text on each page.
@@ -134,4 +134,35 @@ fn comments_and_bookmarks_of_the_other_documents_are_searched_when_asked() {
         h.get_by_label(option).click();
         h.run_steps(4);
     }
+}
+
+/// Every live-region message of the next frames.
+fn said(h: &mut Harness<'static, PdfCraftApp>) -> Vec<String> {
+    let mut said = Vec::new();
+    for _ in 0..40 {
+        h.step();
+        said.extend(
+            h.query_all_by(|n| n.live() != egui::accesskit::Live::Off)
+                .filter_map(|n| n.accesskit_node().label().or_else(|| n.accesskit_node().value())),
+        );
+    }
+    said
+}
+
+/// A search's result line appears while the keyboard stays where it is, so it is announced, for this document and for
+/// all open ones.
+#[test]
+fn the_search_panel_announces_its_results() {
+    let mut h = harness();
+    assert!(h.execute("edit.advanced_search"));
+    h.run_steps(3);
+    h.state_mut().views[0].find.as_mut().unwrap().query = "apple".into();
+    let lines = said(&mut h);
+    assert!(lines.iter().any(|s| s == "1 instance"), "this document: {lines:?}");
+    h.get_by_role_and_label(Role::Button, "Search all open documents").click();
+    let lines = said(&mut h);
+    assert!(lines.iter().any(|s| s == "2 instances, 2 documents"), "all open documents: {lines:?}");
+    h.state_mut().views[0].find.as_mut().unwrap().query = "nowhere".into();
+    let lines = said(&mut h);
+    assert!(lines.iter().any(|s| s == "0 instances, 0 documents"), "nothing found: {lines:?}");
 }

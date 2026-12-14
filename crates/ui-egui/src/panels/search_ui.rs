@@ -135,6 +135,21 @@ fn word_options(ui: &mut egui::Ui, find: &mut Find, several: bool) {
     find.said_error = error;
 }
 
+/// Says the result line of a search of `query`, which appears while the keyboard stays where it is: once the search
+/// has finished, and again when the query or the result changes. `line` is `None` while a search runs, so progress is
+/// not said and a search run again says its result again.
+pub(crate) fn announce_result(ctx: &egui::Context, query: &str, line: Option<&str>) {
+    let id = egui::Id::unique("search-panel-result");
+    let now = line.map(|line| (query.to_owned(), line.to_owned()));
+    if ctx.data(|data| data.get_temp::<Option<(String, String)>>(id)).flatten() == now {
+        return;
+    }
+    if let Some((_, line)) = &now {
+        announce(ctx, line.clone(), Politeness::Polite);
+    }
+    ctx.data_mut(|data| data.insert_temp(id, now));
+}
+
 /// Draw the Search panel with its query, options, progress and clickable result excerpts.
 pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let mut result = PanelResult::default();
@@ -246,6 +261,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
         let count = if n == 1 { crate::i18n::fmt(tl!("1 instance"), &[]) } else { crate::i18n::fmt(tl!("{n} instances"), &[("n", &n.to_string())]) };
         format!("{count}{more}")
     };
+    announce_result(ui.ctx(), &find.query, (searched >= pages && !status.is_empty()).then_some(status.as_str()));
     if !status.is_empty() {
         Text::new(status).show(ui);
     }
