@@ -10,6 +10,8 @@ pub struct Block {
     pub size: f64,
     pub bold: bool,
     pub italic: bool,
+    /// Set in a monospaced font (code, figures in columns).
+    pub mono: bool,
     /// Text fill colour as sRGB components in 0..=1 (black when unknown).
     pub color: [f64; 3],
     /// Counterclockwise baseline angle in user space (degrees).
