@@ -812,3 +812,27 @@ fn the_search_options_work_from_the_keyboard() {
     assert_eq!(shown(&h), 0);
     assert_eq!(results(&mut h), 2, "one.pdf's alpha and two.pdf's gamma");
 }
+
+/// Tab and Shift+Tab stay in an open Preferences or Print window however often they are pressed,
+/// and Escape then gives the keyboard back to the page.
+#[test]
+fn tab_stays_inside_the_preferences_and_print_windows() {
+    for chord in [Key::Comma, Key::P] {
+        let mut h = open(book());
+        tab_to(&mut h, Role::Canvas, "Pages");
+        command(&mut h, chord);
+        h.run_steps(8);
+        for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
+            // More presses than either window has controls, so the walk goes right round.
+            for i in 0..90 {
+                key(&mut h, modifiers, Key::Tab);
+                let inside = h.query_by_role(Role::Dialog).and_then(|d| d.query_by(|n| n.is_focused()).map(|_| ())).is_some();
+                assert!(inside, "{chord:?} {modifiers:?} press {i}: the focus left the window: {:?}", focused(&h));
+            }
+        }
+        press(&mut h, Key::Escape);
+        h.run_steps(8);
+        assert!(h.query_by_role(Role::Dialog).is_none(), "{chord:?}: Escape left the window open");
+        assert_eq!(focused(&h), Some((Role::Canvas, "Pages".into())), "{chord:?}");
+    }
+}
