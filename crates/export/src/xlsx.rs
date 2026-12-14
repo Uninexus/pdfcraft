@@ -358,6 +358,7 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(i, t)| Block {
+                    mono: false,
                     text: (*t).into(),
                     rect: [72.0, 700.0 - 30.0 * i as f64, 300.0, 711.0 - 30.0 * i as f64],
                     size: 11.0,

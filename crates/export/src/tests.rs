@@ -1945,6 +1945,7 @@ fn two_columns_of_running_text_are_not_a_table() {
 /// centred over their columns and whose cells wrap, one of them onto a line in two fonts.
 pub(crate) fn readme_page() -> Page {
     let b = |x0: f64, y0: f64, x1: f64, y1: f64, size: f64, bold: bool, text: &str| Block {
+        mono: false,
         text: text.into(),
         rect: [x0, y0, x1, y1],
         size,

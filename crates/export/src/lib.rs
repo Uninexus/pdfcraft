@@ -48,9 +48,9 @@ pub(crate) use craft_html::standalone::{allowed, esc};
 #[cfg(test)]
 use flow::list_item;
 pub use layout::{Block, Cell, Image, Page, Table, table_texts};
+pub(crate) use layout::{Item, Run, flowing_paragraphs, items, reading_order, tables};
 #[cfg(test)]
 use layout::{LOOKUP_STEPS, MAX_COLS, body_size};
-pub(crate) use layout::{Item, Run, flowing_paragraphs, items, reading_order, tables};
 pub use links::{exportable_link, mark_link, unmarked};
 
 #[cfg(test)]

@@ -1296,7 +1296,7 @@ impl crate::Document {
     /// Each page's tables, placed on the displayed page in points from the top left.
     pub(crate) fn table_places(&self, cos: &pdfcraft_cos::Document) -> Vec<crate::export::PageTable> {
         let mut work = pdfcraft_cos::ImageBudget::new(cos);
-        let (pages, _) = self.export_pages_from(cos, false, 0, &mut work);
+        let (pages, _) = self.export_pages_from(cos, false, 0, &mut work, None);
         let mut out = Vec::new();
         for (i, page) in pages.iter().enumerate() {
             for ([x0, y0, x1, y1], text) in pdfcraft_export::table_texts(page) {
