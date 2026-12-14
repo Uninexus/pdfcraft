@@ -195,7 +195,7 @@ pub(crate) fn open_pages(app: &mut PdfCraftApp, ctx: &egui::Context) {
     let range = PageRange { scope: PageScope::Current, ..PageRange::default() };
     let fields = DialogFields::from_pairs([("pages", PageRangeOptions::field_value(&range))]);
     let dialog = HostedParamDialog::new(ctx, "redact.pages", fields, move |fields| {
-        let rows = vec![PageRangeOptions::param("pages", "", count, current, PageRangeChoices::CurrentFromTo)];
+        let rows = vec![PageRangeOptions::param("pages", tl!("Pages"), count, current, PageRangeChoices::CurrentFromTo)];
         ParamDialog::new("redact.pages", tl!("Mark Page Range"), rows).values(Bind::bound(fields))
     });
     crate::dialogs::host::open(app, dialog);
