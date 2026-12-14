@@ -5,8 +5,8 @@ use super::marks::{
     matrix_number, n, picture, read, rgb, shrink_matrix,
 };
 use super::place::{
-    END, Isolation, add_page_resources, add_resources, begin, check, check_on_top, content_list, contents, first_wrapper, free_font_name, isolation,
-    page_fonts, page_list, page_now, place, place_at, place_inside_wrapper, stream_tag, undrawable, wrapper_role,
+    END, Isolation, add_page_resources, add_resources, begin, check, check_on_top, content_list, contents, first_wrapper, free_font_name, insert_at,
+    isolation, page_fonts, page_list, page_now, place, place_at, place_inside_wrapper, stream_tag, undrawable, wrapper_role,
 };
 use super::{Document, EditError, ObjRef, Object, added, backdrop, helvetica_width};
 
@@ -324,10 +324,7 @@ fn add_header_footer_in_place(doc: &mut Document, pages: &[usize], hf: &HeaderFo
             let header = slot < 3;
             let line_h = size * 1.2;
             // The pieces of a one-line slot with one token: before, token, after (templates).
-            let split = template.find("<<Bates").filter(|_| !template.contains('\n') && !template.contains('\r')).and_then(|i| {
-                let end = i + template[i..].find(">>")? + 2;
-                (!template[end..].contains("<<Bates")).then(|| (&template[..i], &template[i..end], &template[end..]))
-            });
+            let split = split_bates(template);
             for (li, line) in lines.iter().enumerate() {
                 // Centred and right-aligned text is placed by its width in the chosen face.
                 let tw = thai_width(line, size, face);
@@ -383,16 +380,22 @@ fn add_header_footer_in_place(doc: &mut Document, pages: &[usize], hf: &HeaderFo
             add_page_resources(doc, page, None, &[(resource.into_bytes(), base)])?;
         }
         thai.add_to(doc, &page_now(doc, &all[i]))?;
+        let mut previous: Option<ObjRef> = None;
         for (kind, content) in streams {
             let page = &page_now(doc, &all[i]);
             let slot = match replacing {
                 Replacing::Only(old) => mark_slot_of(doc, &content_list(doc, page), old, Some(kind)),
                 Replacing::Nothing | Replacing::OnThosePages => None,
             };
-            let mark = match slot {
-                Some(at) => place_at(doc, page, at, kind, content)?,
-                None => place(doc, page, kind, content, false)?,
+            // The second stream goes right after the first: placing it on top again would wrap the
+            // page, the shrunk header included, a second time.
+            let after_first = previous.and_then(|p| content_list(doc, page).iter().position(|o| o.as_ref() == Some(p)));
+            let mark = match (slot, after_first) {
+                (Some(at), _) => place_at(doc, page, at, kind, content)?,
+                (None, Some(at)) => insert_at(doc, page, at.saturating_add(1), kind, content)?,
+                (None, None) => place(doc, page, kind, content, false)?,
             };
+            previous = Some(mark);
             doc.update_dict(mark, |d| d.set(SETTINGS_KEY.to_vec(), settings.clone()))?;
         }
         // A stream of the old one kept for its place that nothing drawn here took over goes now.
@@ -574,12 +577,118 @@ fn add_background_in_place(doc: &mut Document, pages: &[usize], bg: &Background,
 /// turns a backdrop [`add_background`] replaced back on where that is still safe; the pages where
 /// it isn't are [`backdrops_left_off`].
 pub fn remove_marks(doc: &mut Document, pages: &[usize], kind: MarkKind) -> Result<usize, EditError> {
-    remove_tagged(doc, pages, kind, true)
+    match kind {
+        MarkKind::Bates => remove_bates(doc, pages),
+        _ => remove_tagged(doc, pages, kind, true),
+    }
 }
 
-/// [`remove_marks`] of the Bates numbering alone.
+/// Remove the Bates numbers from `pages`: [`remove_marks`] of [`MarkKind::Bates`].
 pub fn remove_bates(doc: &mut Document, pages: &[usize]) -> Result<usize, EditError> {
-    remove_marks(doc, pages, MarkKind::Bates)
+    let all = page_list(doc);
+    check(pages, all.len())?;
+    let mut had: Vec<(usize, HeaderFooter)> = Vec::new();
+    for &i in pages {
+        for o in all.get(i).map(|p| content_list(doc, p)).unwrap_or_default() {
+            if stream_tag(doc, &o).as_deref() == Some(MarkKind::Bates.tag())
+                && let Some(s) = recorded_settings(doc, &o)
+                && !had.iter().any(|(p, h)| *p == i && *h == s)
+            {
+                had.push((i, s));
+            }
+        }
+    }
+    let removed = remove_tagged(doc, pages, MarkKind::Bates, true)?;
+    // Read again: removal rewrote the pages' /Contents.
+    let all = page_list(doc);
+    // A stream also drawn by a page whose Bates stream of the same header wasn't removed (outside
+    // `pages`, or without one) keeps its settings there; the pages rewritten share one copy of it
+    // instead.
+    let drawn: Vec<Vec<ObjRef>> = all.iter().map(|p| content_list(doc, p).iter().filter_map(Object::as_ref).collect()).collect();
+    let mut groups = by_header(&had);
+    // Pages sharing a stream record the same settings in it, so a copy made for one fits all.
+    let mut copies: std::collections::HashMap<ObjRef, ObjRef> = std::collections::HashMap::new();
+    for (i, old) in had {
+        let Some((_, rewritten, elsewhere)) = groups.iter_mut().find(|(h, _, _)| *h == old) else { continue };
+        let elsewhere = elsewhere.get_or_insert_with(|| drawn_elsewhere(&drawn, rewritten));
+        let mut rest = old.clone();
+        for t in &mut rest.text {
+            *t = without_bates(t);
+        }
+        let settings = rest.to_object();
+        let Some(page) = all.get(i) else { continue };
+        let mut list = content_list(doc, page);
+        let mut relinked = false;
+        for o in list.iter_mut() {
+            let Some(r) = o.as_ref() else { continue };
+            // Only a stream that records this header is stripped or relinked: one shared with a
+            // page whose other header is being stripped keeps its own settings.
+            if recorded_settings(doc, o).as_ref() != Some(&old) {
+                continue;
+            }
+            if let Some(&copy) = copies.get(&r) {
+                *o = Object::Ref(copy);
+                relinked = true;
+            } else {
+                let target = if elsewhere.contains(&r) {
+                    let copy = doc.add((*doc.get(r)).clone());
+                    copies.insert(r, copy);
+                    *o = Object::Ref(copy);
+                    relinked = true;
+                    copy
+                } else {
+                    r
+                };
+                doc.update_dict(target, |d| d.set(SETTINGS_KEY.to_vec(), settings.clone()))?;
+            }
+        }
+        if relinked {
+            doc.update_dict(page.obj, |d| d.set(b"Contents".to_vec(), Object::Array(list)))?;
+        }
+    }
+    Ok(removed)
+}
+
+/// The text before, in and after the one Bates token of a one-line slot: the slots whose other
+/// text stays in the header stream when the numbers go.
+fn split_bates(template: &str) -> Option<(&str, &str, &str)> {
+    if template.contains('\n') || template.contains('\r') {
+        return None;
+    }
+    let (before, rest) = template.split_at(template.find("<<Bates")?);
+    let (token, after) = rest.split_at(rest.find(">>")?.checked_add(2)?);
+    (!after.contains("<<Bates")).then_some((before, token, after))
+}
+
+/// What a slot still says once its Bates numbers are removed.
+fn without_bates(template: &str) -> String {
+    match split_bates(template) {
+        Some((before, _, after)) if !(before.trim().is_empty() && after.trim().is_empty()) => format!("{before}{after}"),
+        None if !template.contains("<<Bates") => template.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// The pages each distinct header in `had` is removed from, with room for the streams drawn
+/// elsewhere, built once per header when first needed.
+type HeaderPages = (HeaderFooter, std::collections::HashSet<usize>, Option<std::collections::HashSet<ObjRef>>);
+
+fn by_header(had: &[(usize, HeaderFooter)]) -> Vec<HeaderPages> {
+    let mut groups: Vec<HeaderPages> = Vec::new();
+    for (i, old) in had {
+        match groups.iter_mut().find(|(h, _, _)| h == old) {
+            Some((_, pages, _)) => {
+                pages.insert(*i);
+            }
+            None => groups.push((old.clone(), std::iter::once(*i).collect(), None)),
+        }
+    }
+    groups
+}
+
+/// Every stream drawn by a page (by index into `drawn`) outside `rewritten`.
+fn drawn_elsewhere(drawn: &[Vec<ObjRef>], rewritten: &std::collections::HashSet<usize>) -> std::collections::HashSet<ObjRef> {
+    drawn.iter().enumerate().filter(|(k, _)| !rewritten.contains(k)).flat_map(|(_, refs)| refs.iter().copied()).collect()
 }
 
 /// Whether `o` is a stream of Bates numbers (or the shrink that goes with them alone).
