@@ -3277,3 +3277,12 @@ fn a_tiny_high_dpi_image_still_fills_its_fixed_page() {
     let text = String::from_utf8_lossy(&s.decoded().unwrap()).into_owned();
     assert!(text.contains("14400.000 0 0 7200.000 0.000 3600.000 cm"), "the image should span the full 14400 pt page: {text}");
 }
+
+/// Text that would take more pages than a reader opens is refused and says why, instead of
+/// making a file that can't be read back.
+#[test]
+fn text_with_too_many_pages_is_refused() {
+    let text = "\u{c}".repeat(100_000);
+    let Err(e) = from_text("t", &text, (612.0, 792.0), 11.0) else { panic!("not refused") };
+    assert!(e.to_string().contains("more than 99999 pages"), "{e}");
+}

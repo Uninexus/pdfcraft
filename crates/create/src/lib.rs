@@ -894,6 +894,9 @@ pub fn from_text_escaped(title: &str, text: &str, page: (f64, f64), font_size: f
     Ok((set_text(title, &out, page, font_size, false)?, escaped))
 }
 
+/// The most pages a text document can take: a file with more pages than this is not read back.
+const MAX_TEXT_PAGES: usize = 99_999;
+
 /// The distance between tab stops in a text document: half an inch, as word processors set it.
 const TAB_STOP: f64 = 36.0;
 
@@ -938,6 +941,9 @@ fn set_text(title: &str, text: &str, page: (f64, f64), font_size: f64, inter: bo
     let mut tree = Pages::of(&doc)?;
     let mut page_lines: Vec<Vec<String>> = vec![Vec::new()];
     for l in lines.iter().take(lines.len().saturating_sub(1)) {
+        if page_lines.len() > MAX_TEXT_PAGES {
+            break;
+        }
         if l == "\u{c}" || page_lines.last().is_some_and(|p| p.len() >= per_page) {
             page_lines.push(Vec::new());
             if l == "\u{c}" {
@@ -947,6 +953,9 @@ fn set_text(title: &str, text: &str, page: (f64, f64), font_size: f64, inter: bo
         if let Some(p) = page_lines.last_mut() {
             p.push(l.clone());
         }
+    }
+    if page_lines.len() > MAX_TEXT_PAGES {
+        return Err(CreateError::Invalid(format!("the text needs more than {MAX_TEXT_PAGES} pages")));
     }
     for lines in page_lines {
         let mut c = format!("BT /F1 {size} Tf {line_h:.3} TL {margin} {:.3} Td\n", h - margin - size).into_bytes();
