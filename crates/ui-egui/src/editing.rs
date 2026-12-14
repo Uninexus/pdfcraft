@@ -341,6 +341,9 @@ impl PdfCraftApp {
                 for message in later {
                     self.notify(message);
                 }
+                if let Edit::SetFieldValue { name, .. } = &edit {
+                    crate::notices::withdraw_refusals(self, id, name);
+                }
                 let out = self.session.take_js_output(id);
                 self.handle_js(ctx, id, out);
                 Ok(())
@@ -365,6 +368,9 @@ impl PdfCraftApp {
                 let message = if matches!(edit, Edit::MoveObjects { .. }) { crate::object_ui::move_error(&e) } else { e.to_string() };
                 let text = crate::i18n::fmt(tl!("{label} failed: {e}"), &[("label", &crate::i18n::edit_label(&label)), ("e", &message)]);
                 self.last_edit_refusal = Some(text.clone());
+                if let Edit::SetFieldValue { name, .. } = &edit {
+                    self.field_refusals.push(crate::notices::FieldRefusal { doc: id, field: name.clone(), text: text.clone(), card: None });
+                }
                 self.notify(text);
                 Err(e)
             }

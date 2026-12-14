@@ -718,6 +718,10 @@ pub struct PdfCraftApp {
     pub(crate) posted_notices: Vec<craft::ui::notices::PostedNotice>,
     /// The text of the last refused edit's notice, for a dialog that shows the refusal in place.
     pub(crate) last_edit_refusal: Option<String>,
+    /// The notices of refused field entries, taken down when the field accepts one.
+    pub(crate) field_refusals: Vec<notices::FieldRefusal>,
+    /// Cards to remove at the next pass.
+    pub(crate) withdrawn_notices: Vec<craft::ui::runtime::toast::ToastId>,
     /// The notice center that posts them and shows the cards.
     pub(crate) notices: craft::ui::notices::NoticeCenter,
     /// The changes to progress cards made since the last pass, which `notices::show` applies in order.
