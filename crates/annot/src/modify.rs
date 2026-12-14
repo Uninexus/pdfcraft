@@ -4,7 +4,7 @@ use super::create::{
 };
 use super::draw::{build_listed_by, draw_appearance, redraw_or_restore, set_appearance, store_built};
 use super::info::{is_comment_subtype, is_group_subordinate, line_endings_of, own_popup, popup_info, text_value};
-use super::lookup::{annot_dict, annot_ref, annotation_flags, annots, change_annots, is_fill_sign, page_ref, set_annots};
+use super::lookup::{annot_dict, annot_entry, annot_ref, annotation_flags, annots, change_annots, is_fill_sign, page_ref, set_annots};
 use super::rich::{self, TextRun};
 use super::text_style::{self, TextStyle};
 use super::types::{
@@ -113,7 +113,7 @@ pub(crate) fn runs_in(d: &Dict) -> Vec<TextRun> {
 /// The bold and italic runs of the text box at `(page, index)`; none for another kind of comment.
 pub fn text_runs(doc: &Document, page: usize, index: usize) -> Result<Vec<TextRun>, AnnotError> {
     let p = page_ref(doc, page)?;
-    let entry = annots(doc, p).get(index).map(|o| doc.resolve(o)).ok_or(AnnotError::NoSuchAnnotation { page, index })?;
+    let entry = annot_entry(doc, p, index).map(|o| doc.resolve(&o)).ok_or(AnnotError::NoSuchAnnotation { page, index })?;
     let Some(d) = entry.as_dict() else { return Err(AnnotError::NoSuchAnnotation { page, index }) };
     Ok(if d.name(b"Subtype") == Some(b"FreeText") { runs_in(d) } else { Vec::new() })
 }
@@ -121,7 +121,7 @@ pub fn text_runs(doc: &Document, page: usize, index: usize) -> Result<Vec<TextRu
 /// The standard face the text box at `(page, index)` is drawn in, which its runs add to.
 pub fn text_face(doc: &Document, page: usize, index: usize) -> Result<pdfcraft_fonts::Std14, AnnotError> {
     let p = page_ref(doc, page)?;
-    let entry = annots(doc, p).get(index).map(|o| doc.resolve(o)).ok_or(AnnotError::NoSuchAnnotation { page, index })?;
+    let entry = annot_entry(doc, p, index).map(|o| doc.resolve(&o)).ok_or(AnnotError::NoSuchAnnotation { page, index })?;
     let Some(d) = entry.as_dict() else { return Err(AnnotError::NoSuchAnnotation { page, index }) };
     Ok(text_style::text_style(d, text_style::dr_face(doc, d)).face)
 }

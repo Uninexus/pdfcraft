@@ -83,6 +83,20 @@ pub(crate) fn annots(doc: &Document, page: ObjRef) -> Vec<Object> {
     list
 }
 
+/// The entry at `index` of a page's `/Annots`, without copying the others: for what is asked of
+/// each comment in turn, where copying the list every time grows with the square of their number.
+pub(crate) fn annot_entry(doc: &Document, page: ObjRef, index: usize) -> Option<Object> {
+    let obj = doc.get(page);
+    // Borrowed either way: `resolve` would copy an array written in the page dictionary itself.
+    let entry = match obj.as_dict()?.get(b"Annots")? {
+        Object::Array(list) => list.get(index).cloned(),
+        other => doc.resolve(other).as_array()?.get(index).cloned(),
+    };
+    #[cfg(test)]
+    ANNOTS_ENTRIES_COPIED.with(|n| n.set(n.get() + usize::from(entry.is_some())));
+    entry
+}
+
 #[cfg(test)]
 thread_local! {
     /// Entries copied out of pages' `/Annots` arrays.

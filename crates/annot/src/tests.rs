@@ -6147,3 +6147,21 @@ fn runs_are_refused_where_they_do_not_fit() {
     let note = add_annotation(&mut doc, &new(0, Shape::Note { at: [20.0, 20.0], icon: NoteIcon::Comment }), &meta("n")).unwrap();
     assert!(set_text_runs(&mut doc, 0, note, &[run(0, 1, true, false)], &meta("")).is_err());
 }
+
+/// A list asks for each comment's properties and text runs in turn: each takes its own entry,
+/// not a copy of the page's whole `/Annots`.
+#[test]
+fn asking_about_one_comment_copies_one_annotation_entry() {
+    let mut doc = fixture();
+    let page = page_refs(&doc).unwrap()[0];
+    let rects: Vec<[f64; 4]> = (0..500).map(|i| [10.0, i as f64, 50.0, i as f64 + 5.0]).collect();
+    links::add_many(&mut doc, &[(0, rects, "https://example.com".into())], &links::LinkStyle::default()).unwrap();
+    let n = annots(&doc, page).len();
+    ANNOTS_ENTRIES_COPIED.with(|c| c.set(0));
+    for index in 0..n {
+        let _ = props(&doc, 0, index);
+        text_runs(&doc, 0, index).unwrap();
+    }
+    let copied = ANNOTS_ENTRIES_COPIED.with(std::cell::Cell::get);
+    assert!(copied <= 2 * n, "{copied} annotation entries copied to ask about {n} annotations");
+}
