@@ -1,6 +1,6 @@
 use super::create::finite;
 use super::draw::set_appearance;
-use super::lookup::{annot_dict, annot_ref, annotation_flags, annots, drawn_upright, is_fill_sign, page_ref, page_refs};
+use super::lookup::{annot_dict, annot_entry, annot_ref, annotation_flags, annots, drawn_upright, is_fill_sign, page_ref, page_refs};
 use super::modify::{callout_line, callout_text_box, fillable, touch, unlocked};
 use super::text_style;
 use super::types::{BorderShape, FLAG_LOCKED, LineEnding, Meta, NoteIcon, Rgb};
@@ -333,7 +333,7 @@ pub struct Props {
 /// The current properties of the comment at `(page, index)`.
 pub fn props(doc: &Document, page: usize, index: usize) -> Option<Props> {
     let p = page_ref(doc, page).ok()?;
-    let entry = annots(doc, p).get(index).cloned()?;
+    let entry = annot_entry(doc, p, index)?;
     let obj = doc.resolve(&entry);
     // Values given by reference (`/C 7 0 R`, `/BS 5 0 R`, ISO 32000-2 §7.3.10) read as the display draws them.
     let raw = obj.as_dict()?;
