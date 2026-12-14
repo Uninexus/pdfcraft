@@ -76,7 +76,12 @@ pub fn xml(pages: &[Page], title: &str, language: Option<&str>) -> String {
         o.push_str("</page>\n");
     }
     o.push_str("</document>\n");
-    o
+    crate::links::resolve(o, |url| {
+        let mut open = String::from("<link href=\"");
+        push_esc_attr(&mut open, url);
+        open.push_str("\">");
+        (open, "</link>".to_string())
+    })
 }
 
 fn push_run(o: &mut String, text: &str, bold: bool, italic: bool) {

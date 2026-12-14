@@ -226,7 +226,13 @@ mod tests {
             bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
         }
         bytes.extend_from_slice(format!("trailer\n<< /Root 1 0 R /Size {} >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
-        ExportSource { bytes: std::sync::Arc::new(bytes), config: Default::default(), pages: bodies.len(), sizes: vec![(200.0, 300.0); bodies.len()] }
+        ExportSource {
+            bytes: std::sync::Arc::new(bytes),
+            config: Default::default(),
+            pages: bodies.len(),
+            sizes: vec![(200.0, 300.0); bodies.len()],
+            links: Default::default(),
+        }
     }
 
     const MARKED: &str = "BT /F1 12 Tf 10 270 Td (Body words) Tj ET

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::as_docx::{image_mime, room_for};
 use crate::{Image, Page, Run, Table, hex};
 use craft_pptx::table::{Cell, Table as DmlTable};
-use craft_pptx::text::{Paragraph, Run as DmlRun, RunKind, RunProps, TextBody};
+use craft_pptx::text::{Action, Hyperlink, Paragraph, Run as DmlRun, RunKind, RunProps, TextBody};
 use craft_pptx::{
     ColorBase, ColorRef, Fill, Geom, Line, MediaId, MediaItem, Plain, Presentation, Rgba, Shape, ShapeId, ShapeKind, Size, Slide, SlideId, Xfrm,
     style::PictureFill,
@@ -49,6 +49,25 @@ fn rgba_from_hex(h: &str) -> Option<Rgba> {
     let g = u8::from_str_radix(&h[2..4], 16).ok()?;
     let b = u8::from_str_radix(&h[4..6], 16).ok()?;
     Some(Rgba::rgb(r, g, b))
+}
+
+/// `text` as formatted runs, one for each piece that links somewhere or doesn't.
+fn dml_runs(text: &str, size: f64, bold: bool, italic: bool, color: [f64; 3]) -> Vec<DmlRun> {
+    crate::links::segments(text)
+        .into_iter()
+        .map(|(piece, url)| {
+            let mut run = dml_run(&piece, size, bold, italic, color);
+            run.props.link = url.map(|url| Hyperlink {
+                action: Action::Url { url },
+                tooltip: String::new(),
+                highlight_click: false,
+                sound: None,
+                stop_sound: false,
+                zoom_return: None,
+            });
+            run
+        })
+        .collect()
 }
 
 /// A formatted DrawingML text run.
@@ -93,9 +112,9 @@ fn pptx_table(shape_id: u32, t: &Table, x: f64, y: f64, content_w: f64) -> (Shap
         let mut cells = Vec::new();
         for c in row {
             let span = c.span.max(1);
-            let run = dml_run(&c.text, c.size, c.bold, c.italic, c.color);
+            let runs = dml_runs(&c.text, c.size, c.bold, c.italic, c.color);
             cells.push(Cell {
-                text: TextBody { paragraphs: vec![Paragraph { runs: vec![run], ..Default::default() }], ..Default::default() },
+                text: TextBody { paragraphs: vec![Paragraph { runs, ..Default::default() }], ..Default::default() },
                 grid_span: span as u32,
                 row_span: 1,
                 borders: borders.clone(),
@@ -175,7 +194,7 @@ pub fn pptx(pages: &[Page], title: &str) -> Vec<u8> {
 
         if let Some(title_block) = title_idx.and_then(|ti| p.blocks.get(ti)) {
             let title_h = height_pt((title_block.size * 1.5).max(36.0));
-            let title_run = dml_run(&title_block.text, title_block.size, title_block.bold, title_block.italic, title_block.color);
+            let title_runs = dml_runs(&title_block.text, title_block.size, title_block.bold, title_block.italic, title_block.color);
             shapes.push(Shape {
                 id: ShapeId(shape_id),
                 name: format!("Title {shape_id}"),
@@ -184,7 +203,7 @@ pub fn pptx(pages: &[Page], title: &str) -> Vec<u8> {
                 geom: Geom::Preset { name: "rect".into(), adj: Vec::new() },
                 fill: Some(Fill::None),
                 text_box: true,
-                text: Some(TextBody { paragraphs: vec![Paragraph { runs: vec![title_run], ..Default::default() }], ..Default::default() }),
+                text: Some(TextBody { paragraphs: vec![Paragraph { runs: title_runs, ..Default::default() }], ..Default::default() }),
                 ..Default::default()
             });
             shape_id += 1;
@@ -198,7 +217,8 @@ pub fn pptx(pages: &[Page], title: &str) -> Vec<u8> {
                     let mut paragraphs = Vec::new();
                     let mut est_h_pt = 0.0;
                     while let Some(SlideBodyItem::Para(runs)) = items.get(i) {
-                        let dml_runs = runs.iter().map(|r| dml_run(&r.text, r.block.size, r.block.bold, r.block.italic, r.block.color)).collect();
+                        let dml_runs =
+                            runs.iter().flat_map(|r| dml_runs(&r.text, r.block.size, r.block.bold, r.block.italic, r.block.color)).collect();
                         paragraphs.push(Paragraph { runs: dml_runs, ..Default::default() });
                         let len = runs.iter().map(|r| r.text.len()).fold(0usize, usize::saturating_add);
                         let size = runs.iter().map(|r| r.block.size).fold(10.0, f64::max);

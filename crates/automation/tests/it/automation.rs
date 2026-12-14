@@ -18883,6 +18883,27 @@ fn utf8_text_strings_read_everywhere() {
     }
 }
 
+/// A web link stays a link in every export format; plain text writes its address.
+#[test]
+fn exports_keep_web_links() {
+    let dir = workdir("export-links");
+    let mut a = auto(&dir);
+    let text = "Figures are at [our investor page](https://example.com/investors) today.";
+    let doc = ok(&mut a, "doc_create", json!({ "from": "markdown", "text": text }))["doc"].as_u64().unwrap();
+    let said = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    for (name, link) in [
+        ("l.md", "[our investor page](https://example.com/investors)"),
+        ("l.html", "<a href=\"https://example.com/investors\">our investor page</a>"),
+        ("l.xml", "<link href=\"https://example.com/investors\">our investor page</link>"),
+        ("l.rtf", "HYPERLINK \"https://example.com/investors\""),
+    ] {
+        ok(&mut a, "doc_export_office", json!({ "doc": doc, "path": name }));
+        assert!(said(name).contains(link), "{name}: {}", said(name));
+    }
+    ok(&mut a, "doc_export_text", json!({ "doc": doc, "path": "l.txt" }));
+    assert!(said("l.txt").contains("our investor page <https://example.com/investors> today."), "{}", said("l.txt"));
+}
+
 /// doc_export_office reads scanned pages first, unless told not to, and leaves the document alone.
 #[test]
 fn office_export_recognizes_scanned_pages() {

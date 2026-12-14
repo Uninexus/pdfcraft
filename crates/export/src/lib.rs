@@ -25,6 +25,7 @@ mod as_xml;
 mod clip;
 mod flow;
 mod layout;
+mod links;
 mod word_lists;
 
 #[cfg(test)]
@@ -47,6 +48,7 @@ pub use layout::{Block, Cell, Image, Page, Table};
 #[cfg(test)]
 use layout::{LOOKUP_STEPS, MAX_COLS, body_size};
 pub(crate) use layout::{Run, flowing_paragraphs, reading_order, tables};
+pub use links::{exportable_link, mark_link, unmarked};
 
 #[cfg(test)]
 mod tests;
