@@ -4,6 +4,7 @@
 //! text, from the copy a document displays ([`Document::export_source`]): its working file, so
 //! unsaved edits and hidden layers are respected, with what is drawn for display only.
 
+use crate::ocr::PlacedWord;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -90,11 +91,41 @@ impl Document {
         }
         let mut cos = self.editor.as_ref().ok_or("this document can't be read for export")?.cos.clone();
         for page in words {
-            crate::ocr::layer::add_text(&mut cos, page.page, &page.words).map_err(|e| e.to_string())?;
+            crate::ocr::layer::add_text(&mut cos, page.page, &lines(&page.words)).map_err(|e| e.to_string())?;
         }
         let bytes = pdfcraft_cos::write_incremental(&cos, &pdfcraft_cos::SaveOptions::default()).map_err(|e| e.to_string())?;
         Ok(ExportSource { bytes: std::sync::Arc::new(bytes), ..self.export_source() })
     }
+}
+
+/// The widest space between two recognized words of one line, in line heights. Columns and
+/// table cells stand farther apart.
+const WORD_SPACE: f64 = 1.0;
+
+/// `words` with the neighbours on one line joined, so an export reads lines of text: word by word,
+/// each looked like a table cell of its own.
+pub(crate) fn lines(words: &[PlacedWord]) -> Vec<PlacedWord> {
+    let mut out: Vec<PlacedWord> = Vec::new();
+    for word in words {
+        if let Some(line) = out.last_mut() {
+            let width = line.across[0].hypot(line.across[1]);
+            let height = line.up[0].hypot(line.up[1]);
+            let from = [word.origin[0] - line.origin[0], word.origin[1] - line.origin[1]];
+            // Along the line's bottom edge, and away from it.
+            let along = (from[0] * line.across[0] + from[1] * line.across[1]) / width;
+            let off = (from[0] * line.up[0] + from[1] * line.up[1]) / height;
+            let space = along - width;
+            if space >= -0.5 * height && space <= WORD_SPACE * height && off.abs() <= 0.5 * height {
+                let grown = (along + word.across[0].hypot(word.across[1])) / width;
+                line.across = [line.across[0] * grown, line.across[1] * grown];
+                line.text.push(' ');
+                line.text.push_str(&word.text);
+                continue;
+            }
+        }
+        out.push(word.clone());
+    }
+    out
 }
 
 /// Export all images: the images `pages` (0-based) use, each once, skipping those under
@@ -542,5 +573,27 @@ mod raster_tests {
                 assert_eq!(refused, Some(format!("a {width}×{height} raster has no pixels")), "{}", format.label());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Recognized words a space apart are one line; a column gutter or the next line starts another.
+    #[test]
+    fn recognized_words_of_one_line_are_joined() {
+        let word = |text: &str, x: f64, y: f64| PlacedWord {
+            text: text.into(),
+            origin: [x, y],
+            across: [30.0, 0.0],
+            up: [0.0, 10.0],
+            confidence: None,
+            source: String::new(),
+        };
+        let joined = lines(&[word("one", 72.0, 700.0), word("two", 106.0, 701.0), word("column", 330.0, 700.0), word("below", 72.0, 685.0)]);
+        let text: Vec<&str> = joined.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(text, ["one two", "column", "below"]);
+        assert_eq!(joined[0].across, [64.0, 0.0]);
     }
 }
