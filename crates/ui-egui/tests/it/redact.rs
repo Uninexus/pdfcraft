@@ -1174,3 +1174,15 @@ fn a_search_keeping_ends_covers_a_match_over_a_scan_whole_and_says_so() {
     let said = "1 match(es) marked whole, nothing left readable: their characters' places are not known.";
     assert!(h.query_by_label(said).is_some(), "the dialog says so");
 }
+
+/// The page-range choice of these dialogs has no heading of its own without a name: a screen reader
+/// met an unnamed radio group.
+#[test]
+fn page_range_choices_are_named() {
+    let ctx = egui::Context::default();
+    let mut h = harness();
+    assert!(h.state_mut().execute(&ctx, "redact.pages"));
+    h.run_steps(6);
+    let names: Vec<String> = h.query_all_by_role(Role::RadioGroup).map(|g| g.accesskit_node().label().unwrap_or_default()).collect();
+    assert!(!names.is_empty() && names.iter().all(|n| n == "Pages"), "{names:?}");
+}

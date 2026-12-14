@@ -21,7 +21,7 @@ pub(crate) fn open(app: &mut PdfCraftApp, ctx: &egui::Context) {
     let range = PageRange { scope: PageScope::All, ..PageRange::default() };
     let fields = DialogFields::from_pairs([("pages", PageRangeOptions::field_value(&range))]);
     let dialog = HostedParamDialog::new(ctx, KEY, fields, move |fields| {
-        let rows = vec![PageRangeOptions::param("pages", "", count, current, PageRangeChoices::CurrentFromTo)];
+        let rows = vec![PageRangeOptions::param("pages", tl!("Pages"), count, current, PageRangeChoices::CurrentFromTo)];
         ParamDialog::new(KEY, tl!("Remove Bates numbering"), rows).values(Bind::bound(fields))
     });
     crate::dialogs::host::open(app, dialog);
