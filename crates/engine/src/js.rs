@@ -1606,7 +1606,7 @@ fn words_split(text: &pdfcraft_render::PageText, map: impl Fn(f32, f32) -> [f32;
                 r[3] = r[3].max(g.rect[3]);
             }
             _ => {
-                words.push((g.text.clone(), g.rect));
+                words.push((g.text.to_string(), g.rect));
                 last_blank = blank;
             }
         }

@@ -171,7 +171,7 @@ fn line(chars: &str, x: f32, y: f32, w: f32, em: f32, direction: [f32; 2]) -> Pa
                 xs.into_iter().fold(f32::NEG_INFINITY, f32::max),
                 ys.into_iter().fold(f32::NEG_INFINITY, f32::max),
             ];
-            TextGlyph { text: c.to_string(), rect, quad, direction }
+            TextGlyph { text: c.to_string().into(), rect, quad, direction }
         })
         .collect::<Vec<_>>();
     let n = glyphs.len();

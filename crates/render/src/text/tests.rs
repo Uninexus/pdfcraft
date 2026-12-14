@@ -4448,3 +4448,15 @@ fn turned_paragraphs_are_found_along_their_writing_direction() {
         assert_eq!(paragraph_of(&ops, "charlie"), "charlie three\ndelta four", "{degrees}°");
     }
 }
+
+/// A search keeps the text of every page: a long document holds millions of glyphs, so a short
+/// glyph owns no heap allocation and a page's glyphs take no spare room.
+#[test]
+fn page_text_is_held_compactly() {
+    let text = page_glyphs("BT /F1 12 Tf 20 150 Td (The quick brown fox jumps over the lazy dog) Tj ET");
+    assert!(text.glyphs.len() > 30);
+    assert!(text.glyphs.iter().all(|g| !g.text.is_heap_allocated()));
+    assert_eq!(text.glyphs.capacity(), text.glyphs.len());
+    assert_eq!(text.line_of.capacity(), text.line_of.len());
+    assert_eq!(text.space_before.capacity(), text.space_before.len());
+}

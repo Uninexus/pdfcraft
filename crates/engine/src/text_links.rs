@@ -129,7 +129,7 @@ mod tests {
             let y = 10.0 + line as f32 * 20.0;
             let rect = [x, y, x + 6.0, y + 12.0];
             glyphs.push(TextGlyph {
-                text: c.to_string(),
+                text: c.to_string().into(),
                 rect,
                 quad: [[x, y + 12.0], [x + 6.0, y + 12.0], [x + 6.0, y], [x, y]],
                 direction: [1.0, 0.0],
@@ -308,7 +308,7 @@ mod tests {
         text.line_of.remove(i + 1);
         text.space_before.remove(i + 1);
         let g = &mut text.glyphs[i];
-        g.text.push_str(&next.text);
+        g.text = format!("{}{}", g.text, next.text).into();
         g.rect[2] = next.rect[2];
         text
     }
