@@ -261,7 +261,9 @@ fn window_drag_gap(ui: &mut egui::Ui, strip: egui::Rect, occupied: egui::Rect) {
     let frame = host.frame();
     // An integrated (Windows, Linux) or inset (macOS) title bar is the app's own, so the strip's free space is its.
     if matches!(frame, Frame::Integrated(_) | Frame::Inset(_)) {
-        let handle = ui.interact(gap, ui.scope_id().with("document-strip-window-drag"), egui::Sense::click_and_drag());
+        // For the pointer only: `Sense::click_and_drag` would also make the empty strip a Tab stop, which a screen
+        // reader meets as a focusable element with no name and no use.
+        let handle = ui.interact(gap, ui.scope_id().with("document-strip-window-drag"), egui::Sense::CLICK | egui::Sense::DRAG);
         let viewport = host.current();
         if handle.double_clicked() {
             // The same as a double click on the title bar: on macOS it follows the system setting.
