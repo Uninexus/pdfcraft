@@ -12,6 +12,8 @@ use pdfcraft_engine::{DocId, Session};
 use pdfcraft_render::DocInfo;
 use pdfcraft_render::{PRINT_TAG, PageRenderer, RenderConfig, RenderRequest, RenderWarning, RequestKind, Tile};
 
+use pdfcraft_engine::print_raster::PrintedSource;
+
 use super::cache::{black_only, grayscale, texture_image};
 
 /// The colours a print puts on paper.
@@ -142,6 +144,8 @@ pub struct DocPages<'a> {
     rotation: u16,
     revisions: Option<&'a PageRevisions>,
     reports: Option<RenderReports>,
+    /// The print's content choice, for pictures of what a print draws.
+    printed: u8,
 }
 
 impl<'a> DocPages<'a> {
@@ -157,7 +161,18 @@ impl<'a> DocPages<'a> {
             rotation: 0,
             revisions: None,
             reports: None,
+            printed: 0,
         }
+    }
+
+    /// Draws `source`, the document reduced to what a print with content choice `choice` puts on
+    /// paper, in place of the document as the screen shows it.
+    #[must_use]
+    pub fn printing(mut self, source: &PrintedSource, choice: pdfcraft_engine::print::Content) -> Self {
+        self.bytes = source.bytes.clone();
+        self.config = source.config.clone();
+        self.printed = choice as u8 + 1;
+        self
     }
 
     /// Shows the pages turned by the view's rotation (degrees clockwise).
@@ -184,7 +199,7 @@ impl<'a> DocPages<'a> {
     fn revision_of(&self, page: usize, request: &ThumbRequest, print: Option<PrintTone>) -> Revision {
         let generation = self.revisions.map_or((self.generation, 0), |r| r.of(page));
         let region = request.region.map(|r| [r.min.x.to_bits(), r.min.y.to_bits(), r.max.x.to_bits(), r.max.y.to_bits()]);
-        Revision::of(&(self.id, generation, request.side, region, self.rotation, print))
+        Revision::of(&(self.id, generation, request.side, region, self.rotation, print, self.printed))
     }
 
     /// The job making `page` at `request`; `print` is the print's colours for a print preview.

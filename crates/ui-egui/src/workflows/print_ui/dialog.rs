@@ -360,7 +360,18 @@ impl PdfCraftApp {
 
         let thumbs = Thumbnails::<PrintPage>::in_context(ctx, "print-preview", ThumbnailOptions::new().max_side(PREVIEW_MAX_SIDE as u32));
         // PLAN: assumed DocPages::new(&Session, DocId) -> DocPages (pdf-canvas-w10)
-        let pages = DocPages::new(&self.session, id);
+        let mut pages = DocPages::new(&self.session, id);
+        // The pictures show what Comments & Forms prints, not what the screen shows.
+        if let Some(doc) = self.session.get(id) {
+            let key = (id, doc.edit_generation(), self.print_draft.content);
+            if self.print_preview_source.as_ref().is_none_or(|(made_for, _)| *made_for != key) {
+                let source = pdfcraft_engine::print_raster::printed_source(doc, key.2).inspect_err(|e| log::warn!("print preview: {e}")).ok();
+                self.print_preview_source = Some((key, source));
+            }
+            if let Some((_, Some(source))) = &self.print_preview_source {
+                pages = pages.printing(source, key.2);
+            }
+        }
         let input = SheetInput {
             d: &self.print_draft,
             sizes: &sizes,

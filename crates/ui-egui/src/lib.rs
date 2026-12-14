@@ -722,6 +722,9 @@ pub struct PdfCraftApp {
     pub(crate) notices: craft::ui::notices::NoticeCenter,
     /// The changes to progress cards made since the last pass, which `notices::show` applies in order.
     pub(crate) progress_requests: Vec<notices::ProgressRequest>,
+    /// What the Print dialog's preview draws, and the document, edit generation and content choice
+    /// it was made for.
+    pub(crate) print_preview_source: Option<((DocId, u64, pdfcraft_engine::print::Content), Option<pdfcraft_engine::print_raster::PrintedSource>)>,
     /// The progress card of each background job that shows one.
     pub(crate) progress_cards: std::collections::HashMap<crate::notices::ProgressKey, craft::ui::runtime::toast::ToastId>,
     pub password_prompt: Option<PasswordPrompt>,

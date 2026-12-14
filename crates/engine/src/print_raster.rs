@@ -6,19 +6,26 @@
 //! print is no longer searchable text. With app-managed colour the pictures are converted into
 //! the printer's ICC profile ([`pdfcraft_print::colour`]).
 
+use std::sync::Arc;
+
 use pdfcraft_cos::{SaveOptions, write_incremental};
 use pdfcraft_create::ImageResolution;
 use pdfcraft_print::{Content, Raster};
-use pdfcraft_render::{PRINT_TAG, PageRenderer, RenderRequest};
+use pdfcraft_render::{PRINT_TAG, PageRenderer, RenderConfig, RenderRequest};
 
 use crate::export::encode_png;
 use crate::{Document, guard, print_layer_states};
 
-/// `doc`'s pages `pages` (0-based, each once, in the order given) as an image-only PDF, one
-/// page per entry, the size of the source page as displayed, drawing what `content` prints.
-/// Pages too large for the renderer at `raster.dpi` render at the largest resolution it allows.
-pub fn rasterize(doc: &Document, pages: &[usize], raster: &Raster, content: Content) -> Result<Vec<u8>, String> {
-    let dpi = raster.dpi.clamp(72.0, 600.0);
+/// A copy of a document holding only what a print draws, and how to render it as the print does.
+#[derive(Clone)]
+pub struct PrintedSource {
+    pub bytes: Arc<Vec<u8>>,
+    pub config: RenderConfig,
+}
+
+/// `doc` reduced to what `content` prints: the annotations and fields that print, layers as they
+/// print. The pictures of Print as image and of the Print dialog's preview are drawn from this.
+pub fn printed_source(doc: &Document, content: Content) -> Result<PrintedSource, String> {
     let src = doc.export_source();
     let mut config = src.config.clone();
     // The copy below holds only what prints, so the viewer's own comment hiding plays no part.
@@ -34,9 +41,19 @@ pub fn rasterize(doc: &Document, pages: &[usize], raster: &Raster, content: Cont
         Ok((write_incremental(&cos, &SaveOptions::default()).map_err(|e| e.to_string())?, layers))
     })??;
     if let Some(layers) = layers {
-        config.layers = std::sync::Arc::new(layers.iter().map(|l| (l.id.0 as i32, l.id.1 as i32, l.visible)).collect());
+        config.layers = Arc::new(layers.iter().map(|l| (l.id.0 as i32, l.id.1 as i32, l.visible)).collect());
     }
-    let mut renderer = PageRenderer::new(std::sync::Arc::new(printed), config);
+    Ok(PrintedSource { bytes: Arc::new(printed), config })
+}
+
+/// `doc`'s pages `pages` (0-based, each once, in the order given) as an image-only PDF, one
+/// page per entry, the size of the source page as displayed, drawing what `content` prints.
+/// Pages too large for the renderer at `raster.dpi` render at the largest resolution it allows.
+pub fn rasterize(doc: &Document, pages: &[usize], raster: &Raster, content: Content) -> Result<Vec<u8>, String> {
+    let dpi = raster.dpi.clamp(72.0, 600.0);
+    let src = doc.export_source();
+    let PrintedSource { bytes: printed, config } = printed_source(doc, content)?;
+    let mut renderer = PageRenderer::new(printed, config);
     let mut images: Vec<(String, Vec<u8>)> = Vec::with_capacity(pages.len());
     let mut used: Option<f64> = None;
     for &page in pages {

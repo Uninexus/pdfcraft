@@ -489,6 +489,7 @@ impl PdfCraftApp {
             last_edit_refusal: None,
             notices: craft::ui::notices::NoticeCenter::new(),
             progress_requests: Vec::new(),
+            print_preview_source: None,
             progress_cards: Default::default(),
             password_prompt: None,
             unlock_prompt: None,
