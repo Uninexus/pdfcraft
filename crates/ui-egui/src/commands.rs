@@ -366,6 +366,9 @@ impl PdfCraftApp {
                     self.active.and_then(|i| self.views.get(i)).is_some_and(|v| v.session.comments.primary().is_some())
                 }
                 "comment.paste" => self.comment_clipboard.is_some(),
+                // With nothing saved there is nothing to remove, and the command would do nothing.
+                "sign.fill.signature.remove" => self.signature.is_some(),
+                "sign.fill.initials.remove" => self.initials.is_some(),
                 "form.field.duplicate" | "form.field.copies" => self.selected_field().is_some(),
                 "view.previous_view" => self.active.and_then(|i| self.views.get(i)).is_some_and(|v| !v.back.is_empty()),
                 "view.next_view" => self.active.and_then(|i| self.views.get(i)).is_some_and(|v| !v.forward.is_empty()),
@@ -425,6 +428,11 @@ impl PdfCraftApp {
 
     /// Why the command can't run right now, for the user.
     fn disabled_reason(&self, spec: &CommandSpec) -> String {
+        match spec.id {
+            "sign.fill.signature.remove" if self.signature.is_none() => return tl!("No signature is saved").to_string(),
+            "sign.fill.initials.remove" if self.initials.is_none() => return tl!("No initials are saved").to_string(),
+            _ => {}
+        }
         if let Some(op) = pdfcraft_engine::ArrangeOp::from_command(spec.id)
             && self.active.is_some()
             && self.command_enabled_by_document(spec)

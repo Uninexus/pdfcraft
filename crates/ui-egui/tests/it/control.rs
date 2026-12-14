@@ -1430,6 +1430,27 @@ fn saved_signature_can_be_changed_through_the_control_channel() {
     assert_eq!(h.state().initials, None);
 }
 
+/// Removing a saved signature or initials is off while none is saved, instead of doing nothing.
+#[test]
+fn removing_a_saved_signature_is_off_until_one_is_saved() {
+    let (mut h, c) = harness();
+    let enabled = |h: &mut Harness<'static, PdfCraftApp>, id: &str| {
+        let list = ok(h, &c, "ui.commands", json!({}));
+        list["commands"].as_array().unwrap().iter().find(|x| x["id"] == id).unwrap()["enabled"].as_bool().unwrap()
+    };
+    for id in ["sign.fill.signature.remove", "sign.fill.initials.remove"] {
+        assert!(!enabled(&mut h, id), "{id} with nothing saved");
+    }
+    h.state_mut().signature = Some(craft::review::SavedSignature::Typed("Ada Lovelace".into()));
+    h.run_steps(2);
+    assert!(enabled(&mut h, "sign.fill.signature.remove"));
+    assert!(!enabled(&mut h, "sign.fill.initials.remove"), "initials are saved separately");
+    // Running it anyway says why, rather than nothing.
+    h.state_mut().execute(&egui::Context::default(), "sign.fill.initials.remove");
+    h.run_steps(2);
+    assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["notice"], "No initials are saved");
+}
+
 #[test]
 fn drawing_a_comment_by_drag_and_its_context_menu() {
     let (mut h, c) = harness();
