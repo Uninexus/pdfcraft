@@ -14,7 +14,9 @@
 //! - Percentages ("12.5%", "12 %"): the fraction (0.125) with a percent format.
 //! - Dates: ISO `yyyy-mm-dd`, or a date written with an English month name in Excel's own
 //!   spelling ("14 Oct 2026", "October 14, 2026", "14-Oct-2026") - a real date with the format
-//!   that shows it the same way. Numeric dates such as `03/04/2026` (March or April?) stay text.
+//!   that shows it the same way. A numeric date such as `03/04/2026` is month/day/year in US
+//!   English and in a document that names no language ([`Separators::UnitedStates`]), and stays
+//!   text otherwise (March or April?).
 
 /// What a cell holds.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +48,9 @@ pub enum Separators {
     /// `1,234.5`: English, Chinese, Japanese, Korean, Hebrew, Spanish in the Americas north of the
     /// equator, ...
     DecimalPoint,
+    /// US conventions, also taken for a document that names no language: `1,234.5`, and numeric
+    /// dates month first.
+    UnitedStates,
     /// `1.234,5`: German, French, Spanish, Italian, Portuguese, Dutch, Russian, Polish, ...
     DecimalComma,
 }
@@ -92,6 +97,11 @@ pub fn classify_in(text: &str, separators: Separators) -> Value {
     if let Some(v) = date(t) {
         return v;
     }
+    if separators == Separators::UnitedStates
+        && let Some(v) = us_date(t)
+    {
+        return v;
+    }
     amount(t, separators).unwrap_or(Value::Text)
 }
 
@@ -104,7 +114,7 @@ fn bare_number(s: &str, separators: Separators) -> Option<(f64, usize, bool)> {
     }
     let (point, group) = match separators {
         Separators::DecimalComma => (',', '.'),
-        Separators::DecimalPoint | Separators::Unknown => ('.', ','),
+        Separators::DecimalPoint | Separators::UnitedStates | Separators::Unknown => ('.', ','),
     };
     if separators == Separators::Unknown && two_ways(s) {
         return None;
@@ -300,6 +310,18 @@ fn serial(y: i64, m: u32, d: u32) -> Option<f64> {
     Some((days + 25_569) as f64)
 }
 
+/// A month/day/year date with a four-digit year ("3/4/2026", "03/04/2026"), shown as written.
+fn us_date(t: &str) -> Option<Value> {
+    let [m, d, y] = t.split('/').collect::<Vec<_>>()[..] else { return None };
+    let digits = |s: &str, most: usize| !s.is_empty() && s.len() <= most && s.bytes().all(|b| b.is_ascii_digit());
+    if !(digits(m, 2) && digits(d, 2) && digits(y, 4) && y.len() == 4) {
+        return None;
+    }
+    let part = |s: &str, two: &str, one: &str| if s.len() == 2 { two.to_string() } else { one.to_string() };
+    let serial = serial(y.parse().ok()?, m.parse().ok()?, d.parse().ok()?)?;
+    Some(Value::Date { serial, format: format!("{}/{}/yyyy", part(m, "mm", "m"), part(d, "dd", "d")) })
+}
+
 fn date(t: &str) -> Option<Value> {
     let made = |y: i64, m: u32, d: u32, format: String| serial(y, m, d).map(|serial| Value::Date { serial, format });
     // ISO: yyyy-mm-dd.
@@ -352,6 +374,19 @@ mod tests {
             Value::Date { serial, format } => (serial, format),
             other => panic!("{t:?} is {other:?}"),
         }
+    }
+
+    #[test]
+    fn us_conventions_read_thousands_and_month_first_dates() {
+        let us = |t: &str| classify_in(t, Separators::UnitedStates);
+        assert_eq!(us("1,234"), Value::Number { value: 1234.0, format: "#,##0".into() });
+        let Value::Date { serial, format } = us("03/04/2026") else { panic!("03/04/2026 is a date") };
+        assert_eq!(format, "mm/dd/yyyy");
+        assert_eq!(classify("2026-03-04"), Value::Date { serial, format: "yyyy-mm-dd".into() });
+        for t in ["13/04/2026", "2/30/2026", "03/04/26", "1/2", "00123"] {
+            assert_eq!(us(t), Value::Text, "{t}");
+        }
+        assert_eq!(classify("03/04/2026"), Value::Text);
     }
 
     #[test]

@@ -56,7 +56,10 @@ impl Automation {
         let doc = self.doc_to_copy(a)?;
         let words = found.as_ref().map(|pages| pages.iter().map(|p| p.words.len()).sum::<usize>());
         let export = match &found {
-            Some(found) => doc.export_office_with_ocr(format, found).map_err(failed)?,
+            Some(found) => match format {
+                pdfcraft_engine::compare::OfficeFormat::Xlsx => doc.export_xlsx_with_ocr(sheets, None, found).map_err(failed)?,
+                _ => doc.export_office_with_ocr(format, found).map_err(failed)?,
+            },
             None => match format {
                 pdfcraft_engine::compare::OfficeFormat::Xlsx => doc.export_xlsx_checked(sheets, None),
                 _ => doc.export_office_checked(format),

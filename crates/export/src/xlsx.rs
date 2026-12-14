@@ -120,7 +120,13 @@ pub fn xlsx(pages: &[Page], title: &str, layout: XlsxSheets) -> Vec<u8> {
 /// [`xlsx`] for a document in `language` (a BCP 47 tag, the PDF's `/Lang`), which says whether
 /// `1.234` is a thousand and more or just over one ([`cells::Separators::for_language`]).
 pub fn xlsx_with_language(pages: &[Page], title: &str, layout: XlsxSheets, language: Option<&str>) -> Vec<u8> {
-    xlsx_bounded(pages, title, layout, cells::Separators::for_language(language), XLSX_MAX_ROWS, XLSX_MAX_COLS)
+    // US English, or no language at all, reads as the US writes numbers and dates.
+    let separators = match language.map(str::trim) {
+        None | Some("") => cells::Separators::UnitedStates,
+        Some(tag) if tag.eq_ignore_ascii_case("en-US") => cells::Separators::UnitedStates,
+        Some(tag) => cells::Separators::for_language(Some(tag)),
+    };
+    xlsx_bounded(pages, title, layout, separators, XLSX_MAX_ROWS, XLSX_MAX_COLS)
 }
 
 /// [`xlsx_with_language`] within `max_rows` and `max_cols` (Excel's own limits; smaller ones in

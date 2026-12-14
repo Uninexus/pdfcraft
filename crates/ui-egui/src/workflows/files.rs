@@ -1071,7 +1071,7 @@ impl PdfCraftApp {
                 }
                 None => {
                     #[cfg(not(target_arch = "wasm32"))]
-                    app.export_scan(ctx, id, crate::ocr_ui::ScanExport { format, path });
+                    app.export_scan(ctx, id, crate::ocr_ui::ScanExport { format, path, workbook: None });
                     #[cfg(target_arch = "wasm32")]
                     let _ = ctx;
                 }

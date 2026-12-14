@@ -1268,14 +1268,20 @@ impl crate::Document {
     /// [`Session::scan_ocr_job`](crate::Session::scan_ocr_job) read) added first, so they are
     /// exported too. They are added to a copy: the document does not change.
     pub fn export_office_with_ocr(&self, format: OfficeFormat, found: &[crate::ocr::OcrPage]) -> Result<OfficeExport, String> {
-        let mut cos = self.editor.as_ref().ok_or("this document can't be read for export")?.cos.clone();
-        for page in found.iter().filter(|p| !p.words.is_empty()) {
-            crate::ocr::layer::add_text(&mut cos, page.page, &page.words).map_err(|e| e.to_string())?;
-        }
+        let cos = self.with_words(found)?;
         let images = !matches!(format, OfficeFormat::Xlsx | OfficeFormat::Markdown | OfficeFormat::Xml);
         let mut work = pdfcraft_cos::ImageBudget::new(&cos);
         let (pages, truncated_pages) = self.export_pages_from(&cos, images, MAX_EXPORT_IMAGE_BYTES, &mut work, None);
         Ok(self.office_file(format, pages, truncated_pages))
+    }
+
+    /// A copy of the document's objects with the words `found` added to their pages.
+    fn with_words(&self, found: &[crate::ocr::OcrPage]) -> Result<pdfcraft_cos::Document, String> {
+        let mut cos = self.editor.as_ref().ok_or("this document can't be read for export")?.cos.clone();
+        for page in found.iter().filter(|p| !p.words.is_empty()) {
+            crate::ocr::layer::add_text(&mut cos, page.page, &page.words).map_err(|e| e.to_string())?;
+        }
+        Ok(cos)
     }
 
     /// `pages` written in `format`.
@@ -1301,6 +1307,17 @@ impl crate::Document {
             OfficeFormat::Xml => pdfcraft_export::xml(&pages, &title, language.as_deref()).into_bytes(),
         };
         OfficeExport { bytes, truncated_pages }
+    }
+
+    /// [`Self::export_xlsx_checked`] with the words `found` on scanned pages added to a copy
+    /// first, so they are exported too.
+    pub fn export_xlsx_with_ocr(&self, sheets: XlsxSheets, pages: Option<&[usize]>, found: &[crate::ocr::OcrPage]) -> Result<OfficeExport, String> {
+        let cos = self.with_words(found)?;
+        let mut work = pdfcraft_cos::ImageBudget::new(&cos);
+        let (read, truncated_pages) = self.export_pages_from(&cos, false, 0, &mut work, pages);
+        let title = self.info.title.clone().unwrap_or_else(|| self.name.trim_end_matches(".pdf").to_string());
+        let language = self.initial_view().language;
+        Ok(OfficeExport { bytes: pdfcraft_export::xlsx_with_language(&read, &title, sheets, language.as_deref()), truncated_pages })
     }
 
     /// Export a PDF ▸ Excel with the sheets chosen: the whole document on one sheet, or a sheet

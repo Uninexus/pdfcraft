@@ -74,7 +74,14 @@ pub struct ExportDraft {
 
 impl Default for ExportDraft {
     fn default() -> Self {
-        Self { dpi: 150.0, range: PageRange::default(), format: ImageFormat::Png, quality: DEFAULT_QUALITY, min_side: 0, sheets: XlsxSheets::default() }
+        Self {
+            dpi: 150.0,
+            range: PageRange::default(),
+            format: ImageFormat::Png,
+            quality: DEFAULT_QUALITY,
+            min_side: 0,
+            sheets: XlsxSheets::default(),
+        }
     }
 }
 
@@ -442,7 +449,22 @@ impl PdfCraftApp {
             let stem = doc.name.trim_end_matches(".pdf").trim_end_matches(".PDF").to_string();
             let pages = self.export_draft.range.pages(doc.info.pages.len(), self.views[view].current(), &[]);
             let folder = super::files::document_folder(doc.path.as_deref());
-            let bytes = doc.export_xlsx(self.export_draft.sheets, Some(&pages));
+            let sheets = self.export_draft.sheets;
+            // Scanned pages have no text until it is recognized, which waits for the file's name.
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.ocr_draft.export_scans && self.session.scan_ocr_job_for(id, &pages, self.ocr_draft.settings()).is_some() {
+                let mut request = PickRequest::save("export.office").title(tl!("Export")).filter("XLSX", &["xlsx"]).file_name(format!("{stem}.xlsx"));
+                if let Some(folder) = folder {
+                    request = request.default_directory(folder);
+                }
+                self.pick_file(request, None, move |app, ctx, picked| {
+                    let Some(path) = picked.first_path() else { return };
+                    let format = pdfcraft_engine::compare::OfficeFormat::Xlsx;
+                    app.export_scan(ctx, id, crate::ocr_ui::ScanExport { format, path, workbook: Some((sheets, pages)) });
+                });
+                return;
+            }
+            let bytes = doc.export_xlsx(sheets, Some(&pages));
             self.save_export_file(&stem, "xlsx", folder, bytes);
             return;
         }
