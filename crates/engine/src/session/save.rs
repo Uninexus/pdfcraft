@@ -56,7 +56,10 @@ impl Session {
             return Err(EditError::Signed);
         }
         let editor = doc.editor.as_ref().ok_or_else(|| EditError::ReadOnly(doc.read_only_reason.clone().unwrap_or_default()))?;
-        let opts = SaveOptions { mod_date: self.now().map(pdfcraft_cos::pdf_date), ..SaveOptions::default() };
+        // A copy of a document with nothing to save was not modified, so it keeps its date: two
+        // such copies are then the same bytes whenever they are made.
+        let now = self.now().filter(|_| editor.cos.is_modified());
+        let opts = SaveOptions { mod_date: now.map(pdfcraft_cos::pdf_date), ..SaveOptions::default() };
         let mut cos = writable(&editor.cos)?;
         guard(|| {
             stamp_xmp(&mut cos, opts.mod_date.as_deref());
