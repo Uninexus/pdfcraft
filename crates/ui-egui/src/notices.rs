@@ -55,6 +55,31 @@ pub enum ProgressKey {
     Office,
 }
 
+/// The notice saying a form field refused an entry.
+pub(crate) struct FieldRefusal {
+    pub doc: pdfcraft_engine::DocId,
+    pub field: String,
+    /// The notice's title, by which its card is found when it is posted.
+    pub text: String,
+    pub card: Option<ToastId>,
+}
+
+/// `field` of `doc` accepted an entry: what was said about the ones it refused no longer applies.
+pub(crate) fn withdraw_refusals(app: &mut PdfCraftApp, doc: pdfcraft_engine::DocId, field: &str) {
+    let mut kept = Vec::new();
+    for refusal in std::mem::take(&mut app.field_refusals) {
+        if refusal.doc != doc || refusal.field != field {
+            kept.push(refusal);
+            continue;
+        }
+        match refusal.card {
+            Some(card) => app.withdrawn_notices.push(card),
+            None => app.posted_notices.retain(|n| *n != PostedNotice::new(refusal.text.clone())),
+        }
+    }
+    app.field_refusals = kept;
+}
+
 /// A background job's progress, shown on its card until the job is done.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProgressNotice {
@@ -158,8 +183,14 @@ pub(crate) fn post_queued(app: &mut PdfCraftApp, ctx: &egui::Context) {
         if posted.contains(&notice) {
             continue;
         }
-        app.notices.post(ctx, &notice, &[]);
+        let card = app.notices.post(ctx, &notice, &[]);
+        for refusal in app.field_refusals.iter_mut().filter(|r| r.card.is_none() && notice == PostedNotice::new(r.text.clone())) {
+            refusal.card = card;
+        }
         posted.push(notice);
+    }
+    for card in std::mem::take(&mut app.withdrawn_notices) {
+        app.notices.remove(ctx, card);
     }
     for request in std::mem::take(&mut app.progress_requests) {
         apply(app, ctx, request);

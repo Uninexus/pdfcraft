@@ -1489,6 +1489,27 @@ fn a_rejected_value_is_dropped_and_stops_the_save() {
 }
 
 #[test]
+fn an_accepted_entry_takes_down_the_field_s_refusal() {
+    let dir = scratch("refusal-cleared");
+    let (mut h, _files) = scripted_harness("order.pdf", validated_form(), "150", &dir.join("saved.pdf"));
+    let said = |h: &Harness<'static, PdfCraftApp>| crate::support::shown_notice(h).is_some_and(|t| t.contains("At most 100"));
+    let enter = |h: &mut Harness<'static, PdfCraftApp>, text: &str| {
+        click_field(h, "qty", 0);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.event(egui::Event::Text(text.into()));
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+    };
+    enter(&mut h, "500");
+    assert!(said(&h), "the refusal is shown");
+    enter(&mut h, "7");
+    assert_eq!(value(&h, "qty"), ["7"]);
+    assert!(!said(&h), "and taken down once the field accepts an entry");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_save_shortcut_pressed_while_typing_saves_only_the_document_it_was_pressed_in() {
     let dir = scratch("deferred-doc");
     let out = dir.join("saved.pdf");
