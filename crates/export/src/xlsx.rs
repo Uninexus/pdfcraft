@@ -504,7 +504,11 @@ mod tests {
             Data::DateTime(d) => assert_eq!(d.as_f64(), 46309.0),
             other => panic!("2026-10-14 should be a date: {other:?}"),
         }
-        assert_eq!(at(6), Data::String("03/04/2026".into()), "ambiguous: text");
+        // The fork reads a document that names no language as US English: month first.
+        match at(6) {
+            Data::DateTime(d) => assert_eq!(d.as_f64(), 46085.0, "March 4, 2026"),
+            other => panic!("03/04/2026 should be a date: {other:?}"),
+        }
         assert!(matches!(at(7), Data::DateTime(_)), "{:?}", at(7));
         assert_eq!(at(8), Data::Float(-1000.0));
         assert_eq!(at(9), Data::String("PO-4471".into()));
