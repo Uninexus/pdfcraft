@@ -168,6 +168,10 @@ pub struct Settings {
     pub pages: Vec<usize>,
     /// Paper (width, height) in points, portrait.
     pub paper: (f64, f64),
+    /// No paper was chosen (saving a PDF): the sheets take the pages' own sizes. One sheet per
+    /// page is that page's size, at 100%; the other layouts use the first printed page's size.
+    /// `paper` is then only what they would otherwise use.
+    pub own_paper: bool,
     pub orientation: Orientation,
     pub layout: Layout,
     pub content: Content,
@@ -225,6 +229,7 @@ impl Default for Settings {
         Settings {
             pages: Vec::new(),
             paper: PAPERS[0].1,
+            own_paper: false,
             orientation: Orientation::Auto,
             layout: Layout::default(),
             content: Content::default(),

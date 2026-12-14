@@ -483,7 +483,7 @@ impl Automation {
         if marks.is_some() && area.is_some() {
             return Err(bad("area prints part of a page, without printer marks: leave out one or the other"));
         }
-        let settings = print::Settings { pages, paper, orientation, layout, content, raster, crops: Vec::new(), area };
+        let settings = print::Settings { pages, paper, own_paper: false, orientation, layout, content, raster, crops: Vec::new(), area };
         // Include a summary of the comments (off by default): after the document's sheets.
         let summary_sort = match a.opt_str("comment_summary_sort")? {
             Some(s) => {

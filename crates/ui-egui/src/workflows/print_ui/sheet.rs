@@ -158,7 +158,8 @@ mod tests {
         let page = (340.16, 340.16);
         let draft = PrintDraft { handling: Handling::Poster, poster_scale: 200.0, overlap: 18.0, ..Default::default() };
         let mut settings = draft.settings(1, &[]).unwrap();
-        settings.paper = (1700.0, 7087.0);
+        // The roll is a chosen paper.
+        (settings.paper, settings.own_paper) = ((1700.0, 7087.0), false);
         let sheets = print::layout(&[page], &settings).unwrap();
         assert!(!sheets.is_empty());
         for sheet in &sheets {

@@ -217,8 +217,12 @@ fn layout_size(sizes: &[(f64, f64)], pages: &[usize], settings: &Settings, mode:
     let mut sheets = Vec::new();
     for &p in pages {
         let d = area.map_or(sizes[p], |a| (a[2] - a[0], a[3] - a[1]));
-        let size = oriented(settings.paper, settings.orientation, d.0 > d.1);
-        let fit = fit_scale(d, (size.0 - 2.0 * MARGIN, size.1 - 2.0 * MARGIN));
+        let paper = if settings.own_paper { d } else { settings.paper };
+        let size = oriented(paper, settings.orientation, d.0 > d.1);
+        // A sheet of the page's own size needs no margin and no scaling; one turned against the
+        // page still has to hold it.
+        let margin = if settings.own_paper { 0.0 } else { MARGIN };
+        let fit = fit_scale(d, (size.0 - 2.0 * margin, size.1 - 2.0 * margin));
         let s = match mode {
             SizeMode::Fit => fit,
             SizeMode::Actual => 1.0,
@@ -237,17 +241,25 @@ fn layout_size(sizes: &[(f64, f64)], pages: &[usize], settings: &Settings, mode:
     Ok(sheets)
 }
 
+/// The paper of the layouts that don't take each page's own (`layout_size` does that).
+fn shared_paper(sizes: &[(f64, f64)], pages: &[usize], settings: &Settings) -> (f64, f64) {
+    match pages.first().and_then(|&p| sizes.get(p)) {
+        Some(&d) if settings.own_paper && !matches!(settings.layout, Layout::Size(_)) => d,
+        _ => settings.paper,
+    }
+}
+
 /// Lay out the sheets for `settings` given each source page's display size.
 pub fn layout(sizes: &[(f64, f64)], settings: &Settings) -> Result<Vec<Sheet>, PrintError> {
     let pages: Vec<usize> = settings.pages.iter().copied().filter(|p| *p < sizes.len()).collect();
     if pages.is_empty() {
         return Err(PrintError::NoPages);
     }
-    let paper = settings.paper;
+    let area = selected_area(sizes, &pages, settings)?;
+    let paper = shared_paper(sizes, &pages, settings);
     if !(paper.0 >= 72.0 && paper.1 >= 72.0 && paper.0.is_finite() && paper.1.is_finite()) {
         return Err(PrintError::Invalid("invalid paper size".into()));
     }
-    let area = selected_area(sizes, &pages, settings)?;
     let mut sheets = Vec::new();
     match settings.layout {
         Layout::Size(mode) => sheets = layout_size(sizes, &pages, settings, mode, area)?,

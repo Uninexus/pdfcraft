@@ -873,6 +873,15 @@ mod tests {
     /// A paper box as the dialog might draw it.
     const PANE: Option<egui::Vec2> = Some(egui::vec2(296.0, 356.0));
 
+    /// Saving a PDF keeps the document's page sizes until a paper is chosen; a printer has paper.
+    #[test]
+    fn save_as_pdf_starts_on_the_document_s_page_sizes() {
+        let own = |d: &PrintDraft| d.settings(1, &[]).unwrap().own_paper;
+        assert!(own(&PrintDraft::default()));
+        assert!(!own(&PrintDraft { paper_overridden: true, ..Default::default() }));
+        assert!(!own(&PrintDraft { printer: Some("Office".into()), ..Default::default() }));
+    }
+
     #[test]
     fn current_page_preview_uses_positions_and_selection_guards() {
         for labels in [["i", "ii", "iii", "1", "2"], ["1", "1", "1", "1", "1"], ["1", "2", "3", "4", "5"]] {
