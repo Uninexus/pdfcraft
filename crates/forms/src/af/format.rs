@@ -620,6 +620,11 @@ fn mask_fits(mask: &str, text: &str) -> bool {
         })
 }
 
+/// A Canadian postal code, "A1A 1A1" or without the space. It is written in capitals.
+fn is_postal_code_mask(mask: &str) -> bool {
+    matches!(mask, "A9A 9A9" | "A9A9A9")
+}
+
 /// Fill a mask from the typed characters that fit its slots.
 fn apply_mask(mask: &str, text: &str) -> Option<String> {
     let mut src = text.chars().filter(|c| c.is_alphanumeric());
@@ -708,7 +713,10 @@ pub fn keystroke(f: &Format, field: &str, value: &str) -> Result<String, String>
             let m = special_mask(*n, value);
             apply_mask(m, value).filter(|s| mask_fits(m, s)).map(|_| value.trim().to_string()).ok_or_else(bad)
         }
-        Format::Mask(m) => apply_mask(m, value).map(|_| value.trim().to_string()).ok_or_else(bad),
+        Format::Mask(m) => {
+            let typed = value.trim();
+            apply_mask(m, value).map(|_| if is_postal_code_mask(m) { typed.to_uppercase() } else { typed.to_string() }).ok_or_else(bad)
+        }
     }
 }
 
