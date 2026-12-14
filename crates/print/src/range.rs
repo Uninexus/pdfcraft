@@ -53,6 +53,10 @@ fn page_of(tok: &str, count: usize, labels: &Labels) -> Result<usize, PrintError
     if let Some(i) = labels.get(t) {
         return Ok(i);
     }
+    // "10-end": the last page, unless a page is labelled "end".
+    if t.eq_ignore_ascii_case("end") {
+        return count.checked_sub(1).ok_or(PrintError::NoPages);
+    }
     let number = parenthesized(t).unwrap_or(t);
     // `usize::from_str` accepts a leading '+', which is not part of a page number.
     if !number.bytes().all(|b| b.is_ascii_digit()) {
@@ -201,6 +205,18 @@ mod tests {
         for r in ["+3", "+2-4", "2-+4"] {
             assert!(matches!(select_pages(5, Some(r), &[], Subset::All, false), Err(PrintError::NotAPage(_))), "accepted {r}");
         }
+    }
+
+    #[test]
+    fn end_names_the_last_page() {
+        let pick = |r| select_pages(10, Some(r), &[], Subset::All, false).unwrap();
+        assert_eq!(pick("1-3, 7, 10-end"), vec![0, 1, 2, 6, 9]);
+        assert_eq!(pick("8 - End"), vec![7, 8, 9]);
+        assert_eq!(pick("end-8"), vec![9, 8, 7]);
+        assert!(select_pages(0, Some("end"), &[], Subset::All, false).is_err());
+        // A page that is labelled "end" keeps the name.
+        let labels = vec!["end".to_string(), "b".to_string()];
+        assert_eq!(select_pages(2, Some("end"), &labels, Subset::All, false).unwrap(), vec![0]);
     }
 
     #[test]
