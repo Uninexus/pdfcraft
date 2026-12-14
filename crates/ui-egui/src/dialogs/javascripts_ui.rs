@@ -9,6 +9,8 @@
 
 use craft::behavior::{Selection, keyed};
 use craft::theme::variant::Tone;
+use craft::ui::buttons::Button;
+use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, Entry, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
 use craft::ui::dialog::Dialog;
 use craft::ui::display::{Shade, Text};
@@ -19,7 +21,9 @@ use craft::ui::pickers::Select;
 use craft::ui::sections::{DialogRole, FooterButton};
 use craft::ui::style::TypeRole;
 use craft::ui::text::TextField;
-use pdfcraft_engine::{DocId, Edit, JavaScriptEntry, JavaScriptInventory, JavaScriptKind};
+use pdfcraft_engine::{
+    DocId, Document, Edit, JavaScriptEntry, JavaScriptInventory, JavaScriptKind, MAX_JAVASCRIPT_FIND_LEN, MAX_JAVASCRIPT_REPLACEMENT_LEN,
+};
 
 use crate::PdfCraftApp;
 
@@ -79,8 +83,58 @@ pub(crate) struct Loaded {
     pub cut: Cut,
 }
 
+/// What a replace across every script would do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Found {
+    occurrences: usize,
+    scripts: usize,
+    /// Scripts not searched because their code cannot be read whole and exactly.
+    skipped: usize,
+}
+
+/// What a preview was worked out from: document, edit generation, find, replacement, match case.
+type PreviewKey = (DocId, u64, String, String, bool);
+
+/// Find and replace across every script of the document.
+#[derive(Default)]
+pub(crate) struct Replace {
+    /// The fields are shown.
+    pub(crate) open: bool,
+    pub(crate) find: String,
+    pub(crate) with: String,
+    /// The inverse of "Match case", which starts on, as `doc_javascript_replace` does.
+    pub(crate) any_case: bool,
+    preview: Option<(PreviewKey, Result<Found, String>)>,
+    /// The button was pressed this frame.
+    requested: bool,
+}
+
+impl Replace {
+    fn found(&self) -> Option<&Found> {
+        self.preview.as_ref().and_then(|(_, r)| r.as_ref().ok())
+    }
+
+    /// Bring the preview up to date; the scripts are walked only when something changed.
+    fn refresh(&mut self, doc: DocId, document: &Document) {
+        if !self.open || self.find.is_empty() {
+            self.preview = None;
+            return;
+        }
+        let key = (doc, document.edit_generation(), self.find.clone(), self.with.clone(), !self.any_case);
+        if self.preview.as_ref().is_some_and(|(k, _)| *k == key) {
+            return;
+        }
+        let result = document
+            .preview_javascript_replace(&self.find, &self.with, !self.any_case)
+            .map(|r| Found { occurrences: r.occurrences, scripts: r.changed.len(), skipped: r.skipped_unreadable })
+            .map_err(|e| e.to_string());
+        self.preview = Some((key, result));
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Draft {
+    pub(crate) replace: Replace,
     pub(crate) filter: String,
     pub(crate) kind: Option<JavaScriptKind>,
     inventory: JavaScriptInventory,
@@ -262,6 +316,12 @@ impl Draft {
         self.refresh_visible();
     }
 
+    /// Replace all can run: something would change, the document allows it, and no typing in the
+    /// editor would be written over.
+    pub(crate) fn can_replace(&self, locked: bool) -> bool {
+        !locked && !self.dirty() && self.replace.found().is_some_and(|f| f.occurrences > 0)
+    }
+
     /// Fill the editor from entry `i` of the listing.
     pub(crate) fn select(&mut self, i: usize) {
         let Some(e) = self.inventory.entries.get(i) else { return };
@@ -401,6 +461,15 @@ impl Draft {
             "confirm_delete": self.confirm_delete,
             "confirm_discard": self.leaving.is_some(),
             "notice": self.notice,
+            "replace": {
+                "open": self.replace.open,
+                "find": self.replace.find,
+                "with": self.replace.with,
+                "match_case": !self.replace.any_case,
+                "occurrences": self.replace.found().map(|f| f.occurrences),
+                "scripts": self.replace.found().map(|f| f.scripts),
+                "can_replace": open && self.can_replace(locked),
+            },
             "entries": self.visible.iter().take(100).filter_map(|i| self.inventory.entries.get(*i)).map(|e| json!({
                 "id": e.id, "kind": e.kind.id(), "trigger": short(&e.trigger), "location": location(e), "first_line": first_line(e.code.as_deref()),
                 "truncated": e.truncated, "has_code": e.code.is_some(),
@@ -434,6 +503,9 @@ pub(crate) fn sync(app: &mut PdfCraftApp) {
     if app.javascripts_draft.listed != Some((id, generation)) {
         relist(app, id, false, false);
     }
+    if let Some(doc) = app.session.get(id) {
+        app.javascripts_draft.replace.refresh(id, doc);
+    }
 }
 
 /// Opens the window on the active document with nothing selected.
@@ -457,6 +529,28 @@ pub(crate) fn apply(app: &mut PdfCraftApp, ctx: &egui::Context) -> bool {
     let code = app.javascripts_draft.text.clone();
     let done = app.apply_edit(ctx, Edit::SetJavaScript { id: l.id.clone(), expect: l.fingerprint.clone(), code });
     finish(app, id, done, tl!("Applied. Undo in the Edit menu takes it back."));
+    done
+}
+
+/// Replace the find text in every script, as one undoable edit. Nothing is run.
+pub(crate) fn replace_all(app: &mut PdfCraftApp, ctx: &egui::Context) -> bool {
+    sync(app);
+    let Some((_, id)) = app.active_ids() else { return false };
+    let locked = app.session.get(id).is_none_or(|d| locked(d).is_some());
+    if !app.javascripts_draft.can_replace(locked) {
+        return false;
+    }
+    let r = &app.javascripts_draft.replace;
+    let edit = Edit::ReplaceInJavaScripts { find: r.find.clone(), replace: r.with.clone(), match_case: !r.any_case };
+    let message = r.found().map(|f| {
+        crate::i18n::fmt(
+            tl!("Replaced. Occurrences: {n}. Scripts changed: {scripts}. Undo in the Edit menu takes it back."),
+            &[("n", &f.occurrences.to_string()), ("scripts", &f.scripts.to_string())],
+        )
+    });
+    let done = app.apply_edit(ctx, edit);
+    finish(app, id, done, &message.unwrap_or_default());
+    sync(app);
     done
 }
 
@@ -535,7 +629,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let mut open = true;
     let mut pick = None;
     let shown = Dialog::new(tl!("JavaScripts")).opened(Bind::bound(&mut open)).escape_keeps_typing(true).buttons(buttons).show(ui, |ui, _cx| {
-        pick = body(ui, &mut d, lock);
+        pick = body(ui, &mut d, lock, app.session.get(id).map(|doc| (id, doc)));
     });
     let picked = shown.output.picked.and_then(|at| actions.get(at)).map(|(a, _)| *a);
     if let Some(i) = pick {
@@ -549,8 +643,12 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             }
         }
     }
+    let replace = std::mem::take(&mut d.replace.requested);
     app.javascripts_draft = d;
     let ctx = ui.ctx().clone();
+    if replace {
+        replace_all(app, &ctx);
+    }
     match picked {
         Some(Action::Apply) => {
             apply(app, &ctx);
@@ -584,7 +682,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 }
 
 /// The window's content. Returns the list row the user picked, if any (an index of the listing).
-fn body(ui: &mut egui::Ui, d: &mut Draft, lock: Option<Locked>) -> Option<usize> {
+fn body(ui: &mut egui::Ui, d: &mut Draft, lock: Option<Locked>, doc: Option<(DocId, &Document)>) -> Option<usize> {
     let read_only = lock.is_some();
     Text::new(tl!("Every script in this document, in one list. Nothing here runs a script.")).shade(Shade::Muted).show(ui);
     match lock {
@@ -644,6 +742,10 @@ fn body(ui: &mut egui::Ui, d: &mut Draft, lock: Option<Locked>) -> Option<usize>
     }
     if d.inventory.names_left_out > 0 {
         Text::new(names_left_out_note()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+    }
+
+    if d.total() > 0 && !read_only {
+        replace_fields(ui, d, doc);
     }
 
     let mut picked = None;
@@ -711,6 +813,47 @@ fn body(ui: &mut egui::Ui, d: &mut Draft, lock: Option<Locked>) -> Option<usize>
         Notice::new(Tone::Warn, tl!("Delete this script? Undo brings it back.").to_string()).layout(NoticeLayout::Inline).id_salt(3usize).show(ui);
     }
     picked
+}
+
+/// "Replace in all scripts": the fields, what they would change and the button.
+fn replace_fields(ui: &mut egui::Ui, d: &mut Draft, doc: Option<(DocId, &Document)>) {
+    Checkbox::new(Bind::bound(&mut d.replace.open)).label(tl!("Replace in all scripts").to_owned()).show(ui);
+    if !d.replace.open {
+        return;
+    }
+    let mut match_case = !d.replace.any_case;
+    Row::new().show(ui, |ui, _| {
+        TextField::new(tl!("Find"), Bind::bound(&mut d.replace.find)).limit(MAX_JAVASCRIPT_FIND_LEN).show(ui);
+        TextField::new(tl!("Replace with"), Bind::bound(&mut d.replace.with)).limit(MAX_JAVASCRIPT_REPLACEMENT_LEN).show(ui);
+        Checkbox::new(Bind::bound(&mut match_case)).label(tl!("Match case").to_owned()).show(ui);
+    });
+    d.replace.any_case = !match_case;
+    if let Some((id, document)) = doc {
+        d.replace.refresh(id, document);
+    }
+    let line = match d.replace.preview.as_ref().map(|(_, r)| r) {
+        None => None,
+        Some(Err(e)) => Some(e.clone()),
+        Some(Ok(f)) => Some(crate::i18n::fmt(
+            tl!("Occurrences: {n}. Scripts that would change: {scripts}."),
+            &[("n", &f.occurrences.to_string()), ("scripts", &f.scripts.to_string())],
+        )),
+    };
+    if let Some(line) = line {
+        Text::new(line).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+    }
+    if let Some(skipped) = d.replace.found().map(|f| f.skipped).filter(|n| *n > 0) {
+        Text::new(crate::i18n::fmt(tl!("Scripts not searched because their code can't be read exactly: {n}."), &[("n", &skipped.to_string())]))
+            .role(TypeRole::Caption)
+            .shade(Shade::Muted)
+            .show(ui);
+    }
+    if d.dirty() {
+        Text::new(tl!("Apply or discard your changes to this script before replacing.")).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+    }
+    if Button::new(tl!("Replace all")).enabled(d.can_replace(false)).show(ui).clicked() {
+        d.replace.requested = true;
+    }
 }
 
 #[cfg(test)]

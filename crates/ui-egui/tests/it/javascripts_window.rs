@@ -439,3 +439,54 @@ fn names_from_the_file_are_cut_everywhere_they_are_shown() {
     ok(&mut h, &c, "ui.set", json!({"key":"javascripts-filter","value":"x".repeat(1000)}));
     assert_eq!(state(&mut h, &c)["filter"].as_str().unwrap().chars().count(), 200);
 }
+
+#[test]
+fn replace_all_changes_every_script_as_one_undo_step_and_runs_nothing() {
+    let _scripts = crate::scripts();
+    let (mut h, c) = harness(fixture(None));
+    open_window(&mut h, &c);
+    let original = bytes(&h);
+    h.get_by_role_and_label(Role::CheckBox, "Replace in all scripts").click();
+    h.run_steps(3);
+    assert!(button_disabled(&h, "Replace all"), "nothing to find yet");
+    ok(&mut h, &c, "ui.set", json!({"key":"javascripts-find","value":"('"}));
+    ok(&mut h, &c, "ui.set", json!({"key":"javascripts-replace-with","value":"(\""}));
+    let s = state(&mut h, &c);
+    assert_eq!((s["replace"]["occurrences"].as_u64(), s["replace"]["scripts"].as_u64()), (Some(1), Some(1)), "{s}");
+    // Both cases of "VAR" are found only with Match case off.
+    ok(&mut h, &c, "ui.set", json!({"key":"javascripts-find","value":"VAR"}));
+    ok(&mut h, &c, "ui.set", json!({"key":"javascripts-replace-with","value":"let"}));
+    assert_eq!(state(&mut h, &c)["replace"]["can_replace"], false, "case is matched at first");
+    ok(&mut h, &c, "ui.set", json!({"key":"javascripts-match-case","value":"false"}));
+    assert_eq!(state(&mut h, &c)["replace"]["can_replace"], true);
+    assert_eq!(bytes(&h), original, "a preview changes nothing");
+    press(&mut h, "Replace all");
+    let app = h.state();
+    let entries = app.session.get(app.active_ids().unwrap().1).unwrap().list_javascripts().entries;
+    assert!(entries.iter().any(|e| e.code.as_deref() == Some("let lib = 1;")), "the document script was rewritten");
+    assert!(app.session.get(app.active_ids().unwrap().1).unwrap().can_undo().is_some());
+    let s = state(&mut h, &c);
+    assert!(s["notice"].as_str().unwrap().starts_with("Replaced"), "{s}");
+    assert_eq!(s["replace"]["can_replace"], false, "nothing is left to replace");
+    nothing_ran(&h);
+    h.undo();
+    h.run_steps(3);
+    assert_eq!(bytes(&h), original, "one undo restores the exact bytes");
+}
+
+#[test]
+fn replace_all_waits_while_the_editor_holds_unsaved_typing_and_is_not_offered_on_a_locked_document() {
+    let _scripts = crate::scripts();
+    let (mut h, c) = harness(fixture(None));
+    open_window(&mut h, &c);
+    select(&mut h, &c, "Mouse Up");
+    type_into_editor(&mut h, "CHANGED");
+    ok(&mut h, &c, "ui.set", json!({"key":"javascripts-find","value":"var"}));
+    let s = state(&mut h, &c);
+    assert_eq!(s["replace"]["can_replace"], false, "the typing would be lost: {s}");
+    assert!(button_disabled(&h, "Replace all"));
+
+    let (mut h, c) = harness(locked(fixture(None)));
+    open_window(&mut h, &c);
+    assert!(h.query_by_role_and_label(Role::CheckBox, "Replace in all scripts").is_none());
+}

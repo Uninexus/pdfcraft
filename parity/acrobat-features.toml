@@ -5598,6 +5598,8 @@ evidence = [
     "crates/automation/tests/it/edit_all_javascripts.rs::replace_skips_scripts_it_cannot_read_whole_and_counts_them",
     "crates/automation/tests/it/edit_all_javascripts.rs::replace_refuses_a_document_with_more_scripts_than_a_listing_reads",
     "crates/engine/src/edit_all_javascripts_tests.rs::replace_in_scripts_is_one_undoable_step_needing_modify_permission",
+    "crates/ui-egui/tests/it/javascripts_window.rs::replace_all_changes_every_script_as_one_undo_step_and_runs_nothing",
+    "crates/ui-egui/tests/it/javascripts_window.rs::replace_all_waits_while_the_editor_holds_unsaved_typing_and_is_not_offered_on_a_locked_document",
     "crates/forms/src/js_replace.rs::matches_do_not_overlap_and_fold_only_ascii",
     "crates/forms/src/js_replace.rs::a_length_that_overflows_is_none",
     "crates/automation/tests/it/edit_all_javascripts.rs::replace_leaves_scripts_in_other_encodings_alone_and_rewrites_a_utf8_stream_as_a_string",

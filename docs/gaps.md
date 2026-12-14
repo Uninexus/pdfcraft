@@ -505,8 +505,9 @@ update the numbers.
   lists every script of a document (named, open action, document, field, link, annotation,
   page and bookmark actions) with filters, and edits or deletes one by id, undoably and without
   running it (`doc_javascripts` and `doc_javascript_edit` do the same headlessly); code over
-  64 KiB is shown cut and can only be deleted. XFA scripts are not listed, and there is no
-  syntax colouring, window for search and replace across scripts (`doc_javascript_replace` does it headlessly) or single combined editor.
+  64 KiB is shown cut and can only be deleted. The window also finds and replaces text across
+  every script as one undoable step (`doc_javascript_replace` headlessly). XFA scripts are not
+  listed, and there is no syntax colouring or single combined editor.
 - **Evidence:** `form.edit-all-javascripts` partial, `form.js-host` partial, `form.document-actions`, `form.submit-form`,
   `edit.action-javascript`, `form.js-debugger`, `form.xfa-flatten` planned; `form.auto-complete` partial; XFA layout, FormCalc
   and data partial.
