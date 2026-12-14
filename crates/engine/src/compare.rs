@@ -1031,10 +1031,14 @@ impl Session {
     }
 }
 
-/// Export a PDF ▸ Word, PowerPoint, HTML or RTF.
+/// How an Excel export lays the document out on sheets.
+pub use pdfcraft_export::XlsxSheets;
+
+/// Export a PDF ▸ Word, Excel, PowerPoint, HTML or RTF.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OfficeFormat {
     Docx,
+    Xlsx,
     Pptx,
     Html,
     /// CSS-free HTML that preserves text and inline images but drops colours and layout styling.
@@ -1049,6 +1053,7 @@ impl OfficeFormat {
     pub fn extension(self) -> &'static str {
         match self {
             OfficeFormat::Docx => "docx",
+            OfficeFormat::Xlsx => "xlsx",
             OfficeFormat::Pptx => "pptx",
             OfficeFormat::Html => "html",
             OfficeFormat::HtmlSimple => "html",
@@ -1061,6 +1066,7 @@ impl OfficeFormat {
     pub fn from_extension(ext: &str) -> Option<OfficeFormat> {
         match ext.to_ascii_lowercase().as_str() {
             "docx" => Some(OfficeFormat::Docx),
+            "xlsx" => Some(OfficeFormat::Xlsx),
             "pptx" => Some(OfficeFormat::Pptx),
             "html" | "htm" => Some(OfficeFormat::Html),
             "rtf" => Some(OfficeFormat::Rtf),
@@ -1071,7 +1077,8 @@ impl OfficeFormat {
     }
 }
 
-/// A Word, PowerPoint, HTML, RTF or Markdown export ([`crate::Document::export_office_checked`]).
+/// A Word, Excel, PowerPoint, HTML, RTF or Markdown export ([`crate::Document::export_office_checked`],
+/// [`crate::Document::export_xlsx_checked`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OfficeExport {
     /// The exported file.
@@ -1128,6 +1135,18 @@ impl crate::Document {
         self.export_pages_within(images, image_budget, &mut pdfcraft_cos::ImageBudget::new(&editor.cos))
     }
 
+    /// [`Self::export_pages_checked`] for the pages in `only` (0-based; all when `None`), in document
+    /// order: a page not chosen is not read at all. The truncated pages keep their document index.
+    pub(crate) fn export_selected_pages_checked(
+        &self,
+        images: bool,
+        image_budget: usize,
+        only: Option<&[usize]>,
+    ) -> (Vec<pdfcraft_export::Page>, Vec<usize>) {
+        let Some(editor) = self.editor.as_ref() else { return (Vec::new(), Vec::new()) };
+        self.export_selected_pages_within(images, image_budget, &mut pdfcraft_cos::ImageBudget::new(&editor.cos), only)
+    }
+
     /// [`Self::export_pages_checked`], its pictures decoded within `image_work`, which is shared
     /// by the whole export: a picture past it is left out like one past `image_budget`.
     pub(crate) fn export_pages_within(
@@ -1136,8 +1155,19 @@ impl crate::Document {
         image_budget: usize,
         image_work: &mut pdfcraft_cos::ImageBudget,
     ) -> (Vec<pdfcraft_export::Page>, Vec<usize>) {
+        self.export_selected_pages_within(images, image_budget, image_work, None)
+    }
+
+    /// [`Self::export_pages_within`] for the pages in `only` (see [`Self::export_selected_pages_checked`]).
+    pub(crate) fn export_selected_pages_within(
+        &self,
+        images: bool,
+        image_budget: usize,
+        image_work: &mut pdfcraft_cos::ImageBudget,
+        only: Option<&[usize]>,
+    ) -> (Vec<pdfcraft_export::Page>, Vec<usize>) {
         let Some(cos) = self.editor.as_ref().map(|e| &e.cos) else { return (Vec::new(), Vec::new()) };
-        self.export_pages_from(cos, images, image_budget, image_work)
+        self.export_pages_from(cos, images, image_budget, image_work, only)
     }
 
     /// [`Self::export_pages_within`] reading `cos`: the document's own objects, or a copy of them
@@ -1148,6 +1178,7 @@ impl crate::Document {
         images: bool,
         image_budget: usize,
         image_work: &mut pdfcraft_cos::ImageBudget,
+        only: Option<&[usize]>,
     ) -> (Vec<pdfcraft_export::Page>, Vec<usize>) {
         let mut truncated = Vec::new();
         // Each image object is encoded once and shared by every place that draws it.
@@ -1158,6 +1189,7 @@ impl crate::Document {
             .pages
             .iter()
             .enumerate()
+            .filter(|(i, _)| only.is_none_or(|keep| keep.contains(i)))
             .map(|(i, info)| {
                 // Export uses the visible page in points, y up. Raw PDF coordinates include
                 // CropBox offsets and precede /Rotate and /UserUnit.
@@ -1235,9 +1267,9 @@ impl crate::Document {
     /// [`Self::export_office`], and the pages whose text it had to leave out
     /// ([`OfficeExport::truncated_pages`]).
     pub fn export_office_checked(&self, format: OfficeFormat) -> OfficeExport {
-        // Markdown and XML leave pictures out.
+        // Excel, Markdown and XML leave pictures out.
         let (pages, truncated_pages) =
-            self.export_pages_checked(!matches!(format, OfficeFormat::Markdown | OfficeFormat::Xml), MAX_EXPORT_IMAGE_BYTES);
+            self.export_pages_checked(!matches!(format, OfficeFormat::Xlsx | OfficeFormat::Markdown | OfficeFormat::Xml), MAX_EXPORT_IMAGE_BYTES);
         self.office_file(format, pages, truncated_pages)
     }
 
@@ -1245,14 +1277,20 @@ impl crate::Document {
     /// [`Session::scan_ocr_job`](crate::Session::scan_ocr_job) read) added first, so they are
     /// exported too. They are added to a copy: the document does not change.
     pub fn export_office_with_ocr(&self, format: OfficeFormat, found: &[crate::ocr::OcrPage]) -> Result<OfficeExport, String> {
+        let cos = self.with_words(found)?;
+        let images = !matches!(format, OfficeFormat::Xlsx | OfficeFormat::Markdown | OfficeFormat::Xml);
+        let mut work = pdfcraft_cos::ImageBudget::new(&cos);
+        let (pages, truncated_pages) = self.export_pages_from(&cos, images, MAX_EXPORT_IMAGE_BYTES, &mut work, None);
+        Ok(self.office_file(format, pages, truncated_pages))
+    }
+
+    /// A copy of the document's objects with the words `found` added to their pages.
+    fn with_words(&self, found: &[crate::ocr::OcrPage]) -> Result<pdfcraft_cos::Document, String> {
         let mut cos = self.editor.as_ref().ok_or("this document can't be read for export")?.cos.clone();
         for page in found.iter().filter(|p| !p.words.is_empty()) {
             crate::ocr::layer::add_text(&mut cos, page.page, &crate::export::lines(&page.words)).map_err(|e| e.to_string())?;
         }
-        let images = !matches!(format, OfficeFormat::Markdown | OfficeFormat::Xml);
-        let mut work = pdfcraft_cos::ImageBudget::new(&cos);
-        let (pages, truncated_pages) = self.export_pages_from(&cos, images, MAX_EXPORT_IMAGE_BYTES, &mut work);
-        Ok(self.office_file(format, pages, truncated_pages))
+        Ok(cos)
     }
 
     /// Each page's tables, placed on the displayed page in points from the top left.
@@ -1305,10 +1343,12 @@ impl crate::Document {
     fn office_file(&self, format: OfficeFormat, mut pages: Vec<pdfcraft_export::Page>, mut truncated_pages: Vec<usize>) -> OfficeExport {
         self.mark_links(&mut pages);
         let title = self.info.title.clone().unwrap_or_else(|| self.name.trim_end_matches(".pdf").to_string());
-        // Word and HTML name the document's language (`/Lang`), so spelling is checked in it.
+        // Word and HTML name the document's language (`/Lang`), so spelling is checked in it;
+        // Excel reads its numbers by it (`1.234`: a thousand and more, or just over one).
         let language = self.initial_view().language;
         let bytes = match format {
             OfficeFormat::Docx => pdfcraft_export::docx_with_language(&pages, &title, language.as_deref()),
+            OfficeFormat::Xlsx => pdfcraft_export::xlsx_with_language(&pages, &title, XlsxSheets::default(), language.as_deref()),
             OfficeFormat::Pptx => pdfcraft_export::pptx(&pages, &title),
             OfficeFormat::Html => pdfcraft_export::html_with_language(&pages, &title, language.as_deref()).into_bytes(),
             OfficeFormat::HtmlSimple => pdfcraft_export::html_simple_with_language(&pages, &title, language.as_deref()).into_bytes(),
@@ -1323,6 +1363,35 @@ impl crate::Document {
             OfficeFormat::Xml => pdfcraft_export::xml(&pages, &title, language.as_deref()).into_bytes(),
         };
         OfficeExport { bytes, truncated_pages }
+    }
+
+    /// [`Self::export_xlsx_checked`] with the words `found` on scanned pages added to a copy
+    /// first, so they are exported too.
+    pub fn export_xlsx_with_ocr(&self, sheets: XlsxSheets, pages: Option<&[usize]>, found: &[crate::ocr::OcrPage]) -> Result<OfficeExport, String> {
+        let cos = self.with_words(found)?;
+        let mut work = pdfcraft_cos::ImageBudget::new(&cos);
+        let (read, truncated_pages) = self.export_pages_from(&cos, false, 0, &mut work, pages);
+        let title = self.info.title.clone().unwrap_or_else(|| self.name.trim_end_matches(".pdf").to_string());
+        let language = self.initial_view().language;
+        Ok(OfficeExport { bytes: pdfcraft_export::xlsx_with_language(&read, &title, sheets, language.as_deref()), truncated_pages })
+    }
+
+    /// Export a PDF ▸ Excel with the sheets chosen: the whole document on one sheet, or a sheet
+    /// per page; `pages` (0-based) limits it to some pages, in document order.
+    pub fn export_xlsx(&self, sheets: XlsxSheets, pages: Option<&[usize]>) -> Vec<u8> {
+        self.export_xlsx_checked(sheets, pages).bytes
+    }
+
+    /// [`Self::export_xlsx`], and the pages among those exported whose text it had to leave out
+    /// ([`OfficeExport::truncated_pages`]).
+    pub fn export_xlsx_checked(&self, sheets: XlsxSheets, pages: Option<&[usize]>) -> OfficeExport {
+        // Excel leaves pictures out, so none is prepared.
+        // Only the chosen pages are read.
+        let (all, truncated_pages) = self.export_selected_pages_checked(false, 0, pages);
+        let title = self.info.title.clone().unwrap_or_else(|| self.name.trim_end_matches(".pdf").to_string());
+        // Numbers are read in the document's language (`/Lang`).
+        let language = self.initial_view().language;
+        OfficeExport { bytes: pdfcraft_export::xlsx_with_language(&all, &title, sheets, language.as_deref()), truncated_pages }
     }
 }
 

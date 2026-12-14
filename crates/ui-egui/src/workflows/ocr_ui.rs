@@ -210,6 +210,8 @@ pub type WaitingFiles = (Vec<(String, Vec<u8>)>, OcrSettings);
 pub struct ScanExport {
     pub format: OfficeFormat,
     pub path: std::path::PathBuf,
+    /// Excel: the sheets asked for and the pages chosen.
+    pub workbook: Option<(pdfcraft_engine::compare::XlsxSheets, Vec<usize>)>,
 }
 
 /// What the words of a run are for when they are not for the document itself.
@@ -888,7 +890,12 @@ impl PdfCraftApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn write_export_without_text(&mut self, id: DocId, target: &ScanExport, why: &str) {
-        let Some(bytes) = self.session.get(id).map(|d| d.export_office(target.format)) else { return };
+        let Some(bytes) = self.session.get(id).map(|d| match &target.workbook {
+            Some((sheets, pages)) => d.export_xlsx(*sheets, Some(pages)),
+            None => d.export_office(target.format),
+        }) else {
+            return;
+        };
         if self.write_export(&target.path, &bytes) && !why.is_empty() {
             self.notify_fmt("Exported without recognizing the scanned pages: {why}", &[("why", why)]);
         }
@@ -923,7 +930,12 @@ impl PdfCraftApp {
         if let Some(why) = self.session.stale_reason(guard) {
             return self.notify_error(why);
         }
-        let Some(export) = self.session.get(doc).map(|d| d.export_office_with_ocr(target.format, &found)) else { return };
+        let Some(export) = self.session.get(doc).map(|d| match &target.workbook {
+            Some((sheets, pages)) => d.export_xlsx_with_ocr(*sheets, Some(pages), &found),
+            None => d.export_office_with_ocr(target.format, &found),
+        }) else {
+            return;
+        };
         match export {
             Ok(export) => {
                 self.write_export(&target.path, &export.bytes);
@@ -1877,7 +1889,7 @@ mod tests {
         let id = app.active_ids().unwrap().1;
         let path = std::env::temp_dir().join(format!("pdfcraft-export-scan-{}.md", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let target = ScanExport { format: OfficeFormat::Markdown, path: path.clone() };
+        let target = ScanExport { format: OfficeFormat::Markdown, path: path.clone(), workbook: None };
         let found = || Ok(vec![one_word_page(Some(90.0), Vec::new())]);
         let guard = app.session.ocr_guard(id).unwrap();
 

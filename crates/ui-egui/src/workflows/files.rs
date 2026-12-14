@@ -991,7 +991,7 @@ pub(crate) fn strip_pdf(name: &str) -> &str {
 }
 
 /// The folder holding the document at `path`, where a save picker starts the first time.
-fn document_folder(path: Option<&str>) -> Option<std::path::PathBuf> {
+pub(crate) fn document_folder(path: Option<&str>) -> Option<std::path::PathBuf> {
     path.and_then(|p| std::path::Path::new(p).parent()).map(std::path::Path::to_path_buf)
 }
 
@@ -1052,12 +1052,12 @@ impl PdfCraftApp {
         }
         let Some(doc) = self.session.get(id) else { return };
         let stem = doc.name.trim_end_matches(".pdf").trim_end_matches(".PDF").to_string();
-        let ext = format.extension();
         let folder = document_folder(doc.path.as_deref());
         // Scanned pages have no text until it is recognized, which waits for the file's name.
         let scanned =
             cfg!(not(target_arch = "wasm32")) && self.ocr_draft.export_scans && self.session.scan_ocr_job(id, self.ocr_draft.settings()).is_some();
         let bytes = (!scanned).then(|| doc.export_office(format));
+        let ext = format.extension();
         let mut request =
             PickRequest::save("export.office").title(tl!("Export")).filter(ext.to_uppercase(), &[ext]).file_name(format!("{stem}.{ext}"));
         if let Some(folder) = folder {
@@ -1071,10 +1071,27 @@ impl PdfCraftApp {
                 }
                 None => {
                     #[cfg(not(target_arch = "wasm32"))]
-                    app.export_scan(ctx, id, crate::ocr_ui::ScanExport { format, path });
+                    app.export_scan(ctx, id, crate::ocr_ui::ScanExport { format, path, workbook: None });
                     #[cfg(target_arch = "wasm32")]
                     let _ = ctx;
                 }
+            }
+        });
+    }
+
+    /// Ask where to save an exported file named after the document, starting in the document's
+    /// folder (`folder`), then write it; on the web the host downloads it.
+    pub(crate) fn save_export_file(&mut self, stem: &str, ext: &'static str, folder: Option<std::path::PathBuf>, bytes: Vec<u8>) {
+        let mut request =
+            PickRequest::save("export.office").title(tl!("Export")).filter(ext.to_uppercase(), &[ext]).file_name(format!("{stem}.{ext}"));
+        if let Some(folder) = folder {
+            request = request.default_directory(folder);
+        }
+        self.pick_file(request, None, move |app, _, picked| {
+            let Some(path) = picked.first_path() else { return };
+            match app.host.files().write(&path, &bytes, WriteIntent::SaveAs) {
+                Ok(_) => app.notify_fmt("Exported to {path}", &[("path", &path.display().to_string())]),
+                Err(e) => app.notify_fmt("Couldn't write {name}: {e}", &[("name", &path.display().to_string()), ("e", &e.to_string())]),
             }
         });
     }

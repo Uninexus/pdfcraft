@@ -1,5 +1,6 @@
 //! Export a PDF ▸ Image and Text from the real shell (egui_kittest).
 
+use pdfcraft_engine::compare::XlsxSheets;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -77,4 +78,48 @@ fn export_image_settings_are_remembered_between_runs() {
     fresh.apply_settings(&saved);
     let d = &fresh.export_draft;
     assert_eq!((d.dpi as u32, d.quality, d.format, d.min_side), (300, 60, ImageFormat::Tiff, 64));
+}
+
+/// Export to Excel asks how the sheets go: one sheet for the whole document by default, or one
+/// per page; the pages chosen go into one workbook through the save dialog.
+#[test]
+fn export_to_excel_offers_the_sheets() {
+    let files = Arc::new(ScriptedFiles::answering([Picked::Paths(vec!["/out/whole.xlsx".into()]), Picked::Paths(vec!["/out/pages.xlsx".into()])]));
+    let jobs = Arc::new(ManualJobs::new());
+    let host = crate::support::host_with(jobs.clone(), files.clone());
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        {
+            let mut app = crate::support::test_app(host);
+            app.set_option(&egui::Context::default(), "language", "en").unwrap();
+            let bytes = app.session.create_from_text("Readings", "Meter 37414.00 kWh on 2026-10-14").unwrap();
+            app.open_bytes(&egui::Context::default(), "readings.pdf", None, bytes.as_ref().clone()).unwrap();
+            app
+        }
+    });
+    h.run_steps(4);
+    assert!(h.execute("export.xlsx"));
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, "Export to Excel");
+    h.get_by_label("One sheet per page");
+    assert_eq!(h.state().export_draft.sheets, XlsxSheets::WholeDocument, "one sheet for the whole document by default");
+    h.get_by_label("One sheet for the whole document");
+    h.get_by_label("Export").click();
+    h.run_steps(4);
+    jobs.run_all();
+    h.run_steps(4);
+    let whole = files.file(Path::new("/out/whole.xlsx")).expect("the workbook is written");
+    assert!(whole.starts_with(b"PK"));
+    h.get_by_label_contains("Exported to");
+    assert!(h.execute("export.xlsx"));
+    h.run_steps(2);
+    h.get_by_label("One sheet per page").click();
+    h.run_steps(3);
+    h.get_by_label("Export").click();
+    h.run_steps(4);
+    jobs.run_all();
+    h.run_steps(4);
+    let pages = files.file(Path::new("/out/pages.xlsx")).expect("the per-page workbook is written");
+    assert_ne!(whole, pages, "the sheet is named after the document in one, Page 1 in the other");
+    assert_eq!(h.state().export_draft.sheets, XlsxSheets::PerPage, "kept for next time");
 }
