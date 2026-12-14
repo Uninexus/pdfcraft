@@ -513,11 +513,19 @@ fn tiff_pages(name: &str, bytes: &[u8], wanted: usize) -> Result<Vec<Embedded>, 
     tiff_pages_within(name, bytes, wanted, MAX_DECODED_TOTAL)
 }
 
+/// The most image directories (pages and their reduced copies) the TIFF reader lists
+/// (`craft_image_codecs`' own limit).
+const MAX_TIFF_DIRECTORIES: usize = 10_000;
+
 /// [`tiff_pages`], refused once the pages kept take more than `budget` bytes.
 fn tiff_pages_within(name: &str, bytes: &[u8], wanted: usize, budget: usize) -> Result<Vec<Embedded>, CreateError> {
     use craft_image_codecs::ChannelLayout as L;
     let bad = |m: String| CreateError::Image(name.into(), m);
     let info = craft_image_codecs::tiff_info(bytes).map_err(|e| bad(e.to_string()))?;
+    // The list stops at its limit without an error: importing it would drop the rest unsaid.
+    if !info.complete && info.pages.len() >= MAX_TIFF_DIRECTORIES && wanted > info.pages.len() {
+        return Err(bad(format!("this TIFF has more than {MAX_TIFF_DIRECTORIES} pages, too many to import; split it into smaller files")));
+    }
     let opts = craft_image_codecs::DecodeOptions {
         keep_orientation: true,
         limits: craft_image_codecs::Limits { max_alloc: MAX_DECODED_BYTES as u64, ..Default::default() },

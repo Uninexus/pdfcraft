@@ -3286,3 +3286,32 @@ fn text_with_too_many_pages_is_refused() {
     let Err(e) = from_text("t", &text, (612.0, 792.0), 11.0) else { panic!("not refused") };
     assert!(e.to_string().contains("more than 99999 pages"), "{e}");
 }
+
+/// A TIFF of `count` 1 × 1 grayscale pages.
+fn many_page_tiff(count: u32) -> Vec<u8> {
+    let mut b = vec![b'I', b'I', 42, 0, 9, 0, 0, 0, 0x80];
+    let entries: [(u16, u16, u32); 8] = [(256, 4, 1), (257, 4, 1), (258, 3, 8), (259, 3, 1), (262, 3, 1), (273, 4, 8), (278, 4, 1), (279, 4, 1)];
+    for i in 0..count {
+        let end = b.len() + 2 + 12 * entries.len() + 4;
+        b.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        for (tag, kind, value) in entries {
+            b.extend_from_slice(&tag.to_le_bytes());
+            b.extend_from_slice(&kind.to_le_bytes());
+            b.extend_from_slice(&1u32.to_le_bytes());
+            b.extend_from_slice(&value.to_le_bytes());
+        }
+        let next = if i + 1 == count { 0 } else { end as u32 };
+        b.extend_from_slice(&next.to_le_bytes());
+    }
+    b
+}
+
+/// A TIFF with more pages than the reader lists is refused and says why, instead of coming in
+/// with the rest of its pages missing.
+#[test]
+fn a_tiff_with_too_many_pages_is_refused_not_cut_short() {
+    let Err(e) = from_images(&[("long.tif".into(), many_page_tiff(10_001))]) else { panic!("not refused") };
+    assert!(e.to_string().contains("more than 10000 pages"), "{e}");
+    let doc = from_images(&[("short.tif".into(), many_page_tiff(3))]).unwrap();
+    assert_eq!(pages(&doc).len(), 3);
+}
