@@ -1238,7 +1238,7 @@ impl crate::Document {
     pub fn export_office_with_ocr(&self, format: OfficeFormat, found: &[crate::ocr::OcrPage]) -> Result<OfficeExport, String> {
         let mut cos = self.editor.as_ref().ok_or("this document can't be read for export")?.cos.clone();
         for page in found.iter().filter(|p| !p.words.is_empty()) {
-            crate::ocr::layer::add_text(&mut cos, page.page, &page.words).map_err(|e| e.to_string())?;
+            crate::ocr::layer::add_text(&mut cos, page.page, &crate::export::lines(&page.words)).map_err(|e| e.to_string())?;
         }
         let images = !matches!(format, OfficeFormat::Markdown | OfficeFormat::Xml);
         let mut work = pdfcraft_cos::ImageBudget::new(&cos);
