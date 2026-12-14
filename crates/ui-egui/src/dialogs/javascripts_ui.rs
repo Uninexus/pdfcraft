@@ -823,8 +823,11 @@ fn replace_fields(ui: &mut egui::Ui, d: &mut Draft, doc: Option<(DocId, &Documen
     }
     let mut match_case = !d.replace.any_case;
     Row::new().show(ui, |ui, _| {
-        TextField::new(tl!("Find"), Bind::bound(&mut d.replace.find)).limit(MAX_JAVASCRIPT_FIND_LEN).show(ui);
-        TextField::new(tl!("Replace with"), Bind::bound(&mut d.replace.with)).limit(MAX_JAVASCRIPT_REPLACEMENT_LEN).show(ui);
+        TextField::new(tl!("Find"), Bind::bound(&mut d.replace.find)).placeholder(tl!("Find")).limit(MAX_JAVASCRIPT_FIND_LEN).show(ui);
+        TextField::new(tl!("Replace with"), Bind::bound(&mut d.replace.with))
+            .placeholder(tl!("Replace with"))
+            .limit(MAX_JAVASCRIPT_REPLACEMENT_LEN)
+            .show(ui);
         Checkbox::new(Bind::bound(&mut match_case)).label(tl!("Match case").to_owned()).show(ui);
     });
     d.replace.any_case = !match_case;
