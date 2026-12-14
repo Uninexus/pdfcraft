@@ -43,6 +43,8 @@ impl Automation {
                 Err(why) => unread = Some(why),
             }
         }
+        // Asked not to read them: the export still says their words are not in it.
+        let skipped = !recognize && self.session.scan_ocr_job(id, pdfcraft_engine::ocr::OcrSettings::default()).is_some();
         let doc = self.doc_to_copy(a)?;
         let words = found.as_ref().map(|pages| pages.iter().map(|p| p.words.len()).sum::<usize>());
         let export = match &found {
@@ -63,6 +65,9 @@ impl Automation {
         }
         if let Some(why) = unread {
             warnings.push(format!("scanned pages were not recognized, so their words are missing from the export: {why}"));
+        }
+        if skipped {
+            warnings.push(crate::documents::SCANS_SKIPPED.to_string());
         }
         if let Some(words) = words {
             out["recognized_words"] = json!(words);

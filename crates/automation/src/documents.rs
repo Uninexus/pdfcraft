@@ -73,6 +73,9 @@ fn settings_digest(settings: &pdfcraft_engine::HeaderFooter) -> u64 {
     h.finish()
 }
 
+/// Said by an export told not to read the scanned pages it has.
+pub(crate) const SCANS_SKIPPED: &str = "scanned pages were not recognized (recognize_scans is false), so their words are missing from the export";
+
 impl Automation {
     /// The headers and footers of `id` (as `Document::header_footers` lists them) with their ids,
     /// giving a new serial to each one not seen before and forgetting those of the ones gone.
@@ -1567,6 +1570,8 @@ impl Automation {
                 Err(why) => unread = Some(why),
             }
         }
+        let skipped = !a.opt_bool("recognize_scans")?.unwrap_or(true)
+            && self.session.scan_ocr_job_for(id, pages, pdfcraft_engine::ocr::OcrSettings::default()).is_some();
         let source = self.doc_to_copy(a)?.export_source_with_ocr(&found).map_err(failed)?;
         let text = pdfcraft_engine::export::Exporter::from_source(source).text_of(pages).map_err(failed)?;
         write_atomic(path, text.as_bytes())?;
@@ -1576,6 +1581,9 @@ impl Automation {
         }
         if let Some(why) = unread {
             out["warnings"] = json!([format!("scanned pages were not recognized, so their words are missing from the export: {why}")]);
+        }
+        if skipped {
+            out["warnings"] = json!([SCANS_SKIPPED]);
         }
         Ok(out)
     }
