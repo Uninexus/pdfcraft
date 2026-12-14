@@ -647,3 +647,15 @@ fn a_date_typed_without_its_year_takes_the_year_given() {
     assert_eq!(date("mm/dd").with_year("10/2", 2026), None);
     assert_eq!(date("mm/yyyy").with_year("10", 2026), None);
 }
+
+#[test]
+fn a_typed_percent_sign_is_read_as_a_percentage() {
+    let f = Format::Percent { decimals: 1, sep: 0 };
+    for (typed, stored) in
+        [("12.5%", "0.125"), ("12.3 %", "0.123"), ("7%", "0.07"), ("-5%", "-0.05"), ("100%", "1"), ("0.125", "0.125"), ("50", "50")]
+    {
+        assert_eq!(keystroke(&f, "rate", typed), Ok(stored.into()), "{typed}");
+    }
+    assert_eq!(format_value(&f, "0.125"), "12.5%");
+    assert!(keystroke(&f, "rate", "%").is_err());
+}
