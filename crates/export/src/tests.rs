@@ -1889,3 +1889,28 @@ fn xml_keeps_pages_headings_and_text_and_stays_well_formed() {
     assert!(out.find("Second page") > out.find("<page number=\"2\">"), "{out}");
     assert!(craft_xml::parse(crate::xml(&[], "", None).as_bytes()).is_ok());
 }
+
+/// Two columns of running text are not a table, down to their short last line; a ruled grid
+/// holding the same words still is.
+#[test]
+fn two_columns_of_running_text_are_not_a_table() {
+    let lines = [
+        ("Canada led growth this year", "The United States remained the"),
+        ("strong demand in British Columbia,", "largest market by volume. Texas"),
+        ("Alberta and Ontario. Montreal and", "and Washington grew fastest, and"),
+        ("opened offices.", "that year."),
+    ];
+    let blocks: Vec<Block> = lines
+        .iter()
+        .enumerate()
+        .flat_map(|(i, (a, b))| {
+            let y = 600.0 - i as f64 * 15.0;
+            [block(a, 72.0, y, 260.0, y + 12.0), block(b, 330.0, y, 520.0, y + 12.0)]
+        })
+        .collect();
+    let (found, consumed) = tables(&blocks, &[]);
+    assert!(found.is_empty(), "{} tables", found.len());
+    assert!(consumed.iter().all(|c| !c));
+    let grid = [[300.0, 550.0, 301.0, 615.0]];
+    assert_eq!(tables(&blocks, &grid).0.len(), 1);
+}
