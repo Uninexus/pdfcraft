@@ -130,6 +130,16 @@ fn select_checkpoint_for(app: &mut PdfCraftApp, id: &str) {
     }
 }
 
+/// Removing a saved signature or initials needs one saved.
+fn save_signature_for(app: &mut PdfCraftApp, id: &str) {
+    let saved = || Some(craft::review::SavedSignature::Typed("Ada Lovelace".into()));
+    match id {
+        "sign.fill.signature.remove" => app.signature = saved(),
+        "sign.fill.initials.remove" => app.initials = saved(),
+        _ => {}
+    }
+}
+
 #[test]
 fn every_registered_command_is_implemented() {
     for spec in COMMANDS {
@@ -270,6 +280,7 @@ fn every_registered_command_is_implemented() {
         }
         select_checkpoint_for(&mut app, spec.id);
         select_field_for(&mut app, spec.id);
+        save_signature_for(&mut app, spec.id);
         // History commands need a real jump (and Back first to make Forward available).
         if matches!(spec.id, "view.previous_view" | "view.next_view") {
             app.views[0].go_to_page(1);
