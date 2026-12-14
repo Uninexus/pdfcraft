@@ -324,6 +324,7 @@ impl PdfCraftApp {
                         pdfcraft_engine::EditNotice::SubstituteFont { fonts, missing } => substitute_font_message(fonts, missing),
                         pdfcraft_engine::EditNotice::ImportLeftOut(l) => import_left_out_message(l),
                         pdfcraft_engine::EditNotice::FieldsRenamed(names) => fields_renamed_message(names),
+                        pdfcraft_engine::EditNotice::SignatureInvalidated { field } => signature_invalidated_message(field),
                     });
                 }
                 // A partial import and renamed fields are said even when another notice (text drawn as `?`) came first.
@@ -334,6 +335,7 @@ impl PdfCraftApp {
                         .filter_map(|n| match n {
                             pdfcraft_engine::EditNotice::ImportLeftOut(l) => Some(import_left_out_message(l)),
                             pdfcraft_engine::EditNotice::FieldsRenamed(names) => Some(fields_renamed_message(names)),
+                            pdfcraft_engine::EditNotice::SignatureInvalidated { field } => Some(signature_invalidated_message(field)),
                             _ => None,
                         })
                         .collect()
@@ -1708,6 +1710,14 @@ fn fields_renamed_message(names: &pdfcraft_engine::LeftOutNames) -> String {
     crate::i18n::fmt(
         tl!("Inserted form fields renamed to keep them separate ({n}): {names}. Scripts that use the old names were not updated."),
         &[("n", &names.count.to_string()), ("names", &names.to_string())],
+    )
+}
+
+/// An edit that a signature's certification or lock does not permit: said, since the edit is not refused.
+fn signature_invalidated_message(field: &str) -> String {
+    crate::i18n::fmt(
+        tl!("This change is not permitted by the signature in \"{field}\", which now shows as invalid. Undo restores it."),
+        &[("field", field)],
     )
 }
 
