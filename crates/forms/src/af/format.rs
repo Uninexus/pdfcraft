@@ -697,9 +697,14 @@ pub fn keystroke(f: &Format, field: &str, value: &str) -> Result<String, String>
         Format::None => Ok(value.to_string()),
         Format::Number { .. } => make_number(value).map(js_number).ok_or_else(bad),
         Format::Percent { .. } => {
-            // Typed "12.5%" or "12.5" both mean 0.125 once stored? Acrobat stores the number
-            // as typed and shows it ×100: keep the typed number.
-            make_number(value).map(js_number).ok_or_else(bad)
+            // The stored number is shown ×100. Without a % sign it is that number, as typed; with
+            // one, "12.5%" means 0.125, not 1250%. Dividing by moving the decimal point keeps the
+            // digits typed ("12.3%" is 0.123).
+            let n = make_number(value).ok_or_else(bad)?;
+            if !value.trim_end().trim_end_matches(')').ends_with('%') {
+                return Ok(js_number(n));
+            }
+            format!("{n}e-2").parse().map(js_number).map_err(|_| bad())
         }
         Format::Date(fmt) | Format::Time(fmt) => parse_date(value, fmt)
             .map(|_| value.trim().to_string())
