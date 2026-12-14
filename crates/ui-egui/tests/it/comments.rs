@@ -6075,3 +6075,31 @@ fn status_and_checkmark_act_on_every_selected_comment() {
     h.run_steps(3);
     assert_eq!(reviews(&h).iter().map(|r| r.1).collect::<Vec<_>>(), [false, false, false], "one undo takes back both");
 }
+
+/// A rectangle, a line or a redaction box drawn by a drag is one step: one Undo takes it off and
+/// leaves nothing to undo, and one Redo brings it back.
+#[test]
+fn a_dragged_shape_is_one_undo_step() {
+    use pdfcraft_ui_egui::comments::CommentTool;
+    let tools = [QuickTool::Comment(CommentTool::Rectangle), QuickTool::Comment(CommentTool::Line), QuickTool::Redact];
+    for tool in tools {
+        let mut h = visible_page_harness(move |app| app.quick_tool = tool);
+        crate::support::settle(&mut h);
+        let undoable = |h: &Harness<'static, PdfCraftApp>| {
+            let s = h.state();
+            let doc = s.session.get(s.views[0].id).unwrap();
+            (doc.can_undo().is_some(), doc.can_redo().is_some(), comments(h).len())
+        };
+        assert_eq!(undoable(&h), (false, false, 0), "{tool:?}: before the drag");
+        // Below the fixture's text, so the redaction tool draws a box instead of selecting words.
+        drag_pt(&mut h, (40.0, 60.0), (180.0, 20.0));
+        h.run_steps(3);
+        assert_eq!(undoable(&h), (true, false, 1), "{tool:?}: the drag made one mark");
+        assert!(h.execute("edit.undo"), "{tool:?}");
+        h.run_steps(3);
+        assert_eq!(undoable(&h), (false, true, 0), "{tool:?}: one Undo left something behind");
+        assert!(h.execute("edit.redo"), "{tool:?}");
+        h.run_steps(3);
+        assert_eq!(undoable(&h), (true, false, 1), "{tool:?}: after Redo");
+    }
+}
