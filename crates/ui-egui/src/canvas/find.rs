@@ -9,6 +9,7 @@ use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::Text;
 use craft::ui::layout_components::Row;
+use craft::ui::runtime::access::{Politeness, announce};
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -124,6 +125,8 @@ pub struct Find {
     bookmark_hits: Vec<BookmarkHit>,
     /// A bookmark the search just moved to, which the bar follows once it has the document.
     reveal_bookmark: Option<BookmarkHit>,
+    /// The match count the find bar last announced.
+    said_count: Option<String>,
 }
 
 impl Find {
@@ -701,5 +704,27 @@ pub(super) fn find_bar(view: &mut DocView, doc: &pdfcraft_engine::Document, area
         view.show_current_match();
         // The bookmark line was laid out before this step.
         ui.ctx().request_repaint();
+    }
+    announce_count(view, pages, ui.ctx());
+}
+
+/// Says the bar's match count, which changes while the keyboard stays in the Find field: once every page is read, and
+/// again whenever it changes, as by stepping to another match.
+fn announce_count(view: &mut DocView, pages: usize, ctx: &egui::Context) {
+    let searched = view.session.texts.len() + view.session.text_failed.len();
+    let Some(find) = view.find.as_mut() else { return };
+    let said = (searched >= pages && !find.query.trim().is_empty()).then(|| {
+        if find.matches.is_empty() {
+            tl!("No matches").to_string()
+        } else {
+            let current = find.matches.current().map_or(0, |c| c + 1);
+            crate::i18n::fmt(tl!("{c} of {n}"), &[("c", &current.to_string()), ("n", &find.matches.len().to_string())])
+        }
+    });
+    if said != find.said_count {
+        if let Some(said) = &said {
+            announce(ctx, said.clone(), Politeness::Polite);
+        }
+        find.said_count = said;
     }
 }
