@@ -18917,6 +18917,22 @@ fn text_export_reads_tables_row_by_row() {
     assert_eq!(lines, ["Sales by region:", "Region\tQ1\tQ2", "Canada\t1,200\t1,450", "Mexico\t500\t650", "End of report."], "{said}");
 }
 
+/// Code keeps a monospaced font in the Word-model exports.
+#[test]
+fn word_exports_keep_monospaced_text() {
+    let dir = workdir("export-mono");
+    let mut a = auto(&dir);
+    let text = "Run this:\n\n```\ncargo test\n```\n\nThen read the report.";
+    let doc = ok(&mut a, "doc_create", json!({ "from": "markdown", "text": text }))["doc"].as_u64().unwrap();
+    ok(&mut a, "doc_export_office", json!({ "doc": doc, "path": "m.rtf" }));
+    let said = std::fs::read_to_string(dir.join("m.rtf")).unwrap();
+    assert!(said.contains("Courier New"), "{said}");
+    let plain = ok(&mut a, "doc_create", json!({ "from": "markdown", "text": "Plain words only." }))["doc"].as_u64().unwrap();
+    ok(&mut a, "doc_export_office", json!({ "doc": plain, "path": "n.rtf" }));
+    let said = std::fs::read_to_string(dir.join("n.rtf")).unwrap();
+    assert!(!said.contains("Courier New"), "{said}");
+}
+
 /// doc_export_office reads scanned pages first, unless told not to, and leaves the document alone.
 #[test]
 fn office_export_recognizes_scanned_pages() {

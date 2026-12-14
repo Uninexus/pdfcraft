@@ -1099,6 +1099,14 @@ pub(crate) fn display_unit(info: &pdfcraft_render::PageInfo) -> f64 {
     if crop_width > 0.0 && crop_width.is_finite() && display_width.is_finite() { display_width / crop_width } else { 1.0 }
 }
 
+/// Whether a font's name says it is monospaced (`CourierNewPSMT`, `DejaVuSansMono`).
+pub(crate) fn monospaced(base_font: &str) -> bool {
+    // A subset's name starts with a random tag and a plus sign.
+    let f = base_font.split_once('+').map_or(base_font, |(_, name)| name).to_ascii_lowercase();
+    ["courier", "consolas", "menlo", "monaco", "inconsolata", "typewriter"].iter().any(|n| f.contains(n))
+        || f.replace("monotype", "").contains("mono")
+}
+
 /// Bold and italic as a font's name says them (`Arial-BoldItalicMT`).
 pub(crate) fn weight_and_slant(base_font: &str) -> (bool, bool) {
     let f = base_font.to_ascii_lowercase();
@@ -1171,6 +1179,7 @@ impl crate::Document {
                         let space_around = [b.editor_text.starts_with(char::is_whitespace), b.editor_text.ends_with(char::is_whitespace)];
                         pdfcraft_export::Block {
                             space_around,
+                            mono: monospaced(&b.base_font),
                             text: b.text,
                             rect: visible_rect(b.rect),
                             size: b.size * unit,

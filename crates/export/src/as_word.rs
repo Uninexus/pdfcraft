@@ -13,6 +13,9 @@ use craft_wordmodel::para::{Anchor, Float, ShapeKind, Wrap};
 use craft_wordmodel::props::{Border, BorderStyle, Borders, CellProps, LineSpacing, TableProps};
 use craft_wordmodel::{Block, CharProps, Document, InlineObject, ParaProps, Paragraph, PartKind, Rgb, SectionProps, Style, StyleSheet, TextColor};
 
+/// The font monospaced text is named with, which Word and RTF readers have or substitute.
+const MONO_FONT: &str = "Courier New";
+
 /// A run's formatting: its size, bold, italic and colour (none for black, the default).
 fn chr(size: f64, bold: bool, italic: bool, color: [f64; 3]) -> CharProps {
     let [r, g, b] = rgb8(color);
@@ -235,7 +238,11 @@ impl<'a> Builder<'a> {
                     p.props.style = Some(format!("Heading{lvl}"));
                 }
                 for r in &runs {
-                    push_text(&mut p, &r.text, chr(r.block.size, r.block.bold, r.block.italic, r.block.color));
+                    let mut props = chr(r.block.size, r.block.bold, r.block.italic, r.block.color);
+                    if r.block.mono {
+                        props.font = Some(MONO_FONT.to_string());
+                    }
+                    push_text(&mut p, &r.text, props);
                 }
                 // A numbered heading keeps its number as text.
                 let left = runs.first().map_or(0.0, |r| r.block.rect[0]);
@@ -412,7 +419,11 @@ fn positioned_page<'a>(b: &mut Builder<'a>, page: &'a Page) {
         let (x, y) = (layout_number(bl.rect[0] + (bw - w) / 2.0), layout_number(page.height - bl.rect[3] + (bh - h) / 2.0));
         let mut p = Paragraph::new();
         p.props = ParaProps { space_before: Some(0.0), space_after: Some(0.0), ..ParaProps::default() };
-        push_text(&mut p, &bl.text, chr(bl.size, bl.bold, bl.italic, bl.color));
+        let mut props = chr(bl.size, bl.bold, bl.italic, bl.color);
+        if bl.mono {
+            props.font = Some(MONO_FONT.to_string());
+        }
+        push_text(&mut p, &bl.text, props);
         let story = b.doc.add_part(PartKind::TextBox, vec![craft_wordmodel::para_block(p)]);
         if let Some(part) = b.doc.parts.get_mut(&story) {
             // No inset, and the box grows to fit its text.
