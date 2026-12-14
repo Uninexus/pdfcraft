@@ -175,6 +175,9 @@ pub enum EditNotice {
     /// Inserted pages had form fields named like the document's, so they were renamed ("old →
     /// new"). Scripts that use the old names were not rewritten.
     FieldsRenamed(LeftOutNames),
+    /// The edit is one the signature in `field` does not permit (a certification, or a lock),
+    /// so that signature now validates as invalid. Undo restores it.
+    SignatureInvalidated { field: String },
 }
 
 /// What an import did not take from its file (see [`EditNotice::ImportLeftOut`]).
@@ -223,6 +226,9 @@ impl std::fmt::Display for EditNotice {
                 l.file, l.refused.count, l.unmatched.count, l.extra_rows, l.off_page, l.appearances
             ),
             EditNotice::Undrawn(n) => n.fmt(f),
+            EditNotice::SignatureInvalidated { field } => {
+                write!(f, "this change is not permitted by the signature in field {field:?}, which now validates as invalid")
+            }
             EditNotice::FieldsRenamed(names) => write!(
                 f,
                 "{} inserted form field(s) were renamed to keep their names separate: {names}. Scripts that use the old names were not updated.",

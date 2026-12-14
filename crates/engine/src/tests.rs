@@ -3507,6 +3507,39 @@ fn signing_is_refused_when_it_would_break_a_certification() {
     assert!(s.sign(id, &digital_id, opts(None)).is_ok());
 }
 
+/// An edit a certification forbids is made, and says so, once: the signature then validates as invalid. Undo
+/// restores it. An edit the certification permits says nothing.
+#[test]
+fn an_edit_that_invalidates_a_signature_says_so() {
+    use pdfcraft_sign::pdf::Status;
+    let p12 = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../sign/tests/data/ec-p256.p12")).unwrap();
+    let digital_id = sign::pkcs12::open(&p12, "test").unwrap();
+    let mut s = Session::new().with_clock(|| 1_800_000_000);
+    let form = s.open("form.pdf", None, Arc::new(need_appearances_form()), None).unwrap();
+    let comment = |text: &str| {
+        Edit::AddAnnotation(NewAnnotation {
+            page: 0,
+            shape: Shape::Note { at: [20.0, 100.0], icon: NoteIcon::Comment },
+            style: Style::default(),
+            contents: text.into(),
+            author: "Tester".into(),
+        })
+    };
+    let told = |s: &Session, id| s.get(id).unwrap().edit_notices.iter().any(|n| matches!(n, EditNotice::SignatureInvalidated { .. }));
+    for (level, forbidden) in [(Some(1), true), (None, false)] {
+        let signed = s.sign(form, &digital_id, SignOptions { rect: None, certify: level, ..SignOptions::default() }).unwrap();
+        let id = s.open("signed.pdf", None, signed, None).unwrap();
+        s.apply(id, comment("one")).unwrap();
+        let status = s.get(id).unwrap().signatures.iter().find(|g| g.signed).unwrap().status;
+        assert_eq!((status == Status::Invalid, told(&s, id)), (forbidden, forbidden), "{level:?}");
+        s.apply(id, comment("two")).unwrap();
+        assert!(!told(&s, id), "{level:?}: said by the edit that did it, not again");
+        s.undo(id).unwrap();
+        s.undo(id).unwrap();
+        assert_ne!(s.get(id).unwrap().signatures.iter().find(|g| g.signed).unwrap().status, Status::Invalid, "{level:?}: undone");
+    }
+}
+
 /// #3944: a value typed into an XFA `<passwordEdit/>` field stays in the open document (both the
 /// widget and the live XFA datasets, even across multiple edits and across Save + `mark_saved`),
 /// but is written to no file — neither on the widget nor in the XFA datasets stream.

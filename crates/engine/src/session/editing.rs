@@ -660,6 +660,14 @@ impl Session {
             runtime.sync_field_ids(doc.form.iter().map(|f| crate::js::field_object_id(f.obj)));
         }
         doc.generation += 1;
+        // Said once, by the edit that does it: the signature's verdict shows it from then on.
+        let invalidated = doc.signatures.iter().find(|new| {
+            new.status == pdfcraft_sign::pdf::Status::Invalid
+                && signatures_before.iter().any(|old| old.field == new.field && old.status != pdfcraft_sign::pdf::Status::Invalid)
+        });
+        if let Some(signature) = invalidated {
+            notices.push(EditNotice::SignatureInvalidated { field: signature.field.clone() });
+        }
         doc.edit_notices = notices;
         // A field rename says what it rewrote in the document's scripts (and what it couldn't
         // check); a later edit (which does not rename) clears it, so a stale report is never read.
