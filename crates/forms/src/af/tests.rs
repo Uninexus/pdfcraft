@@ -112,6 +112,16 @@ fn notation_is_read_only_from_a_comment() {
     assert_eq!(parse_calculate("/** BVCALC a EVCALC"), Some(Calculate::Notation("a".into())));
 }
 
+#[test]
+fn a_canadian_postal_code_is_stored_in_capitals() {
+    let postal = Format::Mask("A9A 9A9".into());
+    assert_eq!(keystroke(&postal, "postal", "a1a 1a1"), Ok("A1A 1A1".into()));
+    let stored = keystroke(&postal, "postal", " k1a0b6 ").unwrap();
+    assert_eq!((stored.as_str(), format_value(&postal, &stored).as_str()), ("K1A0B6", "K1A 0B6"));
+    // Other masks keep what was typed.
+    assert_eq!(keystroke(&Format::Mask("AA-9999".into()), "part", "ab-1234"), Ok("ab-1234".into()));
+}
+
 /// A line comment ends at any of JavaScript's line terminators, not only `\n`, so with `\r` line
 /// endings the code after one is still code; and a `/` read as starting a regular expression
 /// divides after all when the line ends first.
