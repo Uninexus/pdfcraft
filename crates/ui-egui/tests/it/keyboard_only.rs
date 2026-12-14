@@ -836,3 +836,32 @@ fn tab_stays_inside_the_preferences_and_print_windows() {
         assert_eq!(focused(&h), Some((Role::Canvas, "Pages".into())), "{chord:?}");
     }
 }
+
+/// The find bar's count changes while the keyboard stays in the Find field, so it is announced:
+/// when a search finishes, when Enter steps to another match and when nothing matches.
+#[test]
+fn the_find_bar_announces_its_match_count() {
+    let mut h = open(crate::control::fixture(3));
+    command(&mut h, Key::F);
+    h.run_steps(8);
+    // A live region, not the count drawn in the bar.
+    let announced = |h: &mut H, event: egui::Event| {
+        h.input_mut().events.push(event);
+        let mut said = Vec::new();
+        for _ in 0..30 {
+            h.step();
+            said.extend(
+                h.query_all_by(|n| n.live() != egui::accesskit::Live::Off)
+                    .filter_map(|n| n.accesskit_node().label().or_else(|| n.accesskit_node().value())),
+            );
+        }
+        said
+    };
+    let said = announced(&mut h, egui::Event::Text("Page".into()));
+    assert!(said.iter().any(|s| s.starts_with("1 of ")), "{said:?}");
+    let enter = egui::Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    let said = announced(&mut h, enter);
+    assert!(said.iter().any(|s| s.starts_with("2 of ")), "{said:?}");
+    let said = announced(&mut h, egui::Event::Text("zzzz".into()));
+    assert!(said.iter().any(|s| s == "No matches"), "{said:?}");
+}
