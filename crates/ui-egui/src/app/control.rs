@@ -182,14 +182,40 @@ impl PdfCraftApp {
                 let setting = field.parse(value).map_err(|_| field.key_error())?;
                 self.set_readiness_option(field, setting)?;
             }
-            ("javascripts-filter" | "javascripts-kind" | "javascripts-select", _) => {
+            (
+                "javascripts-filter"
+                | "javascripts-kind"
+                | "javascripts-select"
+                | "javascripts-find"
+                | "javascripts-replace-with"
+                | "javascripts-match-case"
+                | "javascripts-replace-all",
+                _,
+            ) => {
                 // The JavaScripts window's own controls, for an agent that has opened it.
                 if !self.javascripts_open {
                     return Err(format!("{key} needs the JavaScripts window: ui.set dialog=javascripts first"));
                 }
                 crate::javascripts_ui::sync(self);
+                if key == "javascripts-replace-all" {
+                    if !crate::javascripts_ui::replace_all(self, ctx) {
+                        return Err("nothing to replace, or it can't be replaced now (ui.state javascripts.replace.can_replace)".into());
+                    }
+                    return Ok(());
+                }
                 let d = &mut self.javascripts_draft;
                 match key {
+                    "javascripts-find" => {
+                        d.replace.open = true;
+                        d.replace.find = value.to_string();
+                    }
+                    "javascripts-replace-with" => {
+                        d.replace.open = true;
+                        d.replace.with = value.to_string();
+                    }
+                    "javascripts-match-case" => {
+                        d.replace.any_case = !value.parse::<bool>().map_err(|_| "javascripts-match-case must be true or false")?;
+                    }
                     "javascripts-filter" => d.set_filter(value),
                     "javascripts-kind" => d.set_kind(match value {
                         "all" => None,
