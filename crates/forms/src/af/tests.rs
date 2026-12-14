@@ -315,6 +315,26 @@ fn a_calculation_reads_each_named_field_once() {
     assert_eq!(calculation_reads("AFSimple_Calculate(\"SUM\", \"a, b\");"), ["a", "b"]);
 }
 
+#[test]
+fn a_comma_is_taken_only_where_it_groups_thousands() {
+    let number = |sep| Format::Number { decimals: 2, sep, neg: 0, currency: "$".into(), prepend: true };
+    for sep in [0, 1, 4] {
+        for (typed, stored) in
+            [("1,234", "1234"), ("$1,234,567.50", "1234567.5"), ("(1,000)", "-1000"), ("-12,000.", "-12000"), ("1234", "1234"), (".5", "0.5")]
+        {
+            assert_eq!(keystroke(&number(sep), "price", typed), Ok(stored.into()), "{sep}: {typed}");
+        }
+        for typed in ["1,23", "1,00", "12,34,567", "1234,567", ",500", "1,", "1.234,56", "1.5,000"] {
+            assert!(keystroke(&number(sep), "price", typed).is_err(), "{sep}: {typed}");
+        }
+        assert!(keystroke(&Format::Percent { decimals: 0, sep }, "rate", "1,5").is_err());
+    }
+    // Where the comma is the decimal mark, it still is one.
+    for sep in [2, 3] {
+        assert_eq!(keystroke(&number(sep), "price", "1,23"), Ok("1.23".into()));
+    }
+}
+
 /// Number formats show separators, decimals, currency and negatives as AFNumber_Format does,
 /// and the keystroke check stores the number.
 #[test]

@@ -685,6 +685,16 @@ pub fn format_value_in(f: &Format, value: &str, names: &DateNames) -> String {
     }
 }
 
+/// Whether every comma in a typed number separates thousands: "1,234.5" does, "1,23" does not.
+fn commas_group_thousands(value: &str) -> bool {
+    let t: String = value.chars().filter(|c| c.is_ascii_digit() || matches!(c, ',' | '.')).collect();
+    let (int, fraction) = t.split_once('.').unwrap_or((&t, ""));
+    let mut groups = int.split(',');
+    let first = groups.next().map_or(0, str::len);
+    let mut rest = groups.peekable();
+    !fraction.contains(',') && (rest.peek().is_none() || ((1..=3).contains(&first) && rest.all(|g| g.len() == 3)))
+}
+
 /// The Keystroke event on commit: does the value fit the format? Returns the value to store
 /// (numbers are normalised), or Acrobat's message.
 pub fn keystroke(f: &Format, field: &str, value: &str) -> Result<String, String> {
@@ -692,6 +702,14 @@ pub fn keystroke(f: &Format, field: &str, value: &str) -> Result<String, String>
     // Blank input clears a formatted field; without a format, whitespace is text like any other.
     if *f != Format::None && value.trim().is_empty() {
         return Ok(String::new());
+    }
+    // In a format whose decimal mark is a point, a misplaced comma is a typing slip: reading it as
+    // a decimal mark would turn "1,00" meant as 100 into 1 without a word.
+    if let Format::Number { sep, .. } | Format::Percent { sep, .. } = f
+        && matches!(sep, 0 | 1 | 4)
+        && !commas_group_thousands(value)
+    {
+        return Err(bad());
     }
     match f {
         Format::None => Ok(value.to_string()),
