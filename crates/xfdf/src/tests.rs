@@ -3060,3 +3060,38 @@ fn tab_delimited_data_keeps_quotes_that_do_not_wrap_a_cell() {
         assert_eq!(name, Some(vec![row.split('\t').next().unwrap().to_string()]), "{row:?}");
     }
 }
+
+/// Imported values are filled as one batch: read-only fields still take them, and stay
+/// read-only afterwards, also when the file names one twice.
+#[test]
+fn a_read_only_field_takes_imported_values_and_stays_read_only() {
+    let mut doc = blank();
+    let page = pdfcraft_model::pages(&doc)[0].obj;
+    let widgets: Vec<Object> = [("locked", 1i64), ("open", 0)]
+        .into_iter()
+        .map(|(name, flags)| {
+            let mut d = Dict::new();
+            d.set(b"Type".to_vec(), Object::name("Annot"));
+            d.set(b"Subtype".to_vec(), Object::name("Widget"));
+            d.set(b"FT".to_vec(), Object::name("Tx"));
+            d.set(b"T".to_vec(), PdfString::text(name));
+            d.set(b"Ff".to_vec(), Object::Int(flags));
+            d.set(b"Rect".to_vec(), Object::Array(vec![10.into(), 10.into(), 200.into(), 30.into()]));
+            d.set(b"P".to_vec(), Object::Ref(page));
+            Object::Ref(doc.add(Object::Dict(d)))
+        })
+        .collect();
+    let mut form = Dict::new();
+    form.set(b"Fields".to_vec(), Object::Array(widgets.clone()));
+    let root = doc.root().unwrap();
+    doc.update_dict(root, |d| d.set(b"AcroForm".to_vec(), Object::Dict(form))).unwrap();
+    doc.update_dict(page, |p| p.set(b"Annots".to_vec(), Object::Array(widgets))).unwrap();
+
+    let report = import(&mut doc, b"<?xml version=\"1.0\"?><fields><locked>one</locked><open>two</open><locked>three</locked></fields>").unwrap();
+    assert_eq!((report.fields, report.rejected.len()), (3, 0), "{report:?}");
+    let fields = pdfcraft_forms::fields(&doc);
+    let of = |n: &str| fields.iter().find(|f| f.name == n).unwrap();
+    assert!(of("locked").read_only() && !of("open").read_only());
+    let value = |n: &str| doc.get(of(n).obj).as_dict().and_then(|d| d.get(b"V")).and_then(|v| v.as_string().map(|s| s.to_text()));
+    assert_eq!((value("locked").as_deref(), value("open").as_deref()), (Some("three"), Some("two")));
+}

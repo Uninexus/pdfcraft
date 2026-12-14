@@ -747,6 +747,10 @@ pub(crate) fn apply_values(doc: &mut Document, values: &[(String, Vec<String>)],
     for (i, f) in all.iter().enumerate() {
         by_name.entry(f.name.as_str()).or_insert(i);
     }
+    // Filled in one batch: setting them one by one reads and recalculates the whole form for
+    // each, which takes minutes on a form with thousands of fields.
+    let mut batch: Vec<(String, FieldValue)> = Vec::new();
+    let mut unlocked: std::collections::HashMap<ObjRef, u32> = std::collections::HashMap::new();
     for (name, vals) in values {
         let Some(f) = by_name.get(name.as_str()).and_then(|&i| all.get(i)) else {
             // An empty value for a field the form lacks loses nothing.
@@ -769,17 +773,25 @@ pub(crate) fn apply_values(doc: &mut Document, values: &[(String, Vec<String>)],
             FieldKind::PushButton | FieldKind::Signature => continue,
         };
         // Read-only fields still take imported data, as in Acrobat.
-        let ro = f.read_only();
-        if ro {
+        if f.read_only() && unlocked.insert(f.obj, f.flags).is_none() {
             let _ = doc.update_dict(f.obj, |d| d.set(b"Ff".to_vec(), Object::Int((f.flags & !pdfcraft_forms::flags::READ_ONLY) as i64)));
         }
-        match pdfcraft_forms::set_value(doc, name, &v) {
-            Ok(()) => report.fields += 1,
-            Err(_) => report.rejected.push(name.clone()),
+        batch.push((name.clone(), v));
+    }
+    match pdfcraft_forms::set_values(doc, &batch) {
+        Ok(results) => {
+            for ((name, _), result) in batch.into_iter().zip(results) {
+                match result {
+                    Ok(()) => report.fields += 1,
+                    Err(_) => report.rejected.push(name),
+                }
+            }
         }
-        if ro {
-            let _ = doc.update_dict(f.obj, |d| d.set(b"Ff".to_vec(), Object::Int(f.flags as i64)));
-        }
+        // The recalculation failed, so no value counts as filled.
+        Err(_) => report.rejected.extend(batch.into_iter().map(|(name, _)| name)),
+    }
+    for (obj, flags) in unlocked {
+        let _ = doc.update_dict(obj, |d| d.set(b"Ff".to_vec(), Object::Int(flags as i64)));
     }
 }
 
