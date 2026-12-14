@@ -18740,3 +18740,34 @@ fn planning_untagged_artifacts_on_a_read_only_document_is_refused() {
     assert!(matches!(planned, Err(EditError::NotPermitted(_))), "{planned:?}");
     assert_eq!(planned.err(), s.apply(id, Edit::MarkUntaggedArtifact { pages: Vec::new() }).err(), "the plan is refused as the edit is");
 }
+
+/// The print preview's pages are drawn from what Comments & Forms prints, not from the screen's copy.
+#[test]
+fn a_print_preview_source_holds_only_what_the_content_choice_prints() {
+    use crate::print_raster::printed_source;
+    use pdfcraft_print::Content;
+    let mut s = Session::new();
+    let id = s.open("form.pdf", None, Arc::new(need_appearances_form()), None).unwrap();
+    s.apply(
+        id,
+        Edit::AddAnnotation(NewAnnotation {
+            page: 0,
+            shape: Shape::Note { at: [20.0, 100.0], icon: NoteIcon::Comment },
+            style: Style::default(),
+            contents: "note".into(),
+            author: "Tester".into(),
+        }),
+    )
+    .unwrap();
+    let subtypes = |content| {
+        let source = printed_source(s.get(id).unwrap(), content).unwrap();
+        let cos = pdfcraft_cos::Document::open(source.bytes).unwrap();
+        let page = pdfcraft_model::pages(&cos).remove(0);
+        let annots = page.dict.get(b"Annots").and_then(|a| cos.resolve(a).as_array().cloned()).unwrap_or_default();
+        annots.iter().filter_map(|a| cos.resolve(a).as_dict().and_then(|d| d.name(b"Subtype").map(<[u8]>::to_vec))).collect::<Vec<_>>()
+    };
+    let note = b"Text".to_vec();
+    assert!(subtypes(Content::DocumentAndMarkups).contains(&note));
+    assert!(!subtypes(Content::Document).contains(&note));
+    assert!(!subtypes(Content::FormFieldsOnly).contains(&note));
+}
