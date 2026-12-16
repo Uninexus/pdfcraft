@@ -11993,3 +11993,23 @@ fn page_form_keeps_explicit_zero_area_for_caller_validation() {
 }
 
 mod separation;
+
+/// A bookmark's `/Count` counts every descendant shown when it is open, not only its children.
+#[test]
+fn combined_bookmark_counts_include_open_descendants() {
+    let b: Vec<String> = vec![
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 400] >>".into(),
+        "<< /Type /Page /Parent 2 0 R >>".into(),
+        "<< /Type /Outlines /First 5 0 R /Last 5 0 R /Count 3 >>".into(),
+        "<< /Title (A) /Parent 4 0 R /First 6 0 R /Last 6 0 R /Count 2 /Dest [3 0 R /Fit] >>".into(),
+        "<< /Title (B) /Parent 5 0 R /First 7 0 R /Last 7 0 R /Count 1 /Dest [3 0 R /Fit] >>".into(),
+        "<< /Title (C) /Parent 6 0 R /Dest [3 0 R /Fit] >>".into(),
+    ];
+    let src = open(build(&b, "/Root 1 0 R"));
+    let out = crate::combine(&[("one", &src)]).unwrap();
+    let file = crate::bookmarks(&out)[0].obj;
+    let a = out.get(file).as_dict().unwrap().reference(b"First").unwrap();
+    let inner = out.get(a).as_dict().unwrap().reference(b"First").unwrap();
+    assert_eq!((count_of(&out, file), count_of(&out, a), count_of(&out, inner)), (Some(-3), Some(2), Some(1)));
+}
