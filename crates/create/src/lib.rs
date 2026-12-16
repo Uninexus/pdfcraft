@@ -943,7 +943,11 @@ fn set_text(title: &str, text: &str, page: (f64, f64), font_size: f64, inter: bo
     let lines: Vec<String> = expanded
         .concat()
         .split('\u{c}')
-        .flat_map(|p| wrap_with(p, size, width, |s, size| font.width(s, size)).into_iter().chain(std::iter::once("\u{c}".to_string())))
+        .flat_map(|p| {
+            wrap_with(p.strip_suffix(['\n', '\r']).unwrap_or(p), size, width, |s, size| font.width(s, size))
+                .into_iter()
+                .chain(std::iter::once("\u{c}".to_string()))
+        })
         .collect();
     let per_page = (((h - 2.0 * margin) / line_h).floor() as usize).max(1);
     let mut tree = Pages::of(&doc)?;

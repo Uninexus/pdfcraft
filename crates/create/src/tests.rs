@@ -3315,3 +3315,14 @@ fn a_tiff_with_too_many_pages_is_refused_not_cut_short() {
     let doc = from_images(&[("short.tif".into(), many_page_tiff(3))]).unwrap();
     assert_eq!(pages(&doc).len(), 3);
 }
+
+/// The newline that ends a file is not one more line, to be given a page of its own.
+#[test]
+fn a_full_page_of_text_ending_in_a_newline_is_one_page() {
+    let full: String = (0..47).map(|i| format!("Row {i}\n")).collect();
+    let count = |text: &str| page_contents(&from_text("t", text, LETTER, 11.0).unwrap()).len();
+    assert_eq!(count(full.trim_end()), 1);
+    assert_eq!(count(&full), 1);
+    assert_eq!(count(&format!("{full}\u{c}next")), 2);
+    assert_eq!(count(&format!("{full}one more\n")), 2);
+}
