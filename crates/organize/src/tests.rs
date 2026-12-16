@@ -12046,3 +12046,25 @@ fn replacing_a_page_takes_the_new_pages_user_unit() {
     replace_pages(&mut doc, &[0], &doc_with(""), &[0]).unwrap();
     assert_eq!(unit(&doc), None);
 }
+
+/// Writers may leave `/Count` off a closed bookmark; it still has children to show.
+#[test]
+fn a_bookmark_with_children_and_no_count_can_be_expanded() {
+    let b: Vec<String> = vec![
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 400] >>".into(),
+        "<< /Type /Page /Parent 2 0 R >>".into(),
+        "<< /Type /Outlines /First 5 0 R /Last 5 0 R /Count 1 >>".into(),
+        "<< /Title (A) /Parent 4 0 R /First 6 0 R /Last 7 0 R /Dest [3 0 R /Fit] >>".into(),
+        "<< /Title (B) /Parent 5 0 R /Next 7 0 R /Dest [3 0 R /Fit] >>".into(),
+        "<< /Title (C) /Parent 5 0 R /Prev 6 0 R /Dest [3 0 R /Fit] >>".into(),
+    ];
+    let mut doc = open(build(&b, "/Root 1 0 R"));
+    let a = crate::bookmarks(&doc)[0].obj;
+    let child = doc.get(a).as_dict().unwrap().reference(b"First").unwrap();
+    crate::set_bookmark_open(&mut doc, &[0], true).unwrap();
+    assert_eq!(count_of(&doc, a), Some(2));
+    // A bookmark without children stays without a count.
+    crate::set_bookmark_open(&mut doc, &[0, 0], true).unwrap();
+    assert_eq!(count_of(&doc, child), None);
+}
