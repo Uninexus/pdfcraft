@@ -12068,3 +12068,24 @@ fn a_bookmark_with_children_and_no_count_can_be_expanded() {
     crate::set_bookmark_open(&mut doc, &[0, 0], true).unwrap();
     assert_eq!(count_of(&doc, child), None);
 }
+
+/// A page drawn as a watermark or background brings what its content names, including entries
+/// that only its parent's resources hold.
+#[test]
+fn a_page_as_form_keeps_resources_split_across_its_ancestors() {
+    let b: Vec<String> = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 400] /Resources << /XObject << /Im1 5 0 R >> >> >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << >> >> >>".into(),
+        "<< /Length 7 >>\nstream\n/Im1 Do\nendstream".into(),
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 0 >>\nstream\n\nendstream".into(),
+    ];
+    let src = open(build(&b, "/Root 1 0 R"));
+    let mut dst = doc_a();
+    let (r, _) = crate::page_as_form(&mut dst, &src, 0).unwrap();
+    let Object::Stream(s) = &*dst.get(r) else { panic!("a stream") };
+    let res = s.dict.get(b"Resources").and_then(|r| dst.resolve(r).as_dict().cloned()).unwrap();
+    let xobjects = res.get(b"XObject").and_then(|x| dst.resolve(x).as_dict().cloned()).expect("the parent's XObjects come along");
+    assert!(xobjects.get(b"Im1").is_some());
+    assert!(res.get(b"Font").is_some());
+}
