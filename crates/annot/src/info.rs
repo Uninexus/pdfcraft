@@ -350,10 +350,10 @@ pub fn props(doc: &Document, page: usize, index: usize) -> Option<Props> {
         None => drawn_color(d, b"C"),
     };
     let width = matches!(subtype.as_str(), "Square" | "Circle" | "Line" | "Ink" | "Polygon" | "PolyLine" | "FreeText").then(|| {
-        if subtype == "FreeText" {
-            appearance::border_width(d)
-        } else {
-            d.get(b"BS").and_then(|b| b.as_dict()).and_then(|b| b.get(b"W")).and_then(|w| w.as_f64()).unwrap_or(1.0)
+        match d.get(b"BS").and_then(|b| b.as_dict()) {
+            // A `/BS` width is reported as the file writes it.
+            Some(bs) if subtype != "FreeText" => bs.get(b"W").and_then(|w| w.as_f64()).unwrap_or(1.0),
+            _ => appearance::border_width(d),
         }
     });
     Some(Props {

@@ -6194,3 +6194,17 @@ fn erasing_keeps_room_for_a_border_width_stroke() {
     let rect: Vec<f64> = d.get(b"Rect").unwrap().as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
     assert!(rect[1] <= 94.0 && rect[3] >= 106.0, "{rect:?}");
 }
+
+/// Properties show the line width the comment is drawn with, wherever the file keeps it.
+#[test]
+fn properties_report_a_border_array_width() {
+    let doc = document_of(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [4 0 R 5 0 R] >>",
+        b"<< /Type /Annot /Subtype /Square /Rect [10 10 100 100] /Border [0 0 4] /C [1 0 0] >>",
+        b"<< /Type /Annot /Subtype /Square /Rect [10 10 100 100] /Border [0 0 4] /BS << /W 2 >> /C [1 0 0] >>",
+    ]);
+    assert_eq!(props(&doc, 0, 0).unwrap().width, Some(4.0));
+    assert_eq!(props(&doc, 0, 1).unwrap().width, Some(2.0), "/BS overrides /Border");
+}
