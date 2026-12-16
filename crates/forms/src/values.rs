@@ -1062,6 +1062,15 @@ pub fn reset_with_formatting(
         if f.options_omitted || f.value_omitted {
             continue;
         }
+        // So is one whose default is none of its options: it can't be set to that.
+        let editable = f.kind == FieldKind::Combo && f.has(flags::EDIT);
+        if matches!(f.kind, FieldKind::Combo | FieldKind::List)
+            && !editable
+            && !f.options.is_empty()
+            && f.default.iter().any(|d| !d.is_empty() && option_named(f, d).is_none())
+        {
+            continue;
+        }
         let v = match f.kind {
             FieldKind::Text => FieldValue::Text(f.default.first().cloned().unwrap_or_default()),
             FieldKind::CheckBox => f.check_box_value(f.default.first().map(String::as_str)),
