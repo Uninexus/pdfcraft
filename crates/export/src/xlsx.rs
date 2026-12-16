@@ -186,6 +186,7 @@ fn xlsx_bounded(pages: &[Page], title: &str, layout: XlsxSheets, separators: cel
                 // One cell per paragraph: the runs' text joined, in the first run's font.
                 let Some(first) = b.first().map(|r| r.block) else { continue };
                 let text: String = b.iter().map(|r| r.text.as_str()).collect();
+                let text = words_only(&text);
                 let font = styles.font(first.size, first.bold, first.italic, first.color);
                 let xml = cell(&mut styles, 0, row, font, &text, false);
                 sheet.rows.push(format!("<row r=\"{row}\">{xml}</row>"));
@@ -209,7 +210,7 @@ fn xlsx_bounded(pages: &[Page], title: &str, layout: XlsxSheets, separators: cel
                             break;
                         }
                         let font = styles.font(c.size, c.bold, c.italic, c.color);
-                        xml.push_str(&cell(&mut styles, col, row, font, &c.text, true));
+                        xml.push_str(&cell(&mut styles, col, row, font, &words_only(&c.text), true));
                         let last = (col + c.span.max(1) - 1).min(max_cols - 1);
                         if last > col {
                             sheet.merges.push(format!("{}{row}:{}{row}", col_name(col), col_name(last)));
@@ -512,5 +513,27 @@ mod tests {
         assert!(matches!(at(7), Data::DateTime(_)), "{:?}", at(7));
         assert_eq!(at(8), Data::Float(-1000.0));
         assert_eq!(at(9), Data::String("PO-4471".into()));
+    }
+}
+
+/// `text` without its link marks and the addresses they carry.
+fn words_only(text: &str) -> String {
+    crate::links::segments(text).into_iter().map(|(t, _)| t).collect()
+}
+
+#[cfg(test)]
+mod link_mark_tests {
+    use super::*;
+
+    /// Links are marked in the text for every format; a sheet cell holds the words only.
+    #[test]
+    fn linked_text_is_written_as_its_words() {
+        let mut p = crate::tests::page();
+        p.images.clear();
+        p.rules.clear();
+        p.blocks.truncate(1);
+        p.blocks[0].text = crate::mark_link("Visit our site today", "our site", 0.3, "https://example.com").unwrap();
+        let s = crate::tests::part(&xlsx(&[p], "Links", XlsxSheets::WholeDocument), "xl/worksheets/sheet1.xml");
+        assert!(s.contains(">Visit our site today</t>"), "{s}");
     }
 }
