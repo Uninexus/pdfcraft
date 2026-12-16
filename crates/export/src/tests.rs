@@ -2022,3 +2022,15 @@ fn centred_headings_and_wrapped_cells_stay_in_their_table() {
     assert!(md.contains(&table), "{md}");
     assert!(md.trim_end().ends_with("render(alert)) |"), "nothing of the table is left after it: {md}");
 }
+
+/// The address a link carries is not part of a heading's length.
+#[test]
+fn a_heading_that_links_to_a_long_address_is_still_a_heading() {
+    let url = format!("https://example.com/{}", "a".repeat(120));
+    let mut title = block(&crate::mark_link("Installation guide", "Installation guide", 0.0, &url).unwrap(), 72.0, 700.0, 300.0, 724.0);
+    title.size = 24.0;
+    let body = block(&"Plain words of the body text. ".repeat(40), 72.0, 600.0, 540.0, 612.0);
+    let page = Page { width: 612.0, height: 792.0, blocks: vec![title, body], images: Vec::new(), rules: Vec::new(), background: None };
+    let out = crate::markdown(&[page]);
+    assert!(out.contains("# [Installation guide]"), "{out}");
+}

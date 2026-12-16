@@ -134,10 +134,11 @@ pub(crate) fn body_size(pages: &[Page]) -> f64 {
 
 /// Heading level for a block: 1 for ≥ 1.6× the body size, 2 for ≥ 1.25×, 0 for body text.
 fn level(b: &Block, body: f64) -> u8 {
-    let short = b.text.len() < 200;
+    let words: String = crate::links::segments(&b.text).into_iter().map(|(t, _)| t).collect();
+    let short = words.len() < 200;
     if short && b.size >= body * 1.6 {
         1
-    } else if short && (b.size >= body * 1.25 || (b.bold && b.size >= body && b.text.len() < 80 && !b.text.ends_with('.'))) {
+    } else if short && (b.size >= body * 1.25 || (b.bold && b.size >= body && words.len() < 80 && !words.ends_with('.'))) {
         2
     } else {
         0
