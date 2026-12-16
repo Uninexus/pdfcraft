@@ -10454,3 +10454,23 @@ fn a_transparent_borderless_multiline_field_pastes_onto_another_page_as_it_was()
     assert_ne!(sa, ca);
     assert_eq!(doc.get(sa), doc.get(ca), "the source's appearance, not a redrawn one");
 }
+
+/// A default is the document's own value: clearing the form puts it back even where the field's
+/// format would not accept it as typed input.
+#[test]
+fn clearing_a_form_restores_a_default_its_format_would_refuse() {
+    let mut doc = document(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Annots [6 0 R 7 0 R] >>".into(),
+        "<< /Fields [6 0 R 7 0 R] /DA (/Helv 0 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >> >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (amount) /Rect [50 700 250 720] /P 3 0 R /V (50) /DV (0) /AA << /V << /S /JavaScript /JS (AFRange_Validate\\(true, 10, true, 100\\);) >> >> >>".into(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [50 600 250 620] /P 3 0 R /V (Grace) /DV (Ada) >>".into(),
+    ]);
+    assert!(set_value(&mut doc, "amount", &FieldValue::Text("5".into())).is_err(), "typing it is refused");
+    reset(&mut doc, None).unwrap();
+    let all = fields(&reopen(&doc));
+    assert_eq!(field(&all, "amount").value, ["0"]);
+    assert_eq!(field(&all, "name").value, ["Ada"]);
+}
