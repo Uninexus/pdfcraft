@@ -18652,3 +18652,22 @@ fn census_retains_images_drawn_by_tiling_patterns_with_indirect_types() {
     set_image_content(&mut doc, 0, &[b"q 200 0 0 100 100 100 cm /Im0 Do Q /Pattern cs /P scn 0 0 10 10 re f"]);
     assert!(payload_after_delete(&mut doc, PRIVATE), "an indirect pattern type still draws its image");
 }
+
+/// A background draws no text, so it has no business with the page's fonts, whatever they are
+/// called.
+#[test]
+fn a_background_does_not_replace_a_page_font_named_pchelv() {
+    let mut doc = fixture();
+    let page = pdfcraft_model::pages(&doc)[0].clone();
+    let mut font = Dict::new();
+    font.set(b"PCHelv".to_vec(), Object::Ref(pdfcraft_cos::ObjRef::new(8, 0)));
+    let mut res = Dict::new();
+    res.set(b"Font".to_vec(), Object::Dict(font));
+    doc.update_dict(page.obj, |d| d.set(b"Resources".to_vec(), Object::Dict(res))).unwrap();
+    add_background(&mut doc, &[0], &Background::default(), false).unwrap();
+    let page = pdfcraft_model::pages(&doc)[0].clone();
+    let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
+    let fonts = doc.resolve(res.get(b"Font").unwrap()).as_dict().cloned().unwrap();
+    let font = doc.resolve(fonts.get(b"PCHelv").unwrap());
+    assert_eq!(font.as_dict().unwrap().name(b"BaseFont"), Some(&b"Courier"[..]));
+}

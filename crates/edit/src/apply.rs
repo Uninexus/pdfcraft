@@ -561,7 +561,7 @@ fn add_background_in_place(doc: &mut Document, pages: &[usize], bg: &Background,
             None => content.push_str(&format!("/PCGS{} gs\n{}\n0 0 {} {} re f\n", (opacity * 100.0).round() as i64, rgb(bg.color), n(w), n(h))),
         }
         content.push_str(END);
-        add_resources(doc, &page, Some(opacity), None)?;
+        crate::place::add_page_resources(doc, &page, Some(opacity), &[])?;
         if let Some(src) = &bg.source {
             add_picture_resource(doc, &page_now(doc, &listed[i]), src)?;
         }
