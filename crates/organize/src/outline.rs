@@ -827,9 +827,14 @@ pub(crate) fn show_children(doc: &mut Document, parent: ObjRef, parent_path: &[u
 /// Expand or collapse a bookmark that has children.
 pub fn set_bookmark_open(doc: &mut Document, path: &[usize], open: bool) -> Result<()> {
     let (r, _) = resolve_path(doc, path)?;
-    let count = doc.get(r).as_dict().and_then(|d| d.int(b"Count")).unwrap_or(0);
+    let dict = doc.get(r);
+    let count = dict.as_dict().and_then(|d| d.int(b"Count")).unwrap_or(0);
     if count != 0 && (count > 0) != open {
         put(doc, r, b"Count", Some(Object::Int(-count)))?;
+        recount(doc)?;
+    } else if count == 0 && open && dict.as_dict().is_some_and(|d| d.reference(b"First").is_some()) {
+        // Only the sign is set here: `recount` works out how many it shows.
+        put(doc, r, b"Count", Some(Object::Int(1)))?;
         recount(doc)?;
     }
     Ok(())
