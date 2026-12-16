@@ -6165,3 +6165,17 @@ fn asking_about_one_comment_copies_one_annotation_entry() {
     let copied = ANNOTS_ENTRIES_COPIED.with(std::cell::Cell::get);
     assert!(copied <= 2 * n, "{copied} annotation entries copied to ask about {n} annotations");
 }
+
+/// Properties show the line width the comment is drawn with, wherever the file keeps it.
+#[test]
+fn properties_report_a_border_array_width() {
+    let doc = document_of(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [4 0 R 5 0 R] >>",
+        b"<< /Type /Annot /Subtype /Square /Rect [10 10 100 100] /Border [0 0 4] /C [1 0 0] >>",
+        b"<< /Type /Annot /Subtype /Square /Rect [10 10 100 100] /Border [0 0 4] /BS << /W 2 >> /C [1 0 0] >>",
+    ]);
+    assert_eq!(props(&doc, 0, 0).unwrap().width, Some(4.0));
+    assert_eq!(props(&doc, 0, 1).unwrap().width, Some(2.0), "/BS overrides /Border");
+}
