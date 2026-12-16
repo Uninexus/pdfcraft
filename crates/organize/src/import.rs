@@ -768,7 +768,9 @@ pub fn page_as_form(dst: &mut Document, src: &Document, page: usize) -> Result<(
         None => Vec::new(),
     };
     let mut copier = Copier::new(src, HashMap::new(), HashMap::new());
-    let resources = match d.get(b"Resources") {
+    // As page import does: a name the page's own resources lack may be in an ancestor's.
+    let merged = resources_with_ancestors(src, &own);
+    let resources = match merged.as_ref().or_else(|| d.get(b"Resources")) {
         Some(r) => copier.copy_value(dst, r, None)?,
         None => Object::Dict(Dict::new()),
     };
