@@ -18671,3 +18671,22 @@ fn a_second_watermark_does_not_change_the_first_ones_opacity() {
         assert_eq!(state.as_dict().unwrap().get(b"ca").and_then(Object::as_f64), Some(opacity), "{text} draws with {name}");
     }
 }
+
+/// A background draws no text, so it has no business with the page's fonts, whatever they are
+/// called.
+#[test]
+fn a_background_does_not_replace_a_page_font_named_pchelv() {
+    let mut doc = fixture();
+    let page = pdfcraft_model::pages(&doc)[0].clone();
+    let mut font = Dict::new();
+    font.set(b"PCHelv".to_vec(), Object::Ref(pdfcraft_cos::ObjRef::new(8, 0)));
+    let mut res = Dict::new();
+    res.set(b"Font".to_vec(), Object::Dict(font));
+    doc.update_dict(page.obj, |d| d.set(b"Resources".to_vec(), Object::Dict(res))).unwrap();
+    add_background(&mut doc, &[0], &Background::default(), false).unwrap();
+    let page = pdfcraft_model::pages(&doc)[0].clone();
+    let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
+    let fonts = doc.resolve(res.get(b"Font").unwrap()).as_dict().cloned().unwrap();
+    let font = doc.resolve(fonts.get(b"PCHelv").unwrap());
+    assert_eq!(font.as_dict().unwrap().name(b"BaseFont"), Some(&b"Courier"[..]));
+}

@@ -563,7 +563,7 @@ fn add_background_in_place(doc: &mut Document, pages: &[usize], bg: &Background,
             }
         }
         content.push_str(END);
-        add_resources(doc, &page, Some(opacity), None)?;
+        crate::place::add_page_resources(doc, &page, Some(opacity), &[])?;
         if let Some(src) = &bg.source {
             add_picture_resource(doc, &page_now(doc, &listed[i]), src)?;
         }
