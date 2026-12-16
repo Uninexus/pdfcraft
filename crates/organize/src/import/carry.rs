@@ -259,6 +259,9 @@ pub(super) fn add_outline(doc: &mut Document, marks: &[Mark]) -> Result<(), Orga
         c.set(b"Outlines".to_vec(), Object::Ref(outlines));
         c.set(b"PageMode".to_vec(), Object::name("UseOutlines"));
     })?;
+    // The levels above were written with their direct children's number; a count is of every
+    // descendant shown.
+    crate::outline::recount(doc)?;
     Ok(())
 }
 
