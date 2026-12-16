@@ -6165,3 +6165,19 @@ fn asking_about_one_comment_copies_one_annotation_entry() {
     let copied = ANNOTS_ENTRIES_COPIED.with(std::cell::Cell::get);
     assert!(copied <= 2 * n, "{copied} annotation entries copied to ask about {n} annotations");
 }
+
+/// A drawing from a writer that gives its pen width in `/Border` keeps a box wide enough for
+/// that pen after part of it is erased.
+#[test]
+fn erasing_keeps_room_for_a_border_width_stroke() {
+    let mut doc = document_of(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [4 0 R] >>",
+        b"<< /Type /Annot /Subtype /Ink /Rect [90 90 310 110] /InkList [[100 100 300 100]] /Border [0 0 12] /C [0 0 1] >>",
+    ]);
+    assert!(erase_ink(&mut doc, 0, 0, &[[200.0, 100.0]], 5.0, &meta("e")).unwrap());
+    let d = &list(&doc, 0)[0];
+    let rect: Vec<f64> = d.get(b"Rect").unwrap().as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    assert!(rect[1] <= 94.0 && rect[3] >= 106.0, "{rect:?}");
+}
