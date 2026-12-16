@@ -595,7 +595,19 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
                 let cell = Cell { text: b.text.trim().to_string(), size: b.size, bold: b.bold, italic: b.italic, color: b.color, span };
                 match slots.get_mut(slot) {
                     Some(Some((c, sources))) => {
-                        c.text.push(' ');
+                        // Runs that touch on one line are one word set in two styles.
+                        let touches = sources.last().and_then(|p| blocks.get(*p)).is_some_and(|p| {
+                            !p.space_around[1]
+                                && (p.size - b.size).abs() < 0.25
+                                && !b.space_around[0]
+                                && !p.text.ends_with(char::is_whitespace)
+                                && !b.text.starts_with(char::is_whitespace)
+                                && (p.rect[1] - b.rect[1]).abs() < b.size * 0.25
+                                && (b.rect[0] - p.rect[2]).abs() <= b.size * 0.05
+                        });
+                        if !touches {
+                            c.text.push(' ');
+                        }
                         c.text.push_str(&cell.text);
                         sources.push(bi);
                     }
