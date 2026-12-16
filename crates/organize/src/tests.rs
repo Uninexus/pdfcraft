@@ -12013,3 +12013,17 @@ fn combined_bookmark_counts_include_open_descendants() {
     let inner = out.get(a).as_dict().unwrap().reference(b"First").unwrap();
     assert_eq!((count_of(&out, file), count_of(&out, a), count_of(&out, inner)), (Some(-3), Some(2), Some(1)));
 }
+
+/// Page labels belong to their pages: a page inserted before a range moves the range with them.
+#[test]
+fn inserting_a_blank_page_keeps_the_later_page_labels() {
+    let range = |start, style| crate::LabelRange { start, style, prefix: String::new(), first: 1 };
+    let mut doc = open(fixture());
+    crate::set_page_label_ranges(&mut doc, &[range(0, crate::LabelStyle::LowerRoman), range(2, crate::LabelStyle::Decimal)]).unwrap();
+    assert_eq!(crate::page_labels(&doc).unwrap(), ["i", "ii", "1"]);
+    insert_blank_page(&mut doc, 0, 612.0, 792.0).unwrap();
+    assert_eq!(crate::page_labels(&doc).unwrap(), ["i", "ii", "iii", "1"]);
+    // Appending moves nothing.
+    insert_blank_page(&mut doc, 4, 612.0, 792.0).unwrap();
+    assert_eq!(crate::page_labels(&doc).unwrap(), ["i", "ii", "iii", "1", "2"]);
+}
