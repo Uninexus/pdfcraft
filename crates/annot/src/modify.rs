@@ -1719,6 +1719,11 @@ pub fn erase_ink(doc: &mut Document, page: usize, index: usize, path: &[[f64; 2]
             }
             pts.push(*last);
         }
+        // An untouched stroke stays as it was drawn, a single dot included.
+        if !pts.is_empty() && !pts.iter().any(|p| near(*p)) {
+            kept.push(s.clone());
+            continue;
+        }
         let mut run: Vec<[f64; 2]> = Vec::new();
         for p in pts {
             if near(p) {
