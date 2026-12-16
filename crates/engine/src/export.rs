@@ -451,7 +451,9 @@ impl Exporter {
             Some(t) => {
                 let tables: Vec<&PageTable> = self.tables.iter().filter(|table| table.page == page).collect();
                 let mut text = rows_text(&t, &tables);
-                // Each web or email link's address follows its words.
+                // Each web or email link's address follows its words. The places are all found in
+                // the page's own text first, so no words are matched inside an address.
+                let mut addresses: Vec<(usize, String)> = Vec::new();
                 for link in self.links.iter().filter(|l| l.page == page) {
                     let Some(&last) = t.glyphs_in(link.rect).last() else { continue };
                     let Some((words, _)) = link.words(&t).pop() else { continue };
@@ -460,8 +462,12 @@ impl Exporter {
                     let Some((at, _)) = text.match_indices(&words).nth(nth) else { continue };
                     // A link whose words are the address needs it once.
                     if !words.ends_with(&link.url) {
-                        text.insert_str(at + words.len(), &format!(" <{}>", link.url));
+                        addresses.push((at + words.len(), format!(" <{}>", link.url)));
                     }
+                }
+                addresses.sort_by_key(|(at, _)| *at);
+                for (at, address) in addresses.into_iter().rev() {
+                    text.insert_str(at, &address);
                 }
                 Ok(text)
             }
