@@ -163,7 +163,7 @@ pub fn comment_summary_pages(name: &str, all: &[pdfcraft_render::Annotation], so
     match sort {
         SummarySort::Page => {}
         SummarySort::Author => numbered.sort_by(|x, y| x.1.author.cmp(&y.1.author)),
-        SummarySort::Date => numbered.sort_by(|x, y| x.1.modified.cmp(&y.1.modified)),
+        SummarySort::Date => numbered.sort_by_cached_key(|x| date_key(x.1.modified_pdf.as_deref().or(x.1.modified.as_deref()))),
         SummarySort::Type => numbered.sort_by(|x, y| comment_kind(x.1).cmp(comment_kind(y.1))),
     }
     let mut out = format!("Summary of Comments on {name}\n\n");
@@ -189,4 +189,10 @@ pub fn comment_summary_pages(name: &str, all: &[pdfcraft_render::Annotation], so
         out.push('\n');
     }
     out
+}
+
+/// A PDF date as its digits to the second, so dates given to different precision sort together.
+fn date_key(date: Option<&str>) -> Option<String> {
+    let digits: String = date?.trim_start_matches("D:").chars().filter(char::is_ascii_digit).take(14).collect();
+    Some(format!("{digits:0<14}"))
 }
