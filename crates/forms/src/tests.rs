@@ -10454,3 +10454,22 @@ fn a_transparent_borderless_multiline_field_pastes_onto_another_page_as_it_was()
     assert_ne!(sa, ca);
     assert_eq!(doc.get(sa), doc.get(ca), "the source's appearance, not a redrawn one");
 }
+
+/// A dropdown whose default is not one of its options is left as it is, and the rest of the form
+/// is still cleared.
+#[test]
+fn clearing_a_form_skips_a_dropdown_whose_default_is_not_an_option() {
+    let mut doc = document(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Annots [6 0 R 7 0 R] >>".into(),
+        "<< /Fields [6 0 R 7 0 R] /DA (/Helv 0 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >> >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
+        "<< /Type /Annot /Subtype /Widget /FT /Ch /Ff 131072 /T (colour) /Opt [(Red) (Blue)] /Rect [50 700 250 720] /P 3 0 R /V (Red) /DV (Choose) >>".into(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [50 600 250 620] /P 3 0 R /V (Grace) /DV (Ada) >>".into(),
+    ]);
+    reset(&mut doc, None).unwrap();
+    let all = fields(&reopen(&doc));
+    assert_eq!(field(&all, "colour").value, ["Red"]);
+    assert_eq!(field(&all, "name").value, ["Ada"]);
+}
