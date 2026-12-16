@@ -449,6 +449,18 @@ pub(crate) fn drop_deleted_pages(doc: &mut Document, deleted: &[usize]) -> Resul
     set_page_label_ranges(doc, &ranges)
 }
 
+/// Keep each label range on its pages after one page was inserted at `at`: ranges starting at or
+/// after it move up by one, except the one that starts the document.
+pub(crate) fn shift_for_inserted_page(doc: &mut Document, at: usize) -> Result<(), OrganizeError> {
+    let Ok(mut ranges) = checked_ranges(doc) else { return Ok(()) };
+    let mut moved = false;
+    for r in ranges.iter_mut().filter(|r| r.start > 0 && r.start >= at) {
+        r.start = r.start.saturating_add(1);
+        moved = true;
+    }
+    if moved { set_page_label_ranges(doc, &ranges) } else { Ok(()) }
+}
+
 /// Acrobat's "Number pages": label pages `from..=to` (0-based) with `style`, `prefix` and
 /// starting number `first`; pages after `to` keep the labels they had.
 pub fn number_pages(doc: &mut Document, from: usize, to: usize, style: LabelStyle, prefix: &str, first: u32) -> Result<(), OrganizeError> {

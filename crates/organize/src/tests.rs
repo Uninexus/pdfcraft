@@ -11993,3 +11993,17 @@ fn page_form_keeps_explicit_zero_area_for_caller_validation() {
 }
 
 mod separation;
+
+/// Page labels belong to their pages: a page inserted before a range moves the range with them.
+#[test]
+fn inserting_a_blank_page_keeps_the_later_page_labels() {
+    let range = |start, style| crate::LabelRange { start, style, prefix: String::new(), first: 1 };
+    let mut doc = open(fixture());
+    crate::set_page_label_ranges(&mut doc, &[range(0, crate::LabelStyle::LowerRoman), range(2, crate::LabelStyle::Decimal)]).unwrap();
+    assert_eq!(crate::page_labels(&doc).unwrap(), ["i", "ii", "1"]);
+    insert_blank_page(&mut doc, 0, 612.0, 792.0).unwrap();
+    assert_eq!(crate::page_labels(&doc).unwrap(), ["i", "ii", "iii", "1"]);
+    // Appending moves nothing.
+    insert_blank_page(&mut doc, 4, 612.0, 792.0).unwrap();
+    assert_eq!(crate::page_labels(&doc).unwrap(), ["i", "ii", "iii", "1", "2"]);
+}
