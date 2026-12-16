@@ -19733,3 +19733,15 @@ fn insert_and_combine_embed_the_pictures_beside_a_markdown_file() {
     ok(&mut a, "doc_create_multiple", json!({ "paths": ["notes.md"], "mode": "separate", "out_dir": "each" }));
     assert!(has_picture("each/notes.pdf"), "one PDF per file");
 }
+
+/// A later link whose words also appear in an earlier link's address keeps its place.
+#[test]
+fn text_export_does_not_put_one_links_address_inside_another() {
+    let dir = workdir("export-text-url-in-url");
+    let mut a = auto(&dir);
+    let text = "[alpha](https://example.com/bravo) then [bravo](https://example.org/x)";
+    let doc = ok(&mut a, "doc_create", json!({ "from": "markdown", "text": text }))["doc"].as_u64().unwrap();
+    ok(&mut a, "doc_export_text", json!({ "doc": doc, "path": "links.txt" }));
+    let said = std::fs::read_to_string(dir.join("links.txt")).unwrap();
+    assert_eq!(said.trim(), "alpha <https://example.com/bravo> then bravo <https://example.org/x>");
+}
