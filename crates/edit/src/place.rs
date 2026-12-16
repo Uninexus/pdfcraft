@@ -81,6 +81,22 @@ pub(crate) fn free_font_name(doc: &Document, fonts: &Dict, preferred: &str, base
     (1..=fonts.len().saturating_add(1)).map(|k| format!("{preferred}_{k}")).find(|name| usable(name)).unwrap_or_else(|| preferred.to_string())
 }
 
+/// The page resource name for a graphics state of opacity `o`: the one for its percentage, or a
+/// numbered one when the page already uses that name for another opacity.
+pub(crate) fn opacity_name(doc: &Document, page: &pdfcraft_model::Page, o: f64) -> String {
+    let res = page.dict.get(b"Resources").map(|r| doc.resolve(r)).and_then(|r| r.as_dict().cloned()).unwrap_or_default();
+    let states = res.get(b"ExtGState").map(|g| doc.resolve(g)).and_then(|g| g.as_dict().cloned()).unwrap_or_default();
+    let free = |name: &str| match states.get(name.as_bytes()) {
+        None => true,
+        Some(s) => doc.resolve(s).as_dict().is_some_and(|d| d.get(b"ca").and_then(Object::as_f64).is_some_and(|ca| (ca - o).abs() < 1e-6)),
+    };
+    let preferred = format!("PCGS{}", (o * 100.0).round() as i64);
+    if free(&preferred) {
+        return preferred;
+    }
+    (1..=states.len().saturating_add(1)).map(|k| format!("{preferred}_{k}")).find(|name| free(name)).unwrap_or(preferred)
+}
+
 /// Add `fonts` (resource name, font) to the page's own resources.
 pub(crate) fn add_page_fonts(doc: &mut Document, page: &pdfcraft_model::Page, fonts: &Dict) -> Result<(), EditError> {
     let mut res = page.dict.get(b"Resources").map(|r| doc.resolve(r)).and_then(|r| r.as_dict().cloned()).unwrap_or_default();
@@ -119,7 +135,7 @@ pub(crate) fn add_page_resources(
         s.set(b"Type".to_vec(), Object::name("ExtGState"));
         s.set(b"CA".to_vec(), Object::Real(o));
         s.set(b"ca".to_vec(), Object::Real(o));
-        let name = format!("PCGS{}", (o * 100.0).round() as i64);
+        let name = opacity_name(doc, page, o);
         gs.set(name.into_bytes(), Object::Dict(s));
         res.set(b"ExtGState".to_vec(), Object::Dict(gs));
     }

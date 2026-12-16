@@ -18652,3 +18652,22 @@ fn census_retains_images_drawn_by_tiling_patterns_with_indirect_types() {
     set_image_content(&mut doc, 0, &[b"q 200 0 0 100 100 100 cm /Im0 Do Q /Pattern cs /P scn 0 0 10 10 re f"]);
     assert!(payload_after_delete(&mut doc, PRIVATE), "an indirect pattern type still draws its image");
 }
+
+/// Two opacities that round to the same percent are still two opacities.
+#[test]
+fn a_second_watermark_does_not_change_the_first_ones_opacity() {
+    let mut doc = fixture();
+    for (text, opacity) in [("A", 0.504), ("B", 0.496)] {
+        add_watermark(&mut doc, &[0], &Watermark { text: text.into(), opacity, ..Watermark::default() }, false).unwrap();
+    }
+    let page = pdfcraft_model::pages(&doc)[0].clone();
+    let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
+    let states = doc.resolve(res.get(b"ExtGState").unwrap()).as_dict().cloned().unwrap();
+    let drawn = streams(&doc, 0);
+    for (text, opacity) in [("(A) Tj", 0.504), ("(B) Tj", 0.496)] {
+        let s = drawn.iter().find(|s| s.contains(text)).unwrap();
+        let name = s.split_whitespace().zip(s.split_whitespace().skip(1)).find(|(_, op)| *op == "gs").unwrap().0.trim_start_matches('/');
+        let state = doc.resolve(states.get(name.as_bytes()).unwrap());
+        assert_eq!(state.as_dict().unwrap().get(b"ca").and_then(Object::as_f64), Some(opacity), "{text} draws with {name}");
+    }
+}

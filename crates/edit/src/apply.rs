@@ -473,7 +473,7 @@ fn add_watermark_in_place(doc: &mut Document, pages: &[usize], wm: &Watermark, r
         let (w, h) = page.display_size(doc);
         if let Some(src) = &wm.source {
             let mut content = begin(MarkKind::Watermark, "Watermark", page.view_matrix(doc));
-            content.push_str(&format!("/PCGS{} gs\n", (opacity * 100.0).round() as i64));
+            content.push_str(&format!("/{} gs\n", crate::place::opacity_name(doc, &page, opacity)));
             let [cx, cy] = wm.centre((w, h), crate::marks::fitted(src, (w, h), wm.scale).1);
             content.push_str(&picture(src, (w, h), wm.scale, wm.rotation, [cx - w / 2.0, cy - h / 2.0]));
             content.push_str(END);
@@ -491,8 +491,8 @@ fn add_watermark_in_place(doc: &mut Document, pages: &[usize], wm: &Watermark, r
         let mut content = begin(MarkKind::Watermark, "Watermark", page.view_matrix(doc)).into_bytes();
         content.extend(
             format!(
-                "/PCGS{} gs\n{} {} {} {} {} {} cm\nBT\n/PCHelv {} Tf\n{}\n",
-                (opacity * 100.0).round() as i64,
+                "/{} gs\n{} {} {} {} {} {} cm\nBT\n/PCHelv {} Tf\n{}\n",
+                crate::place::opacity_name(doc, &page, opacity),
                 n(c),
                 n(s),
                 n(-s),
@@ -555,10 +555,12 @@ fn add_background_in_place(doc: &mut Document, pages: &[usize], bg: &Background,
         let mut content = begin(MarkKind::Background, "Background", page.view_matrix(doc));
         match &bg.source {
             Some(src) => {
-                content.push_str(&format!("/PCGS{} gs\n", (opacity * 100.0).round() as i64));
+                content.push_str(&format!("/{} gs\n", crate::place::opacity_name(doc, &page, opacity)));
                 content.push_str(&picture(src, (w, h), bg.scale, 0.0, [0.0; 2]));
             }
-            None => content.push_str(&format!("/PCGS{} gs\n{}\n0 0 {} {} re f\n", (opacity * 100.0).round() as i64, rgb(bg.color), n(w), n(h))),
+            None => {
+                content.push_str(&format!("/{} gs\n{}\n0 0 {} {} re f\n", crate::place::opacity_name(doc, &page, opacity), rgb(bg.color), n(w), n(h)))
+            }
         }
         content.push_str(END);
         add_resources(doc, &page, Some(opacity), None)?;
