@@ -129,6 +129,9 @@ pub(crate) fn bullet_items(blocks: &[Block]) -> Vec<(usize, usize)> {
 pub(crate) fn list_item(text: &str) -> bool {
     let t = text.trim_start();
     let Some(first) = t.chars().next() else { return false };
+    if DASHES.contains(&first) && t.chars().nth(1).is_some_and(|c| c.is_ascii_digit()) {
+        return false;
+    }
     if BULLETS.contains(&first) || DASHES.contains(&first) || first == '*' {
         return true;
     }
@@ -239,4 +242,16 @@ fn wraps_into(prev: &[Run], next: &[Run], [left, right]: [f64; 2]) -> bool {
     let gap = a.rect[1] - b.rect[3];
     let pitch = a.rect[3] - b.rect[3];
     full && same_left && ((-LINE_GAP * size..=LINE_GAP * size).contains(&gap) || (gap >= 0.0 && pitch <= LINE_PITCH * size + PITCH_ROUNDING))
+}
+
+#[cfg(test)]
+mod negative_number_tests {
+    /// A wrapped line that begins with a negative number is still the paragraph's text.
+    #[test]
+    fn a_negative_number_does_not_open_a_list_item() {
+        assert!(!super::list_item("-5 degrees in the north"));
+        assert!(!super::list_item("\u{2212}12.5% on last year"));
+        assert!(super::list_item("- five degrees"));
+        assert!(super::list_item("-item"));
+    }
 }
