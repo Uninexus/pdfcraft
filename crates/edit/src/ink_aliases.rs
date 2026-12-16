@@ -376,13 +376,30 @@ impl Walk<'_> {
     }
 
     fn rename_dict(&mut self, dict: &Dict, depth: usize) -> Res<Option<Dict>> {
-        let mut changed: Option<Dict> = None;
+        let mut changed = self.rename_separation_info(dict);
         for (key, value) in dict.iter() {
             if let Some(new) = self.rename(value, depth + 1)? {
                 changed.get_or_insert_with(|| dict.clone()).set(key.clone(), new);
             }
         }
         Ok(changed)
+    }
+
+    /// `dict` with its `/DeviceColorant` renamed, when it is a preseparated page's
+    /// `/SeparationInfo` (ISO 32000-2 14.11.4, which requires `/Pages` beside it) naming an
+    /// aliased ink, as a name or a string.
+    fn rename_separation_info(&mut self, dict: &Dict) -> Option<Dict> {
+        dict.get(b"Pages")?;
+        let value = self.doc.resolve(dict.get(b"DeviceColorant")?);
+        let renamed = match &*value {
+            Object::Name(name) => Object::Name(self.aliases.lookup(name)?.to_vec()),
+            Object::String(text) => Object::String(pdfcraft_cos::PdfString::literal(self.aliases.lookup(&text.bytes)?.to_vec())),
+            _ => return None,
+        };
+        self.spaces += 1;
+        let mut out = dict.clone();
+        out.set(b"DeviceColorant".to_vec(), renamed);
+        Some(out)
     }
 
     /// The array as a copy with its colorants renamed, when it is a Separation or DeviceN space
@@ -648,6 +665,39 @@ mod tests {
         image.set(b"ColorSpace".to_vec(), sep("PANTONE 185 C"));
         let stream = doc.add(Object::Stream(Stream::from_raw(image, vec![1, 2, 3])));
         (doc, vec![indirect, resources, stream])
+    }
+
+    /// A preseparated page names its plate's ink in /SeparationInfo /DeviceColorant (ISO 32000-2
+    /// 14.11.4), as a name or a string, directly or in an object of its own.
+    #[test]
+    fn a_pages_separation_info_follows_its_ink() {
+        let text = |t: &str| Object::String(pdfcraft_cos::PdfString::literal(t.as_bytes().to_vec()));
+        for value in [Object::name("Gold"), text("Gold")] {
+            for indirect in [false, true] {
+                let mut doc = Document::new_empty();
+                let mut info = Dict::new();
+                info.set(b"Pages".to_vec(), Object::Array(Vec::new()));
+                info.set(b"DeviceColorant".to_vec(), value.clone());
+                let info = if indirect { Object::Ref(doc.add(Object::Dict(info))) } else { Object::Dict(info) };
+                let mut page = Dict::new();
+                page.set(b"SeparationInfo".to_vec(), info);
+                let page = doc.add(Object::Dict(page));
+                alias_inks(&mut doc, &aliases(&[("Gold", "Silver")])).unwrap();
+                let held = doc.get(page);
+                let info = doc.resolve(held.as_dict().unwrap().get(b"SeparationInfo").unwrap());
+                let now = info.as_dict().unwrap().get(b"DeviceColorant").unwrap().clone();
+                let expected = if matches!(value, Object::Name(_)) { Object::name("Silver") } else { text("Silver") };
+                assert_eq!(now, expected, "indirect: {indirect}");
+            }
+        }
+        // A DeviceColorant key outside a separation dictionary is not ours.
+        let mut doc = Document::new_empty();
+        let mut other = Dict::new();
+        other.set(b"DeviceColorant".to_vec(), Object::name("Gold"));
+        let other = doc.add(Object::Dict(other));
+        let before = snapshot(&doc);
+        alias_inks(&mut doc, &aliases(&[("Gold", "Silver")])).unwrap();
+        assert_eq!(snapshot(&doc), before, "{other:?}");
     }
 
     fn aliases(pairs: &[(&str, &str)]) -> InkAliases {
