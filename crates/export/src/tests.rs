@@ -2022,3 +2022,21 @@ fn centred_headings_and_wrapped_cells_stay_in_their_table() {
     assert!(md.contains(&table), "{md}");
     assert!(md.trim_end().ends_with("render(alert)) |"), "nothing of the table is left after it: {md}");
 }
+
+/// A word whose last letters are set in another colour arrives as two blocks that touch. It is
+/// one word in its table cell, with no space put into it.
+#[test]
+fn a_word_set_in_two_runs_stays_one_word_in_its_cell() {
+    let mut p = table_page();
+    let at = p.blocks.iter().position(|b| b.text == "kWh").unwrap();
+    p.blocks[at].text = "kW".into();
+    p.blocks[at].rect[2] = 246.0;
+    let mut tail = p.blocks[at].clone();
+    tail.text = "h".into();
+    tail.color = [1.0, 0.0, 0.0];
+    tail.rect[0] = 246.0;
+    tail.rect[2] = 252.0;
+    p.blocks.insert(at + 1, tail);
+    let out = crate::markdown(&[p]);
+    assert!(out.contains("kWh"), "{out}");
+}
