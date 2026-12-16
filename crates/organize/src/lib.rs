@@ -665,7 +665,7 @@ pub fn replace_pages(doc: &mut Document, targets: &[usize], src: &Document, src_
     }
     let imported = import_pages(doc, src, src_pages, n)?;
     let all = walk(doc)?;
-    const SHOWN: [&[u8]; 8] = [b"Contents", b"Resources", b"MediaBox", b"CropBox", b"BleedBox", b"TrimBox", b"ArtBox", b"Rotate"];
+    const SHOWN: [&[u8]; 9] = [b"Contents", b"Resources", b"MediaBox", b"CropBox", b"BleedBox", b"TrimBox", b"ArtBox", b"Rotate", b"UserUnit"];
     for (t, new) in targets.iter().zip(&imported) {
         // The imported page with its inherited attributes resolved.
         let (_, inherited) = all.iter().find(|(r, _)| r == new).cloned().unwrap_or((*new, Dict::new()));

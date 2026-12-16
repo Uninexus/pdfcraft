@@ -12027,3 +12027,22 @@ fn inserting_a_blank_page_keeps_the_later_page_labels() {
     insert_blank_page(&mut doc, 4, 612.0, 792.0).unwrap();
     assert_eq!(crate::page_labels(&doc).unwrap(), ["i", "ii", "iii", "1", "2"]);
 }
+
+/// `/UserUnit` sets the size of the page's units, so it goes with the boxes it scales.
+#[test]
+fn replacing_a_page_takes_the_new_pages_user_unit() {
+    let doc_with = |extra: &str| {
+        let b: Vec<String> = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".into(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 306 396] {extra} >>"),
+        ];
+        open(build(&b, "/Root 1 0 R"))
+    };
+    let unit = |d: &Document| page_dict(d, 0).get(b"UserUnit").and_then(Object::as_f64);
+    let mut doc = doc_with("");
+    replace_pages(&mut doc, &[0], &doc_with("/UserUnit 2"), &[0]).unwrap();
+    assert_eq!(unit(&doc), Some(2.0));
+    replace_pages(&mut doc, &[0], &doc_with(""), &[0]).unwrap();
+    assert_eq!(unit(&doc), None);
+}
