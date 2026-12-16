@@ -6165,3 +6165,16 @@ fn asking_about_one_comment_copies_one_annotation_entry() {
     let copied = ANNOTS_ENTRIES_COPIED.with(std::cell::Cell::get);
     assert!(copied <= 2 * n, "{copied} annotation entries copied to ask about {n} annotations");
 }
+
+/// A tap of the pen is a stroke of one point. Erasing part of another stroke leaves it alone.
+#[test]
+fn the_eraser_leaves_a_dot_it_does_not_touch() {
+    let mut doc = fixture();
+    let line: Vec<[f64; 2]> = (0..=10).map(|k| [100.0 + k as f64 * 20.0, 500.0]).collect();
+    let i = add_annotation(&mut doc, &new(0, Shape::Ink { strokes: vec![line, vec![[400.0, 300.0]]] }), &meta("i")).unwrap();
+    assert!(erase_ink(&mut doc, 0, i, &[[200.0, 500.0]], 5.0, &meta("e")).unwrap());
+    let d = &list(&doc, 0)[i];
+    let strokes = d.get(b"InkList").unwrap().as_array().unwrap();
+    assert_eq!(strokes.len(), 3, "the line in two, and the dot");
+    assert!(strokes.iter().any(|s| s.as_array().is_some_and(|s| s.len() == 2)), "{strokes:?}");
+}
