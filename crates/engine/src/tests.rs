@@ -19056,3 +19056,20 @@ fn a_print_preview_source_holds_only_what_the_content_choice_prints() {
     assert!(!subtypes(Content::Document).contains(&note));
     assert!(!subtypes(Content::FormFieldsOnly).contains(&note));
 }
+
+/// A comment dated to the day only takes its place among comments dated to the minute.
+#[test]
+fn a_comment_summary_by_date_places_date_only_comments() {
+    let (mut s, id) = session_with(2);
+    s.apply(id, rect_comment(0, [80.0, 80.0, 120.0, 120.0])).unwrap();
+    let mut newer = s.get(id).unwrap().info.annotations[0].clone();
+    let mut older = newer.clone();
+    newer.contents = Some("written in 2024".into());
+    newer.modified = Some("2024-03-05 10:11".into());
+    newer.modified_pdf = Some("D:20240305101100".into());
+    older.contents = Some("written in 2020".into());
+    older.modified = Some("D:20200101".into());
+    older.modified_pdf = Some("D:20200101".into());
+    let text = comment_summary("doc.pdf", &[newer, older], SummarySort::Date);
+    assert!(text.find("written in 2020").unwrap() < text.find("written in 2024").unwrap(), "{text}");
+}
