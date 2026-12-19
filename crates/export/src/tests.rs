@@ -2089,6 +2089,47 @@ fn right_aligned_columns_of_amounts_are_table_columns() {
     assert!(!md.contains("## "), "no heading is left over: {md}");
 }
 
+/// Two columns of running text (a newsletter) are not a table: their paragraphs overlap in height
+/// but do not start on one line, so the left column is read through and then the right one.
+#[test]
+fn two_columns_of_paragraphs_are_not_a_table() {
+    let sized = |mut b: Block, size: f64, bold: bool| {
+        b.size = size;
+        b.bold = bold;
+        b
+    };
+    let page = Page {
+        width: 612.0,
+        height: 792.0,
+        blocks: vec![
+            sized(block("Library hours", 34.0, 668.0, 126.0, 683.0), 13.0, true),
+            sized(
+                block(
+                    "The library will close early on December 24 and December 31. Regular hours resume on January 2. Visit",
+                    34.0,
+                    619.0,
+                    295.0,
+                    655.0,
+                ),
+                11.0,
+                false,
+            ),
+            sized(block("for details and holiday", 162.0, 619.0, 295.0, 631.0), 11.0, false),
+            sized(block("events.", 34.0, 607.0, 68.0, 619.0), 11.0, false),
+            sized(block("Volunteers needed", 34.0, 579.0, 158.0, 594.0), 13.0, true),
+            sized(block("Snow shovelling for seniors Food bank sorting, Saturdays Coat drive collection", 347.0, 660.0, 489.0, 696.0), 11.0, false),
+            sized(block("Contact the office at 555-0142 to sign up before", 317.0, 637.0, 578.0, 649.0), 11.0, false),
+            sized(block("December 22. Thank you to everyone who helped", 317.0, 625.0, 578.0, 637.0), 11.0, false),
+            sized(block("with the autumn fair; we raised over $4,200 for the youth programs.", 317.0, 601.0, 578.0, 625.0), 11.0, false),
+        ],
+        images: Vec::new(),
+        rules: Vec::new(),
+        background: None,
+    };
+    let md = crate::markdown(&[page]);
+    assert!(!md.contains("| --- |"), "{md}");
+}
+
 /// The address a link carries is not part of a heading's length.
 #[test]
 fn a_heading_that_links_to_a_long_address_is_still_a_heading() {
