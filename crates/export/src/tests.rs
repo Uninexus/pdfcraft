@@ -2023,6 +2023,36 @@ fn centred_headings_and_wrapped_cells_stay_in_their_table() {
     assert!(md.trim_end().ends_with("render(alert)) |"), "nothing of the table is left after it: {md}");
 }
 
+/// Headings centred over their columns, the first two starting at no column's edge, are the table's
+/// first row: not left out of it (and set after it as a heading of their own).
+#[test]
+fn headings_centred_over_left_aligned_columns_stay_in_their_table() {
+    let cell = |t: &str, x0: f64, x1: f64, y0: f64| block(t, x0, y0, x1, y0 + 12.0);
+    let mut blocks = Vec::new();
+    for (t, x0, x1) in [("Office", 42.7, 76.8), ("Closes", 122.4, 161.8), ("Reopens", 196.2, 246.9)] {
+        let mut b = cell(t, x0, x1, 700.0);
+        b.bold = true;
+        blocks.push(b);
+    }
+    for (y, row) in [
+        (680.0, [("Toronto", 31.5, 71.5), ("Dec 24, 1:00 pm", 94.7, 182.8), ("Jan 2", 196.2, 225.6)]),
+        (660.0, [("Vancouver", 31.5, 88.0), ("Dec 24, 12:00 pm", 94.7, 189.5), ("Jan 3", 196.2, 225.6)]),
+    ] {
+        blocks.extend(row.iter().map(|(t, x0, x1)| cell(t, *x0, *x1, y)));
+    }
+    let page = Page { width: 612.0, height: 792.0, blocks, images: Vec::new(), rules: Vec::new(), background: None };
+    let md = crate::markdown(&[page]);
+    let table = [
+        "| **Office** | **Closes** | **Reopens** |",
+        "| --- | --- | --- |",
+        "| Toronto | Dec 24, 1:00 pm | Jan 2 |",
+        "| Vancouver | Dec 24, 12:00 pm | Jan 3 |",
+    ]
+    .join("\n");
+    assert!(md.contains(&table), "{md}");
+    assert!(!md.contains("## "), "no heading is left over: {md}");
+}
+
 /// The address a link carries is not part of a heading's length.
 #[test]
 fn a_heading_that_links_to_a_long_address_is_still_a_heading() {
