@@ -372,3 +372,18 @@ fn text_objects_an_em_apart_are_separate_cells() {
     assert_eq!(read(&row(113.5)), ["86.42", "2,363.58"]);
     assert_eq!(read(&row(108.0)), ["86.42 2,363.58"]);
 }
+
+/// What the wider gap rule leaves alone: letters of a spaced heading (each its own text object)
+/// half an em apart, words a little over half an em apart, and a label and its value a tab apart
+/// (three ems) that stay two cells.
+#[test]
+fn the_em_gap_rule_leaves_spaced_letters_and_word_gaps_alone() {
+    let read =
+        |content: &str| -> Vec<String> { text::reading_blocks(&multi_stream_page(&[content]), 0).unwrap().iter().map(|b| b.text.clone()).collect() };
+    // I (3.34pt) N (8.66pt) V (8.0pt) at 12pt, each 0.5 em (6pt) after the one before.
+    let letters = "BT /F1 12 Tf 72 700 Td (I) Tj ET BT /F1 12 Tf 81.34 700 Td (N) Tj ET BT /F1 12 Tf 96 700 Td (V) Tj ET";
+    assert_eq!(read(letters), ["I N V"]);
+    // "Name:" is 35.34pt wide: a word space and a bit (0.7 em) after it, then a tab (3 em).
+    assert_eq!(read("BT /F1 12 Tf 72 700 Td (Name:) Tj ET BT /F1 12 Tf 115.7 700 Td (Alex) Tj ET"), ["Name: Alex"]);
+    assert_eq!(read("BT /F1 12 Tf 72 700 Td (Name:) Tj ET BT /F1 12 Tf 143.4 700 Td (Alex) Tj ET"), ["Name:", "Alex"]);
+}
