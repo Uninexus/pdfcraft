@@ -386,6 +386,7 @@ fn the_em_gap_rule_leaves_spaced_letters_and_word_gaps_alone() {
     // "Name:" is 35.34pt wide: a word space and a bit (0.7 em) after it, then a tab (3 em).
     assert_eq!(read("BT /F1 12 Tf 72 700 Td (Name:) Tj ET BT /F1 12 Tf 115.7 700 Td (Alex) Tj ET"), ["Name: Alex"]);
     assert_eq!(read("BT /F1 12 Tf 72 700 Td (Name:) Tj ET BT /F1 12 Tf 143.4 700 Td (Alex) Tj ET"), ["Name:", "Alex"]);
+}
 
 /// A wrapped line that opens with a date's day (`2. Visit`) goes on with the sentence above it; the
 /// same line after a finished sentence, or opening a numbered list, is its own item.
