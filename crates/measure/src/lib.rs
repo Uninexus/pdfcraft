@@ -415,7 +415,7 @@ pub fn reading(kind: Kind, points: &[Point], scale: &Scale) -> Result<Reading> {
         0.0
     };
     let delta = match (points.first(), points.last()) {
-        (Some(a), Some(b)) => [(b[0] - a[0]) * scale.x, (b[1] - a[1]) * scale.y],
+        (Some(a), Some(b)) => [(b[0] - a[0]) * scale.x * scale.distance_factor, (b[1] - a[1]) * scale.y * scale.distance_factor],
         _ => [0.0; 2],
     };
     length *= scale.distance_factor;
