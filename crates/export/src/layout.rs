@@ -962,11 +962,26 @@ pub(crate) fn reading_order<T>(page: &Page, parts: Vec<([f64; 4], f64, T)>) -> V
         let v = rb[3].min(pb[3]) - rb[1].max(pb[1]);
         rb[0] >= pb[2] - 1.0 && rb[0] <= pb[2] + INLINE_GAP * ph && v > 0.5 * (rb[3] - rb[1]).min(pb[3] - pb[1])
     };
+    // A piece set on the last line of the item above it, inside that item's box: the item's own
+    // last line has more words after a link or a change of style (the box spans the whole
+    // paragraph, so the piece does not start past its right edge).
+    let on_last_line = |pb: &[f64; 4], ph: f64, rb: &[f64; 4]| {
+        pb[3] - pb[1] > ph * 1.5 && rb[0] >= pb[0] - 1.0 && rb[2] <= pb[2] + 1.0 && rb[1] >= pb[1] - 1.0 && rb[3] <= pb[1] + ph * 1.3
+    };
     let mut remaining: Vec<usize> = (0..parts.len()).collect();
     let mut order: Vec<usize> = Vec::with_capacity(parts.len());
+    // The box of the item whose last line the pieces just placed are finishing.
+    let mut anchor: Option<[f64; 4]> = None;
     while let Some(&top) = remaining.iter().max_by(|&&a, &&b| parts[a].0[3].total_cmp(&parts[b].0[3]).then(parts[b].0[0].total_cmp(&parts[a].0[0]))) {
-        let next_in_column = order.last().and_then(|&prev| {
-            let (pb, ph) = (parts[prev].0, parts[prev].1);
+        // The rest of the last line of the item just placed comes straight after it, whichever
+        // column the highest unread item is in.
+        let rest_of_line = order.last().and_then(|&prev| {
+            let (pb, ph) = (anchor.unwrap_or(parts[prev].0), parts[prev].1);
+            remaining.iter().copied().filter(|&r| on_last_line(&pb, ph, &parts[r].0)).min_by(|&a, &b| parts[a].0[0].total_cmp(&parts[b].0[0]))
+        });
+        let next_in_column = order.last().filter(|_| rest_of_line.is_none()).and_then(|&prev| {
+            // After the pieces that finish a paragraph's last line, the column goes on below the paragraph.
+            let (pb, ph) = (anchor.unwrap_or(parts[prev].0), parts[prev].1);
             if remaining.iter().any(|&r| inline_after(&pb, ph, &parts[r].0)) {
                 return None;
             }
@@ -991,7 +1006,7 @@ pub(crate) fn reading_order<T>(page: &Page, parts: Vec<([f64; 4], f64, T)>) -> V
             });
             (!blocked).then_some(c)
         });
-        let pick = next_in_column.unwrap_or_else(|| {
+        let pick = rest_of_line.or(next_in_column).unwrap_or_else(|| {
             let tb = parts[top].0;
             remaining
                 .iter()
@@ -1000,6 +1015,10 @@ pub(crate) fn reading_order<T>(page: &Page, parts: Vec<([f64; 4], f64, T)>) -> V
                 .min_by(|&a, &b| parts[a].0[0].total_cmp(&parts[b].0[0]).then(parts[b].0[3].total_cmp(&parts[a].0[3])))
                 .unwrap_or(top)
         });
+        anchor = match (rest_of_line, order.last()) {
+            (Some(_), Some(&prev)) => Some(anchor.unwrap_or(parts[prev].0)),
+            _ => None,
+        };
         remaining.retain(|&r| r != pick);
         order.push(pick);
     }
