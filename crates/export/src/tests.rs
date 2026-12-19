@@ -2023,6 +2023,42 @@ fn centred_headings_and_wrapped_cells_stay_in_their_table() {
     assert!(md.trim_end().ends_with("render(alert)) |"), "nothing of the table is left after it: {md}");
 }
 
+/// Columns of amounts set flush right have one right edge and ragged left ones: they are table columns,
+/// and the headings set flush right over them are the first row, not headings of their own.
+#[test]
+fn right_aligned_columns_of_amounts_are_table_columns() {
+    let cell = |t: &str, right: f64, y0: f64| {
+        let width = 6.0 * t.chars().count() as f64;
+        block(t, right - width, y0, right, y0 + 12.0)
+    };
+    let mut blocks = Vec::new();
+    for (y, row) in [
+        (700.0, ["Item", "Qty", "Price", "Total"]),
+        (680.0, ["Standing desk", "1", "$549.00", "$549.00"]),
+        (660.0, ["Monitor arm", "2", "$89.99", "$179.98"]),
+        (640.0, ["Cable tray", "1", "$24.50", "$24.50"]),
+    ] {
+        for (k, t) in row.iter().enumerate() {
+            let mut b =
+                if k == 0 { block(t, 72.0, y, 72.0 + 6.0 * t.chars().count() as f64, y + 12.0) } else { cell(t, [0.0, 330.0, 400.0, 470.0][k], y) };
+            b.bold = y == 700.0;
+            blocks.push(b);
+        }
+    }
+    let page = Page { width: 612.0, height: 792.0, blocks, images: Vec::new(), rules: Vec::new(), background: None };
+    let md = crate::markdown(&[page]);
+    let table = [
+        "| **Item** | **Qty** | **Price** | **Total** |",
+        "| --- | --- | --- | --- |",
+        "| Standing desk | 1 | $549.00 | $549.00 |",
+        "| Monitor arm | 2 | $89.99 | $179.98 |",
+        "| Cable tray | 1 | $24.50 | $24.50 |",
+    ]
+    .join("\n");
+    assert!(md.contains(&table), "{md}");
+    assert!(!md.contains("## "), "no heading is left over: {md}");
+}
+
 /// The address a link carries is not part of a heading's length.
 #[test]
 fn a_heading_that_links_to_a_long_address_is_still_a_heading() {
