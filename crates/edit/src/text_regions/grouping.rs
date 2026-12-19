@@ -302,10 +302,19 @@ fn group_layout(lines: &[TextLine], mixed: bool, rules: &[[f64; 4]]) -> Vec<Text
             let hanging = frame[0] > pr[0]
                 && frame[0] - pr[0] <= tol * 3.0
                 && block.lines.first().and_then(|&i| lines.get(i)).is_some_and(|l| opens_with_marker(l.text.trim_start()));
-            let aligned = (pr[0] - frame[0]).abs() < tol
-                || ((pr[0] + pr[2] - frame[0] - frame[2]) / 2.0).abs() < tol
-                || (pr[2] - frame[2]).abs() < tol
-                || hanging;
+            // The block opens with a list marker and this row starts well left of it: the item's
+            // wrapped rows sit at the marker or right of it, so this is the paragraph after the
+            // list, which the loose test below would read as the item's own row, a marker's
+            // width away.
+            let outdented = block.rows.first().and_then(|r| frame_row_rect(r, lines)).is_some_and(|first_row| {
+                first_row[0] - frame[0] > tol * 0.3
+                    && block.lines.first().and_then(|&i| lines.get(i)).is_some_and(|l| opens_with_marker(l.text.trim_start()))
+            });
+            let aligned = !outdented
+                && ((pr[0] - frame[0]).abs() < tol
+                    || ((pr[0] + pr[2] - frame[0] - frame[2]) / 2.0).abs() < tol
+                    || (pr[2] - frame[2]).abs() < tol
+                    || hanging);
             // Once a paragraph has two rows, its own leading is the measured baseline gap. A
             // blank line is about twice that, so a wider gap is the next paragraph (#2517). A
             // single row uses the text object's TL when it has one: a gap equal to that TL

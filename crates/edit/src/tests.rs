@@ -5454,6 +5454,22 @@ fn a_wrapped_list_item_keeps_its_continuation_and_the_items_after_it() {
     );
 }
 
+/// The paragraph after a list sits at the margin, left of the last item's bullet and a step below it
+/// that matches the step to the line after it: it is not another row of that item, and an edit of the
+/// item must not take it along.
+#[test]
+fn the_paragraph_after_a_list_is_not_part_of_the_last_item() {
+    let doc = text_page(
+        "BT /F1 11 Tf 1 0 0 1 81.2 420 Tm (\\225 First item.) Tj ET \
+         BT /F1 11 Tf 1 0 0 1 81.2 403.7 Tm (\\225 Last item.) Tj ET \
+         BT /F1 11 Tf 1 0 0 1 72 377.4 Tm (Sincerely,) Tj ET \
+         BT /F1 11 Tf 1 0 0 1 72 351.1 Tm (Alex Morgan) Tj ET",
+    );
+    let blocks = text::text_blocks(&doc, 0).unwrap();
+    let texts: Vec<&str> = blocks.iter().map(|b| b.text.as_str()).collect();
+    assert_eq!(texts, ["\u{2022} First item.", "\u{2022} Last item.", "Sincerely,", "Alex Morgan"]);
+}
+
 fn page_content_bytes(doc: &Document, page: usize) -> Vec<u8> {
     let p = pdfcraft_model::pages(doc).swap_remove(page);
     let c = p.dict.get(b"Contents").unwrap();
