@@ -507,6 +507,8 @@ fn text_lines_in(
     let res = p.dict.get(b"Resources").map(|r| doc.resolve(r)).and_then(|r| r.as_dict().cloned()).unwrap_or_default();
     let mut cache = HashMap::new();
     let mut lines: Vec<TextLine> = Vec::new();
+    let rules = crate::rules::page_rules_of(doc, p).unwrap_or_default();
+    let rules = rules.as_slice();
     let mut carry = Carry::new();
     // The streams are one stream in pieces (§7.8.2), split between any two tokens: parse them
     // joined, so an operator whose operands end one piece still has them.
@@ -550,6 +552,7 @@ fn text_lines_in(
                     }))
                 && near
                 && (s.text.trim().is_empty() || lines.last().is_some_and(|l| same_cell(l, &s)))
+                && !lines.last().is_some_and(|l| cell_border_between(rules, l.rect, s.rect, s.size))
                 // An OCR layer is one text object over the whole scan: its words continue a line
                 // only across a word space, not across a table cell or a tab stop.
                 && (s.state.render_mode != 3 || (gap < pen.size * 0.6 && !invisible_apart))
@@ -600,6 +603,7 @@ fn text_lines_in(
                 actual_text: s.actual_text,
                 clips: s.state.render_mode >= 4,
                 clip: clip_box(&s.state.clip),
+                cell: cell_of(rules, s.rect),
                 unreadable_mode: s.state.unreadable.as_deref().map(str::to_owned),
                 runs: vec![(s.text.clone(), s.ink.len(), false)],
                 soft_break: s.soft_break,
@@ -669,6 +673,15 @@ fn compatible_word(line: &TextLine, shown: &Shown) -> bool {
 /// Runs closer than this many sizes are one word or phrase even with a rule between them:
 /// letters typed into the boxes of a comb.
 const CELL_GAP: f64 = 0.5;
+
+/// The ruled cell a box sits in: the nearest upright rule left of its start and the nearest right of its
+/// end, among those that cross its middle. Infinite on a side with none.
+pub(crate) fn cell_of(rules: &[[f64; 4]], rect: [f64; 4]) -> [f64; 2] {
+    let middle = (rect[1] + rect[3]) / 2.0;
+    rules.iter().filter(|r| r[2] - r[0] <= 2.0 && r[1] <= middle && r[3] >= middle).fold([f64::NEG_INFINITY, f64::INFINITY], |[l, h], r| {
+        [if r[2] <= rect[0] + 0.5 { l.max(r[2]) } else { l }, if r[0] >= rect[2] - 0.5 { h.min(r[0]) } else { h }]
+    })
+}
 
 /// Whether an upright rule stands in the gap between the box `before` and the box `after` to its
 /// right, at the height of the text: they are then neighbouring table cells.
@@ -743,6 +756,7 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, s: Shown, stream
             actual_text: s.actual_text,
             clips: s.state.render_mode >= 4,
             clip: clip_box(&s.state.clip),
+            cell: cell_of(rules, s.rect),
             unreadable_mode: s.state.unreadable.as_deref().map(str::to_owned),
             runs: vec![(s.text.clone(), s.ink.len(), false)],
             soft_break: s.soft_break,

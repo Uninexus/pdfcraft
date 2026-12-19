@@ -132,6 +132,9 @@ pub struct TextLine {
     /// The box around what the clip in force at the line's last run leaves visible, when there is one: a
     /// run next to it that the clip does not cover belongs to another cell (see `interp::centre_in`).
     clip: Option<[f64; 4]>,
+    /// The ruled cell the line sits in, as the nearest upright rules left of its start and right of its
+    /// end at its height (infinite where there is none): lines in different cells are separate text.
+    cell: [f64; 2],
     /// Why the line can't be edited: its font's writing mode (its CMap's `WMode`) couldn't be read,
     /// so which way its glyphs advance is unknown. The line is listed as horizontal text.
     unreadable_mode: Option<String>,

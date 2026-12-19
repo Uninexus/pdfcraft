@@ -249,6 +249,7 @@ fn group_layout(lines: &[TextLine], mixed: bool, rules: &[[f64; 4]]) -> Vec<Text
                 && (mixed || same_style(prev, line))
                 && same_plane(prev, line)
                 && prev.shares_cell(line)
+                && prev.cell == line.cell
                 // A superscript or subscript run (a footnote marker, say) sits on the same visual
                 // row as the text around it, raised or lowered by `Ts` from the body baseline
                 // (#3252). That shift is typically up to half the body size, not the marker's own

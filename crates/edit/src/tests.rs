@@ -5493,6 +5493,23 @@ fn text_clipped_to_neighbouring_cells_is_not_one_line() {
     assert_eq!(blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["The first row of a box that wraps."]);
 }
 
+/// Table cells drawn with thin filled bars for borders (as browsers print them) and close text in
+/// each are separate lines and separate paragraphs; without the bars the same text is one line. An
+/// edit of one cell then leaves the cell beside it as it was.
+#[test]
+fn cells_ruled_with_filled_bars_are_separate_lines() {
+    let text = "BT /F1 12 Tf 1 0 0 1 72 700 Tm (Dec 24, 1:00 pm) Tj ET BT /F1 12 Tf 1 0 0 1 172 700 Tm (Jan 2) Tj ET";
+    let bars = "q 71 690 0.75 20 re f 166 690 0.75 20 re f 240 690 0.75 20 re f Q ";
+    let ruled = text_page(&format!("{bars}{text}"));
+    let texts: Vec<String> = text::text_lines(&ruled, 0).unwrap().into_iter().map(|l| l.text).collect();
+    assert_eq!(texts, ["Dec 24, 1:00 pm", "Jan 2"]);
+    let blocks = text::text_blocks(&ruled, 0).unwrap();
+    assert_eq!(blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["Dec 24, 1:00 pm", "Jan 2"]);
+    let plain = text_page(text);
+    let texts: Vec<String> = text::text_lines(&plain, 0).unwrap().into_iter().map(|l| l.text).collect();
+    assert_eq!(texts, ["Dec 24, 1:00 pm Jan 2"]);
+}
+
 fn page_content_bytes(doc: &Document, page: usize) -> Vec<u8> {
     let p = pdfcraft_model::pages(doc).swap_remove(page);
     let c = p.dict.get(b"Contents").unwrap();
