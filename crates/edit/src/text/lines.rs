@@ -707,7 +707,7 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, s: Shown, stream
                         && fill_color(&s.state.fill) == l.color
                         && same_paint(l, &s.state)
                 }))
-            && pen.continues(&s, if bt == s.bt { 3.0 } else { 1.5 }).0
+            && pen.continues(&s, if bt == s.bt { 3.0 } else { 0.9 }).0
             && (s.text.trim().is_empty() || lines.last().is_some_and(|l| same_cell(l, &s)))
             && !lines.last().is_some_and(|l| cell_border_between(rules, l.rect, s.rect, s.size))
     });

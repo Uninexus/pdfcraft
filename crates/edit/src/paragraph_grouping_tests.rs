@@ -359,3 +359,16 @@ fn a_ruled_line_between_runs_keeps_table_cells_apart() {
     // A line elsewhere on the page separates nothing.
     assert_eq!(read(&format!("102 600 m 102 625 l S {texts}")), ["Pens 4"]);
 }
+
+/// The amount columns of a borderless statement, set a full em apart in text objects of their own,
+/// are separate cells: read as one, "86.42" and "2,363.58" would be a single "86.42 2,363.58". A
+/// gap under that, as between two words that are separate text objects, still reads as one line.
+#[test]
+fn text_objects_an_em_apart_are_separate_cells() {
+    let read =
+        |content: &str| -> Vec<String> { text::reading_blocks(&multi_stream_page(&[content]), 0).unwrap().iter().map(|b| b.text.clone()).collect() };
+    // "86.42" ends at 72 + 5 glyphs of 12 × 0.556 or 0.278 em = 72 + 29.4; "2,363.58" starts an em later.
+    let row = |second: f64| format!("BT /F1 12 Tf 72 700 Td (86.42) Tj ET BT /F1 12 Tf {second} 700 Td (2,363.58) Tj ET");
+    assert_eq!(read(&row(113.5)), ["86.42", "2,363.58"]);
+    assert_eq!(read(&row(108.0)), ["86.42 2,363.58"]);
+}
