@@ -264,6 +264,9 @@ fn group_layout(lines: &[TextLine], mixed: bool, rules: &[[f64; 4]]) -> Vec<Text
                         && (prev.frame_origin().1 - line.frame_origin().1).abs() < prev.size.max(line.size) * 0.5))
                 && gap >= -prev.size.min(line.size) * 0.2
                 && gap < prev.size.max(line.size) * 1.5
+                // Text objects set apart by more than a word space are the cells of a row, not one line
+                // of words (a borderless table): a rewrite of one would close the gap up.
+                && (mixed || prev.origin.bt_op == line.origin.bt_op || gap < prev.size.max(line.size) * 0.9)
                 && !cell_border_between(rules, prev.rect, line.rect, line.size)
                 // Separate same-style text objects that merely touch or overlap, with no space
                 // between them, are separate labels (for example a paragraph dragged against
