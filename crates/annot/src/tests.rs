@@ -6208,3 +6208,14 @@ fn properties_report_a_border_array_width() {
     assert_eq!(props(&doc, 0, 0).unwrap().width, Some(4.0));
     assert_eq!(props(&doc, 0, 1).unwrap().width, Some(2.0), "/BS overrides /Border");
 }
+
+/// Quotation marks of word processors close an address as straight ones do.
+#[test]
+fn curly_quotes_and_guillemets_end_a_web_address() {
+    let found = |s: &str| -> Vec<String> { crate::links::find_urls(&s.chars().collect::<Vec<_>>()).into_iter().map(|(_, u)| u).collect() };
+    assert_eq!(
+        found("see \u{201c}https://example.com/page\u{201d} and \u{ab}www.example.org\u{bb}"),
+        ["https://example.com/page", "http://www.example.org"]
+    );
+    assert_eq!(found("it\u{2019}s https://example.com/a\u{2019}"), ["https://example.com/a"]);
+}
