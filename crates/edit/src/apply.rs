@@ -5,8 +5,8 @@ use super::marks::{
     matrix_number, n, picture, read, rgb, shrink_matrix,
 };
 use super::place::{
-    END, Isolation, add_page_resources, add_resources, begin, check, check_on_top, content_list, contents, first_wrapper, free_font_name, insert_at,
-    isolation, page_fonts, page_list, page_now, place, place_at, place_inside_wrapper, stream_tag, undrawable, wrapper_role,
+    END, Isolation, add_page_resources, begin, check, check_on_top, content_list, contents, first_wrapper, free_font_name, insert_at, isolation,
+    page_fonts, page_list, page_now, place, place_at, place_inside_wrapper, stream_tag, undrawable, wrapper_role,
 };
 use super::{Document, EditError, ObjRef, Object, added, backdrop, helvetica_width};
 
@@ -477,7 +477,7 @@ fn add_watermark_in_place(doc: &mut Document, pages: &[usize], wm: &Watermark, r
             let [cx, cy] = wm.centre((w, h), crate::marks::fitted(src, (w, h), wm.scale).1);
             content.push_str(&picture(src, (w, h), wm.scale, wm.rotation, [cx - w / 2.0, cy - h / 2.0]));
             content.push_str(END);
-            add_resources(doc, &page, Some(opacity), None)?;
+            add_page_resources(doc, &page, Some(opacity), &[])?;
             add_picture_resource(doc, &page_now(doc, &listed[i]), src)?;
             let page = &page_now(doc, &listed[i]);
             place(doc, page, MarkKind::Watermark, content.into_bytes(), wm.behind)?;
@@ -488,10 +488,12 @@ fn add_watermark_in_place(doc: &mut Document, pages: &[usize], wm: &Watermark, r
         let (s, c) = wm.rotation.to_radians().sin_cos();
         let height = size * 1.15 * (lines.len() as f64 - 1.0) + size;
         let [cx, cy] = wm.centre((w, h), (widest * size, height));
+        // Helvetica under the usual name, unless the page draws another font by it.
+        let face = free_font_name(doc, &page_fonts(doc, &page), "PCHelv", "Helvetica");
         let mut content = begin(MarkKind::Watermark, "Watermark", page.view_matrix(doc)).into_bytes();
         content.extend(
             format!(
-                "/{} gs\n{} {} {} {} {} {} cm\nBT\n/PCHelv {} Tf\n{}\n",
+                "/{} gs\n{} {} {} {} {} {} cm\nBT\n/{face} {} Tf\n{}\n",
                 crate::place::opacity_name(doc, &page, opacity),
                 n(c),
                 n(s),
@@ -515,14 +517,14 @@ fn add_watermark_in_place(doc: &mut Document, pages: &[usize], wm: &Watermark, r
                 -tw / 2.0,
                 total / 2.0 - li as f64 * line_h - size * 0.35,
                 size,
-                "PCHelv",
+                &face,
                 |s| helvetica_width(s, size),
                 &mut current,
             );
         }
         content.extend_from_slice(b"ET\n");
         content.extend_from_slice(END.as_bytes());
-        add_resources(doc, &page, Some(opacity), None)?;
+        add_page_resources(doc, &page, Some(opacity), &[(face.clone().into_bytes(), "Helvetica")])?;
         thai.add_to(doc, &page_now(doc, &listed[i]))?;
         let page = &page_now(doc, &listed[i]);
         place(doc, page, MarkKind::Watermark, content, wm.behind)?;

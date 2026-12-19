@@ -18690,3 +18690,24 @@ fn a_background_does_not_replace_a_page_font_named_pchelv() {
     let font = doc.resolve(fonts.get(b"PCHelv").unwrap());
     assert_eq!(font.as_dict().unwrap().name(b"BaseFont"), Some(&b"Courier"[..]));
 }
+
+/// The watermark draws in Helvetica under a name of its own where the page already has another
+/// font by the usual one.
+#[test]
+fn a_watermark_does_not_replace_a_page_font_named_pchelv() {
+    let mut doc = fixture();
+    let page = pdfcraft_model::pages(&doc)[0].clone();
+    let mut font = Dict::new();
+    font.set(b"PCHelv".to_vec(), Object::Ref(pdfcraft_cos::ObjRef::new(8, 0)));
+    let mut res = Dict::new();
+    res.set(b"Font".to_vec(), Object::Dict(font));
+    doc.update_dict(page.obj, |d| d.set(b"Resources".to_vec(), Object::Dict(res))).unwrap();
+    add_watermark(&mut doc, &[0], &Watermark { text: "DRAFT".into(), ..Watermark::default() }, false).unwrap();
+    let page = pdfcraft_model::pages(&doc)[0].clone();
+    let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
+    let fonts = doc.resolve(res.get(b"Font").unwrap()).as_dict().cloned().unwrap();
+    let base = |name: &[u8]| doc.resolve(fonts.get(name).unwrap()).as_dict().unwrap().name(b"BaseFont").map(<[u8]>::to_vec);
+    assert_eq!(base(b"PCHelv"), Some(b"Courier".to_vec()), "the page's own font is untouched");
+    assert_eq!(base(b"PCHelv_1"), Some(b"Helvetica".to_vec()));
+    assert!(streams(&doc, 0).iter().any(|s| s.contains("/PCHelv_1 ") && s.contains("DRAFT")), "{:?}", streams(&doc, 0));
+}
