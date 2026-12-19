@@ -2128,6 +2128,14 @@ fn two_columns_of_paragraphs_are_not_a_table() {
     };
     let md = crate::markdown(&[page]);
     assert!(!md.contains("| --- |"), "{md}");
+    // The words that follow the link on the paragraph's last line stay with it, and the left
+    // column is read through before the right one starts.
+    let at = |t: &str| md.find(t).unwrap_or_else(|| panic!("{t}: {md}"));
+    assert!(at("January 2. Visit") < at("for details and holiday"), "{md}");
+    assert!(at("for details and holiday") < at("events."), "{md}");
+    assert!(at("events.") < at("Volunteers needed"), "{md}");
+    assert!(at("Volunteers needed") < at("Snow shovelling"), "{md}");
+    assert!(at("Snow shovelling") < at("Contact the office"), "{md}");
 }
 
 /// The address a link carries is not part of a heading's length.
