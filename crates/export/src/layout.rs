@@ -490,7 +490,25 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
         let k = cols.partition_point(|(e, _)| *e < x - COL_TOL);
         cols.get(k).filter(|(e, _)| (*e - x).abs() <= COL_TOL).map(|_| k)
     };
+    // Where each column's cells reach, left to right: a heading centred over its column starts at no
+    // column's edge, but its middle is under the cells.
+    let extents: Vec<[f64; 2]> = cols
+        .iter()
+        .map(|(_, members)| {
+            members
+                .iter()
+                .filter_map(|&i| blocks.get(i))
+                .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], b| [lo.min(b.rect[0]), hi.max(b.rect[2])])
+        })
+        .collect();
+    let centred_over = |b: &Block| -> Option<usize> {
+        let middle = (b.rect[0] + b.rect[2]) / 2.0;
+        let mut over = extents.iter().enumerate().filter(|(_, e)| e[0] - COL_TOL <= middle && middle <= e[1] + COL_TOL);
+        let first = over.next()?.0;
+        over.next().is_none().then_some(first)
+    };
     // Assign every cell-like block to its nearest column (within tolerance).
+
     let mut rows: Vec<Vec<(usize, usize)>> = Vec::new(); // (column index, block index), top to bottom
     // Each row's vertical span, and each block's row.
     let mut row_spans: Vec<[f64; 2]> = Vec::new();
@@ -498,12 +516,38 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
     let from = continued_from(blocks);
     let mut order: Vec<usize> = (0..blocks.len()).collect();
     order.sort_by(|a, b| blocks[*b].rect[3].total_cmp(&blocks[*a].rect[3]).then(blocks[*a].rect[0].total_cmp(&blocks[*b].rect[0])));
-    for &bi in &order {
+    for (at, &bi) in order.iter().enumerate() {
         let b = &blocks[bi];
         if !cell_like(bi, b) {
             continue;
         }
-        let Some(ci) = column_at(b.rect[0]) else {
+        // A cell on a column's edge beside this block on its line (the order is by top edge, so such cells
+        // are the neighbours whose tops are within its height).
+        let beside = |range: &mut dyn Iterator<Item = &usize>| {
+            range.take_while(|&&j| blocks.get(j).is_some_and(|o| (o.rect[3] - b.rect[3]).abs() <= b.rect[3] - b.rect[1])).any(|&j| {
+                col_of.get(j).copied().flatten().is_some()
+                    && blocks.get(j).is_some_and(|o| {
+                        o.rect[3].min(b.rect[3]) - o.rect[1].max(b.rect[1]) > 0.5 * (o.rect[3] - o.rect[1]).min(b.rect[3] - b.rect[1])
+                    })
+            })
+        };
+        let mate = beside(&mut order.iter().skip(at + 1)) || beside(&mut order.iter().take(at).rev());
+        let in_row = rows
+            .last()
+            .and_then(|row| row.first())
+            .zip(row_spans.last())
+            .map(|((_, fi), span)| {
+                let rb = &blocks[*fi];
+                let overlap = rb.rect[3].min(b.rect[3]) - rb.rect[1].max(b.rect[1]);
+                // Or the block lies within the row's height: the next line of a cell beside a
+                // taller one (a cell's text wraps onto a second line while the first cell holds one).
+                let within = span[1].min(b.rect[3]) - span[0].max(b.rect[1]);
+                overlap > 0.5 * (rb.rect[3] - rb.rect[1]).min(b.rect[3] - b.rect[1]) || within > 0.5 * (b.rect[3] - b.rect[1])
+            })
+            .unwrap_or(false);
+        // A block that starts at no column's edge belongs to the column it is centred over only when it
+        // sits on a row already begun: it is a heading over its column, not a stray line of text.
+        let Some(ci) = column_at(b.rect[0]).or_else(|| if mate || in_row { centred_over(b) } else { None }) else {
             // A block that runs on from a cell on its line (a link, a word in another font) is
             // more of that cell, though it starts at no column's edge.
             let cell_from = from.get(bi).copied().flatten().and_then(|ai| Some((ai, row_of.get(ai).copied().flatten()?)));
@@ -522,20 +566,7 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
             }
             continue;
         };
-        let joins = rows
-            .last()
-            .and_then(|row| row.first())
-            .zip(row_spans.last())
-            .map(|((_, fi), span)| {
-                let rb = &blocks[*fi];
-                let overlap = rb.rect[3].min(b.rect[3]) - rb.rect[1].max(b.rect[1]);
-                // Or the block lies within the row's height: the next line of a cell beside a
-                // taller one (a cell's text wraps onto a second line while the first cell holds one).
-                let within = span[1].min(b.rect[3]) - span[0].max(b.rect[1]);
-                overlap > 0.5 * (rb.rect[3] - rb.rect[1]).min(b.rect[3] - b.rect[1]) || within > 0.5 * (b.rect[3] - b.rect[1])
-            })
-            .unwrap_or(false);
-        if joins {
+        if in_row {
             if let Some(row) = rows.last_mut() {
                 row.push((ci, bi));
             }
