@@ -386,4 +386,20 @@ fn the_em_gap_rule_leaves_spaced_letters_and_word_gaps_alone() {
     // "Name:" is 35.34pt wide: a word space and a bit (0.7 em) after it, then a tab (3 em).
     assert_eq!(read("BT /F1 12 Tf 72 700 Td (Name:) Tj ET BT /F1 12 Tf 115.7 700 Td (Alex) Tj ET"), ["Name: Alex"]);
     assert_eq!(read("BT /F1 12 Tf 72 700 Td (Name:) Tj ET BT /F1 12 Tf 143.4 700 Td (Alex) Tj ET"), ["Name:", "Alex"]);
+
+/// A wrapped line that opens with a date's day (`2. Visit`) goes on with the sentence above it; the
+/// same line after a finished sentence, or opening a numbered list, is its own item.
+#[test]
+fn a_wrapped_day_number_is_not_a_list_item() {
+    let read =
+        |content: &str| -> Vec<String> { text::reading_blocks(&multi_stream_page(&[content]), 0).unwrap().iter().map(|b| b.text.clone()).collect() };
+    let rows = |a: &str, b: &str| format!("BT /F1 12 Tf 72 700 Td ({a}) Tj ET BT /F1 12 Tf 72 686 Td ({b}) Tj ET");
+    assert_eq!(
+        read(&rows("Regular hours resume on January", "2. Visit our site for details.")),
+        ["Regular hours resume on January 2. Visit our site for details."]
+    );
+    // After a finished sentence the number is an item.
+    assert_eq!(read(&rows("Regular hours resume.", "2. Visit our site for details.")), ["Regular hours resume.", "2. Visit our site for details."]);
+    // A list's own first item and its later ones stay items.
+    assert_eq!(read(&rows("1. Buy milk and", "2. Call home")), ["1. Buy milk and", "2. Call home"]);
 }

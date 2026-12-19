@@ -237,6 +237,24 @@ fn starts_list_item(row: &[usize], lines: &[TextLine]) -> bool {
     row.iter().filter_map(|i| lines.get(*i)).map(|l| l.text.trim_start()).find(|t| !t.is_empty()).is_some_and(opens_with_marker)
 }
 
+/// A row that opens with a number and a full stop (`2. Visit`) where a sentence wrapped, not where an
+/// item began: the paragraph so far opens with no marker of its own and its last row stops
+/// short of the end of a sentence, so the line is that sentence's next words (a date, "page 3.").
+/// The number is not 1, which opens a list.
+fn wrapped_number(block: &TextBlock, row: &[usize], lines: &[TextLine]) -> bool {
+    let text = |r: &[usize]| r.iter().filter_map(|i| lines.get(*i)).map(|l| l.text.as_str()).collect::<String>();
+    let this = text(row);
+    let this = this.trim_start();
+    let digits = this.chars().take_while(char::is_ascii_digit).count();
+    let numbered = digits > 0 && this.get(digits..).is_some_and(|rest| rest.starts_with(". ") || rest.starts_with(") "));
+    if !numbered || this.get(..digits).is_some_and(|n| n.trim_start_matches('0') == "1") {
+        return false;
+    }
+    let Some(first) = block.rows.first().map(|r| text(r)) else { return false };
+    let Some(last) = block.rows.last().map(|r| text(r)) else { return false };
+    !opens_with_marker(first.trim_start()) && last.trim_end().chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == ',')
+}
+
 fn group_layout(lines: &[TextLine], mixed: bool, rules: &[[f64; 4]]) -> Vec<TextBlock> {
     let mut rows: Vec<Vec<usize>> = Vec::new();
     for (i, line) in lines.iter().enumerate() {
@@ -292,7 +310,7 @@ fn group_layout(lines: &[TextLine], mixed: bool, rules: &[[f64; 4]]) -> Vec<Text
             // A bullet of its own opens a list item (#2564): such a row is a new paragraph, and
             // letting it join is what made an edit of the row above delete this item and the ones
             // after it.
-            if starts_list_item(row, lines) {
+            if starts_list_item(row, lines) && !wrapped_number(block, row, lines) {
                 return false;
             }
             let Some(prev_row) = block.rows.last() else { return false };
