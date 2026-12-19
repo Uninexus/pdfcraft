@@ -4478,3 +4478,26 @@ fn page_text_is_held_compactly() {
     assert_eq!(text.line_of.capacity(), text.line_of.len());
     assert_eq!(text.space_before.capacity(), text.space_before.len());
 }
+
+#[test]
+fn a_number_is_not_a_whole_word_inside_a_longer_number() {
+    let mut v = Vec::new();
+    word(&mut v, "raised", 10.0, 10.0, 6.0);
+    word(&mut v, "$4,200", 50.0, 10.0, 6.0);
+    word(&mut v, "of", 100.0, 10.0, 6.0);
+    word(&mut v, "4.5", 120.0, 10.0, 6.0);
+    word(&mut v, "before", 160.0, 10.0, 6.0);
+    word(&mut v, "December", 210.0, 10.0, 6.0);
+    word(&mut v, "20.", 270.0, 10.0, 6.0);
+    word(&mut v, "December", 300.0, 10.0, 6.0);
+    word(&mut v, "2026", 360.0, 10.0, 6.0);
+    let t = layout(v);
+    assert!(t.find_opts("200", false, true).is_empty(), "200 inside 4,200");
+    assert!(t.find_opts("4", false, true).is_empty(), "4 inside 4,200 and 4.5");
+    assert!(t.find_opts("5", false, true).is_empty(), "5 inside 4.5");
+    assert!(t.find_opts("December 20", false, true).len() == 1, "the date that ends a sentence still matches, not 2026");
+    assert_eq!(t.find_opts("4,200", false, true).len(), 1);
+    assert_eq!(t.find_opts("20", false, true).len(), 1, "20 ending a sentence is whole; 2026 is not");
+    // Without the option, parts of a number are found as before.
+    assert_eq!(t.find_opts("200", false, false).len(), 1);
+}
