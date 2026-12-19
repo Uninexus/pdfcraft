@@ -492,6 +492,30 @@ fn with_right_aligned(
     cols
 }
 
+/// Whether the cells of the rows that hold two of them start on one line, for most of those rows.
+fn cells_start_together(blocks: &[Block], run: &[Vec<(usize, usize)>]) -> bool {
+    let (mut both, mut level) = (0usize, 0usize);
+    for row in run {
+        // The highest top of each column's blocks in the row.
+        let mut tops: Vec<(usize, f64, f64)> = Vec::new(); // (column, top, size)
+        for (ci, bi) in row {
+            let Some(b) = blocks.get(*bi) else { continue };
+            match tops.iter_mut().find(|t| t.0 == *ci) {
+                Some(t) if b.rect[3] > t.1 => (t.1, t.2) = (b.rect[3], b.size),
+                Some(_) => {}
+                None => tops.push((*ci, b.rect[3], b.size)),
+            }
+        }
+        if let [first, .., last] = tops.as_slice() {
+            both += 1;
+            if (first.1 - last.1).abs() <= first.2.min(last.2) * 0.5 {
+                level += 1;
+            }
+        }
+    }
+    both < 2 || level * 3 >= both * 2
+}
+
 /// Detect tables in a page's blocks from their text layout: columns are left edges shared by
 /// several short blocks, rows are blocks whose vertical spans overlap. Two columns of two rows
 /// are a table only when `rules` (the page's ruled lines) draw its grid. Returns the tables and,
@@ -656,6 +680,9 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
             None
         };
         let ok = (ncols >= 3 || (ncols == 2 && (run.len() >= 3 || frame.is_some()))) && ncols <= MAX_COLS;
+        // Two columns of running text read side by side, with nothing ruled between them, only
+        // overlap in height: the cells of a table start on one line, a column's paragraphs do not.
+        let ok = ok && (frame.is_some() || ncols != 2 || cells_start_together(blocks, run));
         if !ok {
             run.clear();
             return;
