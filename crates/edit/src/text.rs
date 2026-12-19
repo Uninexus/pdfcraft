@@ -129,6 +129,9 @@ pub struct TextLine {
     /// does not require one rendering mode, so a line that starts as ink can continue as a mask;
     /// [`refuse_clipping_text`] reads this rather than the origin's mode alone.
     clips: bool,
+    /// The box around what the clip in force at the line's last run leaves visible, when there is one: a
+    /// run next to it that the clip does not cover belongs to another cell (see `interp::centre_in`).
+    clip: Option<[f64; 4]>,
     /// Why the line can't be edited: its font's writing mode (its CMap's `WMode`) couldn't be read,
     /// so which way its glyphs advance is unknown. The line is listed as horizontal text.
     unreadable_mode: Option<String>,
@@ -150,6 +153,13 @@ pub struct TextLine {
 }
 
 impl TextLine {
+    /// Whether each line is drawn in the other's clip: lines clipped to different cells (a label and the
+    /// value beside it) are separate text, and joined, an edit would sit in one cell's clip and the part
+    /// past it would be cut off.
+    pub(crate) fn shares_cell(&self, other: &TextLine) -> bool {
+        interp::centre_in(other.rect, self.clip) && interp::centre_in(self.rect, other.clip)
+    }
+
     /// Refuses editing a line whose font's writing mode couldn't be read (§9.7.4.3).
     fn ensure_editable(&self) -> Result<(), EditError> {
         self.unreadable_mode.as_ref().map_or(Ok(()), |why| Err(EditError::Invalid(why.clone())))

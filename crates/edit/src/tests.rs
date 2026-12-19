@@ -5470,6 +5470,29 @@ fn the_paragraph_after_a_list_is_not_part_of_the_last_item() {
     assert_eq!(texts, ["\u{2022} First item.", "\u{2022} Last item.", "Sincerely,", "Alex Morgan"]);
 }
 
+/// A label and the value beside it, each clipped to its own cell, are two lines: one line would be
+/// edited into the label's clip, and a longer value would be cut off at its edge. The same runs with
+/// no clips are one line.
+#[test]
+fn text_clipped_to_neighbouring_cells_is_not_one_line() {
+    let cells = text_page(
+        "q 100 700 90 14 re W n BT /F1 12 Tf 1 0 0 1 102 703 Tm (WORKORDER:) Tj ET Q \
+         q 190 700 110 14 re W n BT /F1 12 Tf 1 0 0 1 190.5 703 Tm (381840) Tj ET Q",
+    );
+    let texts: Vec<String> = text::text_lines(&cells, 0).unwrap().into_iter().map(|l| l.text).collect();
+    assert_eq!(texts, ["WORKORDER:", "381840"]);
+    let open = text_page(
+        "BT /F1 12 Tf 1 0 0 1 102 703 Tm (WORKORDER:) Tj ET \
+         BT /F1 12 Tf 1 0 0 1 190.5 703 Tm (381840) Tj ET",
+    );
+    let texts: Vec<String> = text::text_lines(&open, 0).unwrap().into_iter().map(|l| l.text).collect();
+    assert_eq!(texts, ["WORKORDER: 381840"]);
+    // Rows in one clipped box are still one paragraph.
+    let boxed = text_page("q 100 660 200 60 re W n BT /F1 12 Tf 14 TL 1 0 0 1 102 703 Tm (The first row of a) Tj T* (box that wraps.) Tj ET Q");
+    let blocks = text::text_blocks(&boxed, 0).unwrap();
+    assert_eq!(blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["The first row of a box that wraps."]);
+}
+
 fn page_content_bytes(doc: &Document, page: usize) -> Vec<u8> {
     let p = pdfcraft_model::pages(doc).swap_remove(page);
     let c = p.dict.get(b"Contents").unwrap();

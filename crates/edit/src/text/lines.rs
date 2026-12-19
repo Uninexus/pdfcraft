@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use super::fallback::{adopt_source_font, continues_font, same_paint};
-use super::interp::{Carry, Clip, Origin, Pen, Shown, TextState, Ts, clip_shows, clip_within, direction, interpret, region, to_frame, union};
+use super::interp::{
+    Carry, Clip, Origin, Pen, Shown, TextState, Ts, centre_in, clip_box, clip_shows, clip_within, direction, interpret, region, to_frame, union,
+};
 use super::{DecodeBudget, Dict, Document, EditError, HashMap, Matrix, Object, Op, Pieces, Stream, TextLine, parse, serialize_ops};
 
 impl TextLine {
@@ -536,6 +538,7 @@ fn text_lines_in(
                             && same_paint(l, &s.state)
                     }))
                 && near
+                && (s.text.trim().is_empty() || lines.last().is_some_and(|l| same_cell(l, &s)))
                 // An OCR layer is one text object over the whole scan: its words continue a line
                 // only across a word space, not across a table cell or a tab stop.
                 && (s.state.render_mode != 3 || (gap < pen.size * 0.6 && !invisible_apart))
@@ -557,6 +560,7 @@ fn text_lines_in(
             l.visual_order |= s.visual_order;
             l.actual_text |= s.actual_text;
             l.clips |= s.state.render_mode >= 4;
+            l.clip = clip_box(&s.state.clip);
             if l.unreadable_mode.is_none() {
                 l.unreadable_mode = s.state.unreadable.as_deref().map(str::to_owned);
             }
@@ -584,6 +588,7 @@ fn text_lines_in(
                 logical_order: s.logical_order,
                 actual_text: s.actual_text,
                 clips: s.state.render_mode >= 4,
+                clip: clip_box(&s.state.clip),
                 unreadable_mode: s.state.unreadable.as_deref().map(str::to_owned),
                 runs: vec![(s.text.clone(), s.ink.len(), false)],
                 soft_break: s.soft_break,
@@ -622,6 +627,13 @@ fn text_lines_in(
     // Lines of only spaces aren't editable text.
     lines.retain(|l| !l.text.trim().is_empty());
     Ok(lines)
+}
+
+/// Whether the run `shown` is drawn in the clip of the line it would join, and the line in the run's.
+/// Text boxes clipped one to a cell (a label and the value beside it) are separate lines: joined,
+/// the edited text would sit in one cell's clip and the part past it would be cut off.
+fn same_cell(line: &TextLine, shown: &Shown) -> bool {
+    centre_in(shown.rect, line.clip) && centre_in(line.rect, clip_box(&shown.state.clip))
 }
 
 /// Joining independent text objects is safe only when they use the same text and graphics
@@ -672,6 +684,7 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, s: Shown, stream
                         && same_paint(l, &s.state)
                 }))
             && pen.continues(&s, if bt == s.bt { 3.0 } else { 1.5 }).0
+            && (s.text.trim().is_empty() || lines.last().is_some_and(|l| same_cell(l, &s)))
             && !lines.last().is_some_and(|l| cell_border_between(rules, l.rect, s.rect, s.size))
     });
     if joins && let Some(l) = lines.last_mut() {
@@ -691,6 +704,7 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, s: Shown, stream
         l.visual_order |= s.visual_order;
         l.actual_text |= s.actual_text;
         l.clips |= s.state.render_mode >= 4;
+        l.clip = clip_box(&s.state.clip);
         if l.unreadable_mode.is_none() {
             l.unreadable_mode = s.state.unreadable.as_deref().map(str::to_owned);
         }
@@ -717,6 +731,7 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, s: Shown, stream
             logical_order: s.logical_order,
             actual_text: s.actual_text,
             clips: s.state.render_mode >= 4,
+            clip: clip_box(&s.state.clip),
             unreadable_mode: s.state.unreadable.as_deref().map(str::to_owned),
             runs: vec![(s.text.clone(), s.ink.len(), false)],
             soft_break: s.soft_break,

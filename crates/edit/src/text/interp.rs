@@ -323,6 +323,26 @@ pub(super) fn clip_shows(r: [f64; 4], clip: &Clip) -> bool {
     clip.iter().any(|part| shows(r, part))
 }
 
+/// The box around everything `clip` leaves visible, or `None` when no clip is in force.
+pub(super) fn clip_box(clip: &Option<Clip>) -> Option<[f64; 4]> {
+    let parts = clip.as_ref()?;
+    let b = parts
+        .iter()
+        .flatten()
+        .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
+    Some(b)
+}
+
+/// Whether the middle of the box `r` is inside the clip box `clip` (a point of tolerance each way),
+/// as it is when `clip` is `None`. A run drawn in one cell is not shown by the clip of the cell
+/// next to it.
+pub(super) fn centre_in(r: [f64; 4], clip: Option<[f64; 4]>) -> bool {
+    clip.is_none_or(|c| {
+        let (x, y) = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+        x >= c[0] - 1.0 && x <= c[2] + 1.0 && y >= c[1] - 1.0 && y <= c[3] + 1.0
+    })
+}
+
 /// Whether the box `r` (`[x0, y0, x1, y1]`) and `region` share some area, by the separating axis
 /// test: two convex shapes are apart exactly when their shadows on some axis, one of the box's or
 /// a normal of one of the region's edges, do not overlap. Touching is not sharing.
