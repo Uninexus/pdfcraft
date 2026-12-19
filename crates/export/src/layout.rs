@@ -444,6 +444,54 @@ fn text_columns(blocks: &[Block], rules: &[[f64; 4]], rows: &[Vec<(usize, usize)
     out
 }
 
+/// The table columns of `cols` (the cells grouped by their left edges), with the right-aligned ones: a column of
+/// amounts has one right edge and ragged left ones. A cell that is in a larger group by its right edge than by its
+/// left one is in that column: it stands where its leftmost cell starts, and has the right edge to find its cells by.
+fn with_right_aligned(
+    blocks: &[Block],
+    cols: Vec<(f64, Vec<usize>)>,
+    cell_like: &dyn Fn(usize, &Block) -> bool,
+) -> Vec<(f64, Vec<usize>, Option<f64>)> {
+    let mut ends: Vec<(f64, usize)> = blocks.iter().enumerate().filter(|(i, b)| cell_like(*i, b)).map(|(i, b)| (b.rect[2], i)).collect();
+    ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut right_groups: Vec<(f64, Vec<usize>)> = Vec::new(); // (right edge, member block indices)
+    for (r, i) in ends {
+        match right_groups.last_mut() {
+            Some((e, m)) if (r - *e).abs() <= COL_TOL => {
+                *e = (*e * m.len() as f64 + r) / (m.len() + 1) as f64;
+                m.push(i);
+            }
+            _ => right_groups.push((r, vec![i])),
+        }
+    }
+    let mut left_size = vec![0usize; blocks.len()];
+    for (_, m) in &cols {
+        for &i in m {
+            if let Some(n) = left_size.get_mut(i) {
+                *n = m.len();
+            }
+        }
+    }
+    let mut by_right: Vec<(f64, Vec<usize>)> = Vec::new();
+    for (r, m) in right_groups {
+        let mine: Vec<usize> = m.iter().copied().filter(|&i| m.len() > left_size.get(i).copied().unwrap_or(0)).collect();
+        if mine.len() >= 2 {
+            by_right.push((r, mine));
+        }
+    }
+    let taken: std::collections::HashSet<usize> = by_right.iter().flat_map(|(_, m)| m.iter().copied()).collect();
+    let mut cols: Vec<(f64, Vec<usize>, Option<f64>)> = cols
+        .into_iter()
+        .map(|(e, m)| (e, m.into_iter().filter(|i| !taken.contains(i)).collect::<Vec<usize>>(), None))
+        .filter(|(_, m, _)| m.len() >= 2)
+        .collect();
+    for (right, members) in by_right {
+        let left = members.iter().map(|&i| blocks[i].rect[0]).fold(f64::INFINITY, f64::min);
+        cols.push((left, members, Some(right)));
+    }
+    cols
+}
+
 /// Detect tables in a page's blocks from their text layout: columns are left edges shared by
 /// several short blocks, rows are blocks whose vertical spans overlap. Two columns of two rows
 /// are a table only when `rules` (the page's ruled lines) draw its grid. Returns the tables and,
@@ -472,7 +520,10 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
             _ => cols.push((x, vec![i])),
         }
     }
-    let cols: Vec<(f64, Vec<usize>)> = cols.into_iter().filter(|(_, m)| m.len() >= 2).collect();
+    let mut cols = with_right_aligned(blocks, cols, &cell_like);
+    cols.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let col_right: Vec<Option<f64>> = cols.iter().map(|c| c.2).collect();
+    let cols: Vec<(f64, Vec<usize>)> = cols.into_iter().map(|(e, m, _)| (e, m)).collect();
     if cols.len() < 2 {
         return (Vec::new(), consumed);
     }
@@ -507,6 +558,8 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
         let first = over.next()?.0;
         over.next().is_none().then_some(first)
     };
+    // The right-aligned column whose cells end where `b` does.
+    let column_ending_at = |b: &Block| -> Option<usize> { col_right.iter().position(|r| r.is_some_and(|r| (r - b.rect[2]).abs() <= COL_TOL)) };
     // Assign every cell-like block to its nearest column (within tolerance).
 
     let mut rows: Vec<Vec<(usize, usize)>> = Vec::new(); // (column index, block index), top to bottom
@@ -547,7 +600,7 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
             .unwrap_or(false);
         // A block that starts at no column's edge belongs to the column it is centred over only when it
         // sits on a row already begun: it is a heading over its column, not a stray line of text.
-        let Some(ci) = column_at(b.rect[0]).or_else(|| if mate || in_row { centred_over(b) } else { None }) else {
+        let Some(ci) = column_at(b.rect[0]).or_else(|| column_ending_at(b)).or_else(|| if mate || in_row { centred_over(b) } else { None }) else {
             // A block that runs on from a cell on its line (a link, a word in another font) is
             // more of that cell, though it starts at no column's edge.
             let cell_from = from.get(bi).copied().flatten().and_then(|ai| Some((ai, row_of.get(ai).copied().flatten()?)));
