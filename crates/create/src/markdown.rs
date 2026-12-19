@@ -502,6 +502,23 @@ impl Layout {
         }
         let widths = self.column_widths(&cells, columns);
         let step = BODY * LINE;
+        // Where in its cell each column's text sits: 0 is left, 1 is right (`:---`, `---:`, `:---:`).
+        let shift: Vec<Vec<f64>> = table
+            .rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|cell| {
+                        match cell.blocks.iter().find_map(|b| if let FBlock::Para(p) = b { Some(format!("{:?}", p.align)) } else { None }).as_deref()
+                        {
+                            Some("Some(Center)") => 0.5,
+                            Some("Some(Right)") => 1.0,
+                            _ => 0.0,
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
         for (r, row) in cells.iter().enumerate() {
             let lines: Vec<Vec<Vec<Piece>>> = widths
                 .iter()
@@ -522,13 +539,16 @@ impl Layout {
                 let height = step * fit as f64 + 2.0 * CELL_PAD;
                 let bottom = self.y - height;
                 let mut x = MARGIN;
-                for (w, cell) in widths.iter().zip(&lines) {
+                for (c, (w, cell)) in widths.iter().zip(&lines).enumerate() {
+                    let shift = shift.get(r).and_then(|s| s.get(c)).copied().unwrap_or(0.0);
                     if header {
                         self.draw(&format!("0.92 0.92 0.92 rg {x:.2} {bottom:.2} {w:.2} {height:.2} re f"));
                     }
                     self.draw(&format!("0.6 0.6 0.6 RG 0.5 w {x:.2} {bottom:.2} {w:.2} {height:.2} re S"));
                     for (i, pieces) in cell.iter().skip(done).take(fit).enumerate() {
-                        self.line(pieces, x + CELL_PAD, self.y - CELL_PAD - BODY - step * i as f64, BODY)?;
+                        let used = pieces.last().map_or(0.0, |p| p.x + p.width);
+                        let room = (w - 2.0 * CELL_PAD - used).max(0.0);
+                        self.line(pieces, x + CELL_PAD + room * shift, self.y - CELL_PAD - BODY - step * i as f64, BODY)?;
                     }
                     x += w;
                 }
@@ -1099,5 +1119,38 @@ mod tests {
             let _ = from_markdown("t", &text, LETTER);
         }
         let _ = from_markdown("t", "tiny page\n\n| a | b |\n|---|---|\n| 1 | 2 |", (80.0, 80.0));
+    }
+}
+
+#[cfg(test)]
+mod table_alignment_tests {
+    use super::*;
+    use crate::LETTER;
+
+    /// Where the text `(word) Tj` starts on the page's first line that shows it.
+    fn x_of(doc: &Document, word: &str) -> f64 {
+        let catalog = doc.get(doc.root().unwrap());
+        let tree = doc.get(catalog.as_dict().unwrap().reference(b"Pages").unwrap());
+        let kids = tree.as_dict().unwrap().get(b"Kids").unwrap().as_array().unwrap().clone();
+        let page = doc.dict(&kids[0]).unwrap();
+        let contents = doc.get(page.reference(b"Contents").unwrap());
+        let Object::Stream(stream) = &*contents else { panic!("no content stream") };
+        let text = String::from_utf8_lossy(&stream.decoded().unwrap()).into_owned();
+        let at = text.find(&format!("({word}) Tj")).unwrap_or_else(|| panic!("{word} in {text}"));
+        let before = &text[..at];
+        before.rsplit(" Td").nth(1).and_then(|s| s.split_whitespace().rev().nth(1)).and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{before}"))
+    }
+
+    /// `:---`, `---:` and `:---:` in a table's rule line place the column's text left, right and
+    /// centred.
+    #[test]
+    fn a_table_column_follows_its_alignment_marker() {
+        let table = |rule: &str| from_markdown("t", &format!("| Item | Quantity |\n{rule}\n| Apples and pears | 1 |\n"), LETTER).unwrap();
+        let left = x_of(&table("|---|---|"), "1");
+        let right = x_of(&table("|---|---:|"), "1");
+        let centre = x_of(&table("|---|:---:|"), "1");
+        assert!(right > centre && centre > left, "{left} {centre} {right}");
+        assert!(right - left > 20.0, "{left} {right}");
+        assert_eq!(x_of(&table("|:---|:---|"), "1"), left);
     }
 }
