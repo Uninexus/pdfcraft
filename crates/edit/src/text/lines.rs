@@ -456,6 +456,17 @@ fn fill_color(fill: &[Op]) -> [f64; 3] {
     }
 }
 
+/// The lines of `page` (0-based) that run past the clip they are drawn in, as their text: the part
+/// beyond the clip is not shown. A line is cut off when it starts or ends more than a point outside
+/// the clip's box.
+pub fn lines_cut_off(doc: &Document, page: usize) -> Result<Vec<String>, EditError> {
+    Ok(text_lines(doc, page)?
+        .into_iter()
+        .filter(|l| l.clip.is_some_and(|c| l.rect[2] > c[2] + 1.0 || l.rect[0] < c[0] - 1.0))
+        .map(|l| l.text)
+        .collect())
+}
+
 /// The lines of text on a page (0-based), in content order.
 pub fn text_lines(doc: &Document, page: usize) -> Result<Vec<TextLine>, EditError> {
     text_lines_in(doc, &page_dict(doc, page)?, true, false, None)

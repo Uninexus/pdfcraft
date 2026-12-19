@@ -555,6 +555,18 @@ impl Automation {
                 None => out["warnings"] = json!([warning]),
             }
         }
+        if !plan.cut_off.is_empty() {
+            let lines: Vec<Value> = plan.cut_off.iter().map(|(p, t)| json!({ "page": p + 1, "text": t })).collect();
+            out["cut_off"] = json!(lines);
+            let warning = json!(format!(
+                "{} replaced line(s) are wider than the box they are drawn in and are cut off at its edge (the box was not widened): shorten the replacement or edit the box. Undo to restore.",
+                plan.cut_off.len()
+            ));
+            match out.get_mut("warnings").and_then(Value::as_array_mut) {
+                Some(list) => list.push(warning),
+                None => out["warnings"] = json!([warning]),
+            }
+        }
         if !plan.refusals.is_empty() {
             out["refusals"] = json!(plan.refusals);
         }

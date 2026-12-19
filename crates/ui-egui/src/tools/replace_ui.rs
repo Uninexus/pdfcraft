@@ -97,6 +97,19 @@ fn outcome(plan: &Replacement, all: bool, substitute_font: bool) -> Option<Strin
         }
         hint.push_str(&crate::i18n::fmt(&sentence, &[("n", &plan.grown.to_string())]));
     }
+    // The clip of a box is not widened, so a replacement wider than its box loses its end.
+    if let Some((_, first)) = plan.cut_off.first() {
+        let sentence = crate::i18n::trn(
+            crate::i18n::current(),
+            plan.cut_off.len() as u64,
+            "{n} replaced line is wider than its box and is cut off (\"{text}\"); shorten it or Undo",
+            "{n} replaced lines are wider than their boxes and are cut off (first: \"{text}\"); shorten them or Undo",
+        );
+        if !hint.is_empty() {
+            hint.push_str(". ");
+        }
+        hint.push_str(&crate::i18n::fmt(&sentence, &[("n", &plan.cut_off.len().to_string()), ("text", first)]));
+    }
     // Where a font lacked letters and the option was off, say it exists.
     let offer = !substitute_font && plan.skipped.contains_key(&pdfcraft_engine::find_replace::Skip::MissingGlyphs);
     if !all {

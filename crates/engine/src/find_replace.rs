@@ -147,7 +147,14 @@ pub struct Replacement {
     pub grown_rows: usize,
     /// How far lower, in points, the paragraph that grew most now ends.
     pub grown_by: f64,
+    /// The lines (at most [`MAX_CUT_OFF`]) a replacement left wider than the clip they are drawn in,
+    /// as (page, text): the clip hides what runs past it, and nothing was widened. Lines that were
+    /// already cut off before the replacement are not listed.
+    pub cut_off: Vec<(usize, String)>,
 }
+
+/// Lines kept in [`Replacement::cut_off`].
+pub const MAX_CUT_OFF: usize = 10;
 
 /// Refusal messages kept in a [`Replacement`].
 pub const MAX_REFUSALS: usize = 10;
@@ -316,6 +323,16 @@ impl Document {
                             let font = font.strip_suffix(" Type3").map(str::to_owned).unwrap_or(font);
                             if !out.substitute_fonts.contains(&font) {
                                 out.substitute_fonts.push(font);
+                            }
+                        }
+                        // A line the replacement left cut off, though it was not before: the page has more
+                        // cut-off lines than it had, and these are the ones whose text is new.
+                        let before = pdfcraft_edit::lines_cut_off(&work, page).unwrap_or_default();
+                        let after = pdfcraft_edit::lines_cut_off(&trial, page).unwrap_or_default();
+                        let more = after.len().saturating_sub(before.len());
+                        for line in after.into_iter().filter(|l| !before.contains(l)).take(more) {
+                            if out.cut_off.len() < MAX_CUT_OFF {
+                                out.cut_off.push((page, line));
                             }
                         }
                         work = trial;
