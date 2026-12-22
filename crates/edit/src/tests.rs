@@ -5908,6 +5908,62 @@ fn a_wrapped_list_item_keeps_its_continuation_and_the_items_after_it() {
     );
 }
 
+/// The paragraph after a list sits at the margin, left of the last item's bullet and a step below it
+/// that matches the step to the line after it: it is not another row of that item, and an edit of the
+/// item must not take it along.
+#[test]
+fn the_paragraph_after_a_list_is_not_part_of_the_last_item() {
+    let doc = text_page(
+        "BT /F1 11 Tf 1 0 0 1 81.2 420 Tm (\\225 First item.) Tj ET \
+         BT /F1 11 Tf 1 0 0 1 81.2 403.7 Tm (\\225 Last item.) Tj ET \
+         BT /F1 11 Tf 1 0 0 1 72 377.4 Tm (Sincerely,) Tj ET \
+         BT /F1 11 Tf 1 0 0 1 72 351.1 Tm (Alex Morgan) Tj ET",
+    );
+    let blocks = text::text_blocks(&doc, 0).unwrap();
+    let texts: Vec<&str> = blocks.iter().map(|b| b.text.as_str()).collect();
+    assert_eq!(texts, ["\u{2022} First item.", "\u{2022} Last item.", "Sincerely,", "Alex Morgan"]);
+}
+
+/// A label and the value beside it, each clipped to its own cell, are two lines: one line would be
+/// edited into the label's clip, and a longer value would be cut off at its edge. The same runs with
+/// no clips are one line.
+#[test]
+fn text_clipped_to_neighbouring_cells_is_not_one_line() {
+    let cells = text_page(
+        "q 100 700 90 14 re W n BT /F1 12 Tf 1 0 0 1 102 703 Tm (WORKORDER:) Tj ET Q \
+         q 190 700 110 14 re W n BT /F1 12 Tf 1 0 0 1 190.5 703 Tm (381840) Tj ET Q",
+    );
+    let texts: Vec<String> = text::text_lines(&cells, 0).unwrap().into_iter().map(|l| l.text).collect();
+    assert_eq!(texts, ["WORKORDER:", "381840"]);
+    let open = text_page(
+        "BT /F1 12 Tf 1 0 0 1 102 703 Tm (WORKORDER:) Tj ET \
+         BT /F1 12 Tf 1 0 0 1 190.5 703 Tm (381840) Tj ET",
+    );
+    let texts: Vec<String> = text::text_lines(&open, 0).unwrap().into_iter().map(|l| l.text).collect();
+    assert_eq!(texts, ["WORKORDER: 381840"]);
+    // Rows in one clipped box are still one paragraph.
+    let boxed = text_page("q 100 660 200 60 re W n BT /F1 12 Tf 14 TL 1 0 0 1 102 703 Tm (The first row of a) Tj T* (box that wraps.) Tj ET Q");
+    let blocks = text::text_blocks(&boxed, 0).unwrap();
+    assert_eq!(blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["The first row of a box that wraps."]);
+}
+
+/// Table cells drawn with thin filled bars for borders (as browsers print them) and close text in
+/// each are separate lines and separate paragraphs; without the bars the same text is one line. An
+/// edit of one cell then leaves the cell beside it as it was.
+#[test]
+fn cells_ruled_with_filled_bars_are_separate_lines() {
+    let text = "BT /F1 12 Tf 1 0 0 1 72 700 Tm (Dec 24, 1:00 pm) Tj ET BT /F1 12 Tf 1 0 0 1 172 700 Tm (Jan 2) Tj ET";
+    let bars = "q 71 690 0.75 20 re f 166 690 0.75 20 re f 240 690 0.75 20 re f Q ";
+    let ruled = text_page(&format!("{bars}{text}"));
+    let texts: Vec<String> = text::text_lines(&ruled, 0).unwrap().into_iter().map(|l| l.text).collect();
+    assert_eq!(texts, ["Dec 24, 1:00 pm", "Jan 2"]);
+    let blocks = text::text_blocks(&ruled, 0).unwrap();
+    assert_eq!(blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["Dec 24, 1:00 pm", "Jan 2"]);
+    let plain = text_page(text);
+    let texts: Vec<String> = text::text_lines(&plain, 0).unwrap().into_iter().map(|l| l.text).collect();
+    assert_eq!(texts, ["Dec 24, 1:00 pm Jan 2"]);
+}
+
 pub(crate) fn page_content_bytes(doc: &Document, page: usize) -> Vec<u8> {
     let p = pdfcraft_model::pages(doc).swap_remove(page);
     let c = p.dict.get(b"Contents").unwrap();
@@ -19794,4 +19850,25 @@ fn a_background_does_not_replace_a_page_font_named_pchelv() {
     let fonts = doc.resolve(res.get(b"Font").unwrap()).as_dict().cloned().unwrap();
     let font = doc.resolve(fonts.get(b"PCHelv").unwrap());
     assert_eq!(font.as_dict().unwrap().name(b"BaseFont"), Some(&b"Courier"[..]));
+}
+
+/// The watermark draws in Helvetica under a name of its own where the page already has another
+/// font by the usual one.
+#[test]
+fn a_watermark_does_not_replace_a_page_font_named_pchelv() {
+    let mut doc = fixture();
+    let page = pdfcraft_model::pages(&doc)[0].clone();
+    let mut font = Dict::new();
+    font.set(b"PCHelv".to_vec(), Object::Ref(pdfcraft_cos::ObjRef::new(8, 0)));
+    let mut res = Dict::new();
+    res.set(b"Font".to_vec(), Object::Dict(font));
+    doc.update_dict(page.obj, |d| d.set(b"Resources".to_vec(), Object::Dict(res))).unwrap();
+    add_watermark(&mut doc, &[0], &Watermark { text: "DRAFT".into(), ..Watermark::default() }, false).unwrap();
+    let page = pdfcraft_model::pages(&doc)[0].clone();
+    let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
+    let fonts = doc.resolve(res.get(b"Font").unwrap()).as_dict().cloned().unwrap();
+    let base = |name: &[u8]| doc.resolve(fonts.get(name).unwrap()).as_dict().unwrap().name(b"BaseFont").map(<[u8]>::to_vec);
+    assert_eq!(base(b"PCHelv"), Some(b"Courier".to_vec()), "the page's own font is untouched");
+    assert_eq!(base(b"PCHelv_1"), Some(b"Helvetica".to_vec()));
+    assert!(streams(&doc, 0).iter().any(|s| s.contains("/PCHelv_1 ") && s.contains("DRAFT")), "{:?}", streams(&doc, 0));
 }

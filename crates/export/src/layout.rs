@@ -444,6 +444,78 @@ fn text_columns(blocks: &[Block], rules: &[[f64; 4]], rows: &[Vec<(usize, usize)
     out
 }
 
+/// The table columns of `cols` (the cells grouped by their left edges), with the right-aligned ones: a column of
+/// amounts has one right edge and ragged left ones. A cell that is in a larger group by its right edge than by its
+/// left one is in that column: it stands where its leftmost cell starts, and has the right edge to find its cells by.
+fn with_right_aligned(
+    blocks: &[Block],
+    cols: Vec<(f64, Vec<usize>)>,
+    cell_like: &dyn Fn(usize, &Block) -> bool,
+) -> Vec<(f64, Vec<usize>, Option<f64>)> {
+    let mut ends: Vec<(f64, usize)> = blocks.iter().enumerate().filter(|(i, b)| cell_like(*i, b)).map(|(i, b)| (b.rect[2], i)).collect();
+    ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut right_groups: Vec<(f64, Vec<usize>)> = Vec::new(); // (right edge, member block indices)
+    for (r, i) in ends {
+        match right_groups.last_mut() {
+            Some((e, m)) if (r - *e).abs() <= COL_TOL => {
+                *e = (*e * m.len() as f64 + r) / (m.len() + 1) as f64;
+                m.push(i);
+            }
+            _ => right_groups.push((r, vec![i])),
+        }
+    }
+    let mut left_size = vec![0usize; blocks.len()];
+    for (_, m) in &cols {
+        for &i in m {
+            if let Some(n) = left_size.get_mut(i) {
+                *n = m.len();
+            }
+        }
+    }
+    let mut by_right: Vec<(f64, Vec<usize>)> = Vec::new();
+    for (r, m) in right_groups {
+        let mine: Vec<usize> = m.iter().copied().filter(|&i| m.len() > left_size.get(i).copied().unwrap_or(0)).collect();
+        if mine.len() >= 2 {
+            by_right.push((r, mine));
+        }
+    }
+    let taken: std::collections::HashSet<usize> = by_right.iter().flat_map(|(_, m)| m.iter().copied()).collect();
+    let mut cols: Vec<(f64, Vec<usize>, Option<f64>)> = cols
+        .into_iter()
+        .map(|(e, m)| (e, m.into_iter().filter(|i| !taken.contains(i)).collect::<Vec<usize>>(), None))
+        .filter(|(_, m, _)| m.len() >= 2)
+        .collect();
+    for (right, members) in by_right {
+        let left = members.iter().map(|&i| blocks[i].rect[0]).fold(f64::INFINITY, f64::min);
+        cols.push((left, members, Some(right)));
+    }
+    cols
+}
+
+/// Whether the cells of the rows that hold two of them start on one line, for most of those rows.
+fn cells_start_together(blocks: &[Block], run: &[Vec<(usize, usize)>]) -> bool {
+    let (mut both, mut level) = (0usize, 0usize);
+    for row in run {
+        // The highest top of each column's blocks in the row.
+        let mut tops: Vec<(usize, f64, f64)> = Vec::new(); // (column, top, size)
+        for (ci, bi) in row {
+            let Some(b) = blocks.get(*bi) else { continue };
+            match tops.iter_mut().find(|t| t.0 == *ci) {
+                Some(t) if b.rect[3] > t.1 => (t.1, t.2) = (b.rect[3], b.size),
+                Some(_) => {}
+                None => tops.push((*ci, b.rect[3], b.size)),
+            }
+        }
+        if let [first, .., last] = tops.as_slice() {
+            both += 1;
+            if (first.1 - last.1).abs() <= first.2.min(last.2) * 0.5 {
+                level += 1;
+            }
+        }
+    }
+    both < 2 || level * 3 >= both * 2
+}
+
 /// Detect tables in a page's blocks from their text layout: columns are left edges shared by
 /// several short blocks, rows are blocks whose vertical spans overlap. Two columns of two rows
 /// are a table only when `rules` (the page's ruled lines) draw its grid. Returns the tables and,
@@ -472,7 +544,10 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
             _ => cols.push((x, vec![i])),
         }
     }
-    let cols: Vec<(f64, Vec<usize>)> = cols.into_iter().filter(|(_, m)| m.len() >= 2).collect();
+    let mut cols = with_right_aligned(blocks, cols, &cell_like);
+    cols.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let col_right: Vec<Option<f64>> = cols.iter().map(|c| c.2).collect();
+    let cols: Vec<(f64, Vec<usize>)> = cols.into_iter().map(|(e, m, _)| (e, m)).collect();
     if cols.len() < 2 {
         return (Vec::new(), consumed);
     }
@@ -490,7 +565,27 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
         let k = cols.partition_point(|(e, _)| *e < x - COL_TOL);
         cols.get(k).filter(|(e, _)| (*e - x).abs() <= COL_TOL).map(|_| k)
     };
+    // Where each column's cells reach, left to right: a heading centred over its column starts at no
+    // column's edge, but its middle is under the cells.
+    let extents: Vec<[f64; 2]> = cols
+        .iter()
+        .map(|(_, members)| {
+            members
+                .iter()
+                .filter_map(|&i| blocks.get(i))
+                .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], b| [lo.min(b.rect[0]), hi.max(b.rect[2])])
+        })
+        .collect();
+    let centred_over = |b: &Block| -> Option<usize> {
+        let middle = (b.rect[0] + b.rect[2]) / 2.0;
+        let mut over = extents.iter().enumerate().filter(|(_, e)| e[0] - COL_TOL <= middle && middle <= e[1] + COL_TOL);
+        let first = over.next()?.0;
+        over.next().is_none().then_some(first)
+    };
+    // The right-aligned column whose cells end where `b` does.
+    let column_ending_at = |b: &Block| -> Option<usize> { col_right.iter().position(|r| r.is_some_and(|r| (r - b.rect[2]).abs() <= COL_TOL)) };
     // Assign every cell-like block to its nearest column (within tolerance).
+
     let mut rows: Vec<Vec<(usize, usize)>> = Vec::new(); // (column index, block index), top to bottom
     // Each row's vertical span, and each block's row.
     let mut row_spans: Vec<[f64; 2]> = Vec::new();
@@ -498,12 +593,38 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
     let from = continued_from(blocks);
     let mut order: Vec<usize> = (0..blocks.len()).collect();
     order.sort_by(|a, b| blocks[*b].rect[3].total_cmp(&blocks[*a].rect[3]).then(blocks[*a].rect[0].total_cmp(&blocks[*b].rect[0])));
-    for &bi in &order {
+    for (at, &bi) in order.iter().enumerate() {
         let b = &blocks[bi];
         if !cell_like(bi, b) {
             continue;
         }
-        let Some(ci) = column_at(b.rect[0]) else {
+        // A cell on a column's edge beside this block on its line (the order is by top edge, so such cells
+        // are the neighbours whose tops are within its height).
+        let beside = |range: &mut dyn Iterator<Item = &usize>| {
+            range.take_while(|&&j| blocks.get(j).is_some_and(|o| (o.rect[3] - b.rect[3]).abs() <= b.rect[3] - b.rect[1])).any(|&j| {
+                col_of.get(j).copied().flatten().is_some()
+                    && blocks.get(j).is_some_and(|o| {
+                        o.rect[3].min(b.rect[3]) - o.rect[1].max(b.rect[1]) > 0.5 * (o.rect[3] - o.rect[1]).min(b.rect[3] - b.rect[1])
+                    })
+            })
+        };
+        let mate = beside(&mut order.iter().skip(at + 1)) || beside(&mut order.iter().take(at).rev());
+        let in_row = rows
+            .last()
+            .and_then(|row| row.first())
+            .zip(row_spans.last())
+            .map(|((_, fi), span)| {
+                let rb = &blocks[*fi];
+                let overlap = rb.rect[3].min(b.rect[3]) - rb.rect[1].max(b.rect[1]);
+                // Or the block lies within the row's height: the next line of a cell beside a
+                // taller one (a cell's text wraps onto a second line while the first cell holds one).
+                let within = span[1].min(b.rect[3]) - span[0].max(b.rect[1]);
+                overlap > 0.5 * (rb.rect[3] - rb.rect[1]).min(b.rect[3] - b.rect[1]) || within > 0.5 * (b.rect[3] - b.rect[1])
+            })
+            .unwrap_or(false);
+        // A block that starts at no column's edge belongs to the column it is centred over only when it
+        // sits on a row already begun: it is a heading over its column, not a stray line of text.
+        let Some(ci) = column_at(b.rect[0]).or_else(|| column_ending_at(b)).or_else(|| if mate || in_row { centred_over(b) } else { None }) else {
             // A block that runs on from a cell on its line (a link, a word in another font) is
             // more of that cell, though it starts at no column's edge.
             let cell_from = from.get(bi).copied().flatten().and_then(|ai| Some((ai, row_of.get(ai).copied().flatten()?)));
@@ -522,20 +643,7 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
             }
             continue;
         };
-        let joins = rows
-            .last()
-            .and_then(|row| row.first())
-            .zip(row_spans.last())
-            .map(|((_, fi), span)| {
-                let rb = &blocks[*fi];
-                let overlap = rb.rect[3].min(b.rect[3]) - rb.rect[1].max(b.rect[1]);
-                // Or the block lies within the row's height: the next line of a cell beside a
-                // taller one (a cell's text wraps onto a second line while the first cell holds one).
-                let within = span[1].min(b.rect[3]) - span[0].max(b.rect[1]);
-                overlap > 0.5 * (rb.rect[3] - rb.rect[1]).min(b.rect[3] - b.rect[1]) || within > 0.5 * (b.rect[3] - b.rect[1])
-            })
-            .unwrap_or(false);
-        if joins {
+        if in_row {
             if let Some(row) = rows.last_mut() {
                 row.push((ci, bi));
             }
@@ -572,6 +680,9 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
             None
         };
         let ok = (ncols >= 3 || (ncols == 2 && (run.len() >= 3 || frame.is_some()))) && ncols <= MAX_COLS;
+        // Two columns of running text read side by side, with nothing ruled between them, only
+        // overlap in height: the cells of a table start on one line, a column's paragraphs do not.
+        let ok = ok && (frame.is_some() || ncols != 2 || cells_start_together(blocks, run));
         if !ok {
             run.clear();
             return;
@@ -851,11 +962,26 @@ pub(crate) fn reading_order<T>(page: &Page, parts: Vec<([f64; 4], f64, T)>) -> V
         let v = rb[3].min(pb[3]) - rb[1].max(pb[1]);
         rb[0] >= pb[2] - 1.0 && rb[0] <= pb[2] + INLINE_GAP * ph && v > 0.5 * (rb[3] - rb[1]).min(pb[3] - pb[1])
     };
+    // A piece set on the last line of the item above it, inside that item's box: the item's own
+    // last line has more words after a link or a change of style (the box spans the whole
+    // paragraph, so the piece does not start past its right edge).
+    let on_last_line = |pb: &[f64; 4], ph: f64, rb: &[f64; 4]| {
+        pb[3] - pb[1] > ph * 1.5 && rb[0] >= pb[0] - 1.0 && rb[2] <= pb[2] + 1.0 && rb[1] >= pb[1] - 1.0 && rb[3] <= pb[1] + ph * 1.3
+    };
     let mut remaining: Vec<usize> = (0..parts.len()).collect();
     let mut order: Vec<usize> = Vec::with_capacity(parts.len());
+    // The box of the item whose last line the pieces just placed are finishing.
+    let mut anchor: Option<[f64; 4]> = None;
     while let Some(&top) = remaining.iter().max_by(|&&a, &&b| parts[a].0[3].total_cmp(&parts[b].0[3]).then(parts[b].0[0].total_cmp(&parts[a].0[0]))) {
-        let next_in_column = order.last().and_then(|&prev| {
-            let (pb, ph) = (parts[prev].0, parts[prev].1);
+        // The rest of the last line of the item just placed comes straight after it, whichever
+        // column the highest unread item is in.
+        let rest_of_line = order.last().and_then(|&prev| {
+            let (pb, ph) = (anchor.unwrap_or(parts[prev].0), parts[prev].1);
+            remaining.iter().copied().filter(|&r| on_last_line(&pb, ph, &parts[r].0)).min_by(|&a, &b| parts[a].0[0].total_cmp(&parts[b].0[0]))
+        });
+        let next_in_column = order.last().filter(|_| rest_of_line.is_none()).and_then(|&prev| {
+            // After the pieces that finish a paragraph's last line, the column goes on below the paragraph.
+            let (pb, ph) = (anchor.unwrap_or(parts[prev].0), parts[prev].1);
             if remaining.iter().any(|&r| inline_after(&pb, ph, &parts[r].0)) {
                 return None;
             }
@@ -880,7 +1006,7 @@ pub(crate) fn reading_order<T>(page: &Page, parts: Vec<([f64; 4], f64, T)>) -> V
             });
             (!blocked).then_some(c)
         });
-        let pick = next_in_column.unwrap_or_else(|| {
+        let pick = rest_of_line.or(next_in_column).unwrap_or_else(|| {
             let tb = parts[top].0;
             remaining
                 .iter()
@@ -889,6 +1015,10 @@ pub(crate) fn reading_order<T>(page: &Page, parts: Vec<([f64; 4], f64, T)>) -> V
                 .min_by(|&a, &b| parts[a].0[0].total_cmp(&parts[b].0[0]).then(parts[b].0[3].total_cmp(&parts[a].0[3])))
                 .unwrap_or(top)
         });
+        anchor = match (rest_of_line, order.last()) {
+            (Some(_), Some(&prev)) => Some(anchor.unwrap_or(parts[prev].0)),
+            _ => None,
+        };
         remaining.retain(|&r| r != pick);
         order.push(pick);
     }

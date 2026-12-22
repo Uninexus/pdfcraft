@@ -305,6 +305,15 @@ fn search(
     let word = |i: Option<usize>| i.and_then(|i| chars.get(i)).is_some_and(|c| c.0.is_alphanumeric() && (c.0.is_numeric() || !unspaced_script(c.0)));
     // A skipped zero width space before the first character or after the last is a boundary.
     let after_break = |i: usize| zero_width_space.get(i).copied().unwrap_or(false);
+    // A number is not a whole word inside a longer number: "200" in "4,200" or "5" in "4.5" is
+    // joined to its neighbour by a separator between digits. A full stop that ends a sentence
+    // ("$4,200.") has no digit after it and still bounds.
+    let is_digit = |i: Option<usize>| i.and_then(|i| chars.get(i)).is_some_and(|c| c.0.is_numeric());
+    let is_joiner = |i: Option<usize>| i.and_then(|i| chars.get(i)).is_some_and(|c| matches!(c.0, ',' | '.' | '\u{2019}' | '\''));
+    let digit_first = needle.first().is_some_and(|c| c.is_numeric());
+    let digit_last = needle.last().is_some_and(|c| c.is_numeric());
+    let in_number_before = |start: usize| digit_first && is_joiner(start.checked_sub(1)) && is_digit(start.checked_sub(2));
+    let in_number_after = |end: usize| digit_last && is_joiner(Some(end)) && is_digit(end.checked_add(1));
     let mut hits = Vec::new();
     for (i, &(c, owner)) in chars.iter().enumerate() {
         matched = advance(needle, prefix, matched, c);
@@ -313,7 +322,9 @@ fn search(
         }
         let end = i.saturating_add(1);
         let start = end.saturating_sub(needle.len());
-        let bounded = !whole_words || ((after_break(start) || !word(start.checked_sub(1))) && (after_break(end) || !word(Some(end))));
+        let bounded = !whole_words
+            || ((after_break(start) || !(word(start.checked_sub(1)) || in_number_before(start)))
+                && (after_break(end) || !(word(Some(end)) || in_number_after(end))));
         if bounded {
             if let Some((_, first)) = chars.get(start)
                 && let Some(last) = owner.checked_add(1)

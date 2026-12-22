@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use super::fallback::{adopt_source_font, continues_font, same_paint};
-use super::interp::{Carry, Clip, Origin, Pen, Shown, TextState, Ts, clip_shows, clip_within, direction, interpret, region, to_frame, union};
+use super::interp::{
+    Carry, Clip, Origin, Pen, Shown, TextState, Ts, centre_in, clip_box, clip_shows, clip_within, direction, interpret, region, to_frame, union,
+};
 use super::{DecodeBudget, Dict, Document, EditError, HashMap, Matrix, Object, Op, Pieces, Stream, TextLine, parse, serialize_ops};
 
 impl TextLine {
@@ -454,6 +456,17 @@ fn fill_color(fill: &[Op]) -> [f64; 3] {
     }
 }
 
+/// The lines of `page` (0-based) that run past the clip they are drawn in, as their text: the part
+/// beyond the clip is not shown. A line is cut off when it starts or ends more than a point outside
+/// the clip's box.
+pub fn lines_cut_off(doc: &Document, page: usize) -> Result<Vec<String>, EditError> {
+    Ok(text_lines(doc, page)?
+        .into_iter()
+        .filter(|l| l.clip.is_some_and(|c| l.rect[2] > c[2] + 1.0 || l.rect[0] < c[0] - 1.0))
+        .map(|l| l.text)
+        .collect())
+}
+
 /// The lines of text on a page (0-based), in content order.
 pub fn text_lines(doc: &Document, page: usize) -> Result<Vec<TextLine>, EditError> {
     text_lines_in(doc, &page_dict(doc, page)?, true, false, None)
@@ -494,6 +507,8 @@ fn text_lines_in(
     let res = p.dict.get(b"Resources").map(|r| doc.resolve(r)).and_then(|r| r.as_dict().cloned()).unwrap_or_default();
     let mut cache = HashMap::new();
     let mut lines: Vec<TextLine> = Vec::new();
+    let rules = crate::rules::page_rules_of(doc, p).unwrap_or_default();
+    let rules = rules.as_slice();
     let mut carry = Carry::new();
     // The streams are one stream in pieces (§7.8.2), split between any two tokens: parse them
     // joined, so an operator whose operands end one piece still has them.
@@ -536,6 +551,8 @@ fn text_lines_in(
                             && same_paint(l, &s.state)
                     }))
                 && near
+                && (s.text.trim().is_empty() || lines.last().is_some_and(|l| same_cell(l, &s)))
+                && !lines.last().is_some_and(|l| cell_border_between(rules, l.rect, s.rect, s.size))
                 // An OCR layer is one text object over the whole scan: its words continue a line
                 // only across a word space, not across a table cell or a tab stop.
                 && (s.state.render_mode != 3 || (gap < pen.size * 0.6 && !invisible_apart))
@@ -558,6 +575,7 @@ fn text_lines_in(
             l.actual_text |= s.actual_text;
             l.clips |= s.state.render_mode >= 4;
             l.hides |= s.state.render_mode == 3;
+            l.clip = clip_box(&s.state.clip);
             if l.unreadable_mode.is_none() {
                 l.unreadable_mode = s.state.unreadable.as_deref().map(str::to_owned);
             }
@@ -587,6 +605,8 @@ fn text_lines_in(
                 actual_text: s.actual_text,
                 clips: s.state.render_mode >= 4,
                 hides: s.state.render_mode == 3,
+                clip: clip_box(&s.state.clip),
+                cell: cell_of(rules, s.rect),
                 unreadable_mode: s.state.unreadable.as_deref().map(str::to_owned),
                 runs: vec![(s.text.clone(), s.ink.len(), false, String::from_utf8_lossy(&s.font).into_owned())],
                 soft_break: s.soft_break,
@@ -627,6 +647,13 @@ fn text_lines_in(
     Ok(lines)
 }
 
+/// Whether the run `shown` is drawn in the clip of the line it would join, and the line in the run's.
+/// Text boxes clipped one to a cell (a label and the value beside it) are separate lines: joined,
+/// the edited text would sit in one cell's clip and the part past it would be cut off.
+fn same_cell(line: &TextLine, shown: &Shown) -> bool {
+    centre_in(shown.rect, line.clip) && centre_in(line.rect, clip_box(&shown.state.clip))
+}
+
 /// Joining independent text objects is safe only when they use the same text and graphics
 /// transforms and spacing. In particular, a nearby rotated label isn't part of this line.
 fn compatible_word(line: &TextLine, shown: &Shown) -> bool {
@@ -649,6 +676,15 @@ fn compatible_word(line: &TextLine, shown: &Shown) -> bool {
 /// Runs closer than this many sizes are one word or phrase even with a rule between them:
 /// letters typed into the boxes of a comb.
 const CELL_GAP: f64 = 0.5;
+
+/// The ruled cell a box sits in: the nearest upright rule left of its start and the nearest right of its
+/// end, among those that cross its middle. Infinite on a side with none.
+pub(crate) fn cell_of(rules: &[[f64; 4]], rect: [f64; 4]) -> [f64; 2] {
+    let middle = (rect[1] + rect[3]) / 2.0;
+    rules.iter().filter(|r| r[2] - r[0] <= 2.0 && r[1] <= middle && r[3] >= middle).fold([f64::NEG_INFINITY, f64::INFINITY], |[l, h], r| {
+        [if r[2] <= rect[0] + 0.5 { l.max(r[2]) } else { l }, if r[0] >= rect[2] - 0.5 { h.min(r[0]) } else { h }]
+    })
+}
 
 /// Whether an upright rule stands in the gap between the box `before` and the box `after` to its
 /// right, at the height of the text: they are then neighbouring table cells.
@@ -674,7 +710,8 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, s: Shown, stream
                         && fill_color(&s.state.fill) == l.color
                         && same_paint(l, &s.state)
                 }))
-            && pen.continues(&s, if bt == s.bt { 3.0 } else { 1.5 }).0
+            && pen.continues(&s, if bt == s.bt { 3.0 } else { 0.9 }).0
+            && (s.text.trim().is_empty() || lines.last().is_some_and(|l| same_cell(l, &s)))
             && !lines.last().is_some_and(|l| cell_border_between(rules, l.rect, s.rect, s.size))
     });
     if joins && let Some(l) = lines.last_mut() {
@@ -695,6 +732,7 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, s: Shown, stream
         l.actual_text |= s.actual_text;
         l.clips |= s.state.render_mode >= 4;
         l.hides |= s.state.render_mode == 3;
+        l.clip = clip_box(&s.state.clip);
         if l.unreadable_mode.is_none() {
             l.unreadable_mode = s.state.unreadable.as_deref().map(str::to_owned);
         }
@@ -723,6 +761,8 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, s: Shown, stream
             actual_text: s.actual_text,
             clips: s.state.render_mode >= 4,
             hides: s.state.render_mode == 3,
+            clip: clip_box(&s.state.clip),
+            cell: cell_of(rules, s.rect),
             unreadable_mode: s.state.unreadable.as_deref().map(str::to_owned),
             runs: vec![(s.text.clone(), s.ink.len(), false, String::from_utf8_lossy(&s.font).into_owned())],
             soft_break: s.soft_break,

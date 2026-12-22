@@ -70,7 +70,7 @@ pub(crate) use lines::{
     ContentStream, FormBudget, Read, cell_border_between, content_streams, content_streams_within, dict_in_place, drawn_before_damage,
     dropped_advances, dropped_side_effects, first_op_after_damage, form_call, joined, reopen_text_object, resource_dict, rewritten_contents, splice,
 };
-pub use lines::{MAX_FORM_DEPTH, MAX_FORM_VISITS, glyph_text_lines, glyph_text_lines_with_blank_clips, text_lines};
+pub use lines::{MAX_FORM_DEPTH, MAX_FORM_VISITS, glyph_text_lines, glyph_text_lines_with_blank_clips, lines_cut_off, text_lines};
 use lines::{page_dict, word_lines};
 pub use rewrite::{LineEdit, MAX_MISSING_REPORTED, replace_line, rewrite_block};
 use rewrite::{coincident_ops, rewrite_block_from};
@@ -135,6 +135,12 @@ pub struct TextLine {
     /// Whether any of the line's runs is invisible text (`3 Tr`). A visible run can continue as an
     /// invisible one, so the origin's mode alone does not tell.
     hides: bool,
+    /// The box around what the clip in force at the line's last run leaves visible, when there is one: a
+    /// run next to it that the clip does not cover belongs to another cell (see `interp::centre_in`).
+    clip: Option<[f64; 4]>,
+    /// The ruled cell the line sits in, as the nearest upright rules left of its start and right of its
+    /// end at its height (infinite where there is none): lines in different cells are separate text.
+    cell: [f64; 2],
     /// Why the line can't be edited: its font's writing mode (its CMap's `WMode`) couldn't be read,
     /// so which way its glyphs advance is unknown. The line is listed as horizontal text.
     unreadable_mode: Option<String>,
@@ -158,6 +164,13 @@ pub struct TextLine {
 }
 
 impl TextLine {
+    /// Whether each line is drawn in the other's clip: lines clipped to different cells (a label and the
+    /// value beside it) are separate text, and joined, an edit would sit in one cell's clip and the part
+    /// past it would be cut off.
+    pub(crate) fn shares_cell(&self, other: &TextLine) -> bool {
+        interp::centre_in(other.rect, self.clip) && interp::centre_in(self.rect, other.clip)
+    }
+
     /// Refuses editing a line whose font's writing mode couldn't be read (§9.7.4.3).
     fn ensure_editable(&self) -> Result<(), EditError> {
         self.unreadable_mode.as_ref().map_or(Ok(()), |why| Err(EditError::Invalid(why.clone())))

@@ -25,6 +25,11 @@ const THIN: f64 = 2.0;
 pub fn page_rules(doc: &Document, page: usize) -> Result<Vec<[f64; 4]>, EditError> {
     let pages = pdfcraft_model::pages(doc);
     let p = pages.get(page).ok_or(EditError::NoSuchPage(page))?;
+    page_rules_of(doc, p)
+}
+
+/// [`page_rules`] for the page itself.
+pub(crate) fn page_rules_of(doc: &Document, p: &pdfcraft_model::Page) -> Result<Vec<[f64; 4]>, EditError> {
     let streams = crate::text::content_streams(doc, &p.dict)?;
     // Unread content can change the graphics state used by every later stream.
     if streams.iter().any(|stream| stream.read != crate::text::Read::Whole) {

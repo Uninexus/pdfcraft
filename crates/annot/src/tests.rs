@@ -6631,3 +6631,14 @@ fn moving_a_comment_skips_direct_and_indirect_null_entries_but_refuses_dangling_
         if dangling { check_err(&mut doc, label, "/Rect") } else { check_ok(&mut doc, label) }
     }
 }
+
+/// Quotation marks of word processors close an address as straight ones do.
+#[test]
+fn curly_quotes_and_guillemets_end_a_web_address() {
+    let found = |s: &str| -> Vec<String> { crate::links::find_urls(&s.chars().collect::<Vec<_>>()).into_iter().map(|(_, u)| u).collect() };
+    assert_eq!(
+        found("see \u{201c}https://example.com/page\u{201d} and \u{ab}www.example.org\u{bb}"),
+        ["https://example.com/page", "http://www.example.org"]
+    );
+    assert_eq!(found("it\u{2019}s https://example.com/a\u{2019}"), ["https://example.com/a"]);
+}

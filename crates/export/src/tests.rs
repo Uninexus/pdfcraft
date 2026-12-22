@@ -2023,6 +2023,121 @@ fn centred_headings_and_wrapped_cells_stay_in_their_table() {
     assert!(md.trim_end().ends_with("render(alert)) |"), "nothing of the table is left after it: {md}");
 }
 
+/// Headings centred over their columns, the first two starting at no column's edge, are the table's
+/// first row: not left out of it (and set after it as a heading of their own).
+#[test]
+fn headings_centred_over_left_aligned_columns_stay_in_their_table() {
+    let cell = |t: &str, x0: f64, x1: f64, y0: f64| block(t, x0, y0, x1, y0 + 12.0);
+    let mut blocks = Vec::new();
+    for (t, x0, x1) in [("Office", 42.7, 76.8), ("Closes", 122.4, 161.8), ("Reopens", 196.2, 246.9)] {
+        let mut b = cell(t, x0, x1, 700.0);
+        b.bold = true;
+        blocks.push(b);
+    }
+    for (y, row) in [
+        (680.0, [("Toronto", 31.5, 71.5), ("Dec 24, 1:00 pm", 94.7, 182.8), ("Jan 2", 196.2, 225.6)]),
+        (660.0, [("Vancouver", 31.5, 88.0), ("Dec 24, 12:00 pm", 94.7, 189.5), ("Jan 3", 196.2, 225.6)]),
+    ] {
+        blocks.extend(row.iter().map(|(t, x0, x1)| cell(t, *x0, *x1, y)));
+    }
+    let page = Page { width: 612.0, height: 792.0, blocks, images: Vec::new(), rules: Vec::new(), background: None };
+    let md = crate::markdown(&[page]);
+    let table = [
+        "| **Office** | **Closes** | **Reopens** |",
+        "| --- | --- | --- |",
+        "| Toronto | Dec 24, 1:00 pm | Jan 2 |",
+        "| Vancouver | Dec 24, 12:00 pm | Jan 3 |",
+    ]
+    .join("\n");
+    assert!(md.contains(&table), "{md}");
+    assert!(!md.contains("## "), "no heading is left over: {md}");
+}
+
+/// Columns of amounts set flush right have one right edge and ragged left ones: they are table columns,
+/// and the headings set flush right over them are the first row, not headings of their own.
+#[test]
+fn right_aligned_columns_of_amounts_are_table_columns() {
+    let cell = |t: &str, right: f64, y0: f64| {
+        let width = 6.0 * t.chars().count() as f64;
+        block(t, right - width, y0, right, y0 + 12.0)
+    };
+    let mut blocks = Vec::new();
+    for (y, row) in [
+        (700.0, ["Item", "Qty", "Price", "Total"]),
+        (680.0, ["Standing desk", "1", "$549.00", "$549.00"]),
+        (660.0, ["Monitor arm", "2", "$89.99", "$179.98"]),
+        (640.0, ["Cable tray", "1", "$24.50", "$24.50"]),
+    ] {
+        for (k, t) in row.iter().enumerate() {
+            let mut b =
+                if k == 0 { block(t, 72.0, y, 72.0 + 6.0 * t.chars().count() as f64, y + 12.0) } else { cell(t, [0.0, 330.0, 400.0, 470.0][k], y) };
+            b.bold = y == 700.0;
+            blocks.push(b);
+        }
+    }
+    let page = Page { width: 612.0, height: 792.0, blocks, images: Vec::new(), rules: Vec::new(), background: None };
+    let md = crate::markdown(&[page]);
+    let table = [
+        "| **Item** | **Qty** | **Price** | **Total** |",
+        "| --- | --- | --- | --- |",
+        "| Standing desk | 1 | $549.00 | $549.00 |",
+        "| Monitor arm | 2 | $89.99 | $179.98 |",
+        "| Cable tray | 1 | $24.50 | $24.50 |",
+    ]
+    .join("\n");
+    assert!(md.contains(&table), "{md}");
+    assert!(!md.contains("## "), "no heading is left over: {md}");
+}
+
+/// Two columns of running text (a newsletter) are not a table: their paragraphs overlap in height
+/// but do not start on one line, so the left column is read through and then the right one.
+#[test]
+fn two_columns_of_paragraphs_are_not_a_table() {
+    let sized = |mut b: Block, size: f64, bold: bool| {
+        b.size = size;
+        b.bold = bold;
+        b
+    };
+    let page = Page {
+        width: 612.0,
+        height: 792.0,
+        blocks: vec![
+            sized(block("Library hours", 34.0, 668.0, 126.0, 683.0), 13.0, true),
+            sized(
+                block(
+                    "The library will close early on December 24 and December 31. Regular hours resume on January 2. Visit",
+                    34.0,
+                    619.0,
+                    295.0,
+                    655.0,
+                ),
+                11.0,
+                false,
+            ),
+            sized(block("for details and holiday", 162.0, 619.0, 295.0, 631.0), 11.0, false),
+            sized(block("events.", 34.0, 607.0, 68.0, 619.0), 11.0, false),
+            sized(block("Volunteers needed", 34.0, 579.0, 158.0, 594.0), 13.0, true),
+            sized(block("Snow shovelling for seniors Food bank sorting, Saturdays Coat drive collection", 347.0, 660.0, 489.0, 696.0), 11.0, false),
+            sized(block("Contact the office at 555-0142 to sign up before", 317.0, 637.0, 578.0, 649.0), 11.0, false),
+            sized(block("December 22. Thank you to everyone who helped", 317.0, 625.0, 578.0, 637.0), 11.0, false),
+            sized(block("with the autumn fair; we raised over $4,200 for the youth programs.", 317.0, 601.0, 578.0, 625.0), 11.0, false),
+        ],
+        images: Vec::new(),
+        rules: Vec::new(),
+        background: None,
+    };
+    let md = crate::markdown(&[page]);
+    assert!(!md.contains("| --- |"), "{md}");
+    // The words that follow the link on the paragraph's last line stay with it, and the left
+    // column is read through before the right one starts.
+    let at = |t: &str| md.find(t).unwrap_or_else(|| panic!("{t}: {md}"));
+    assert!(at("January 2. Visit") < at("for details and holiday"), "{md}");
+    assert!(at("for details and holiday") < at("events."), "{md}");
+    assert!(at("events.") < at("Volunteers needed"), "{md}");
+    assert!(at("Volunteers needed") < at("Snow shovelling"), "{md}");
+    assert!(at("Snow shovelling") < at("Contact the office"), "{md}");
+}
+
 /// The address a link carries is not part of a heading's length.
 #[test]
 fn a_heading_that_links_to_a_long_address_is_still_a_heading() {

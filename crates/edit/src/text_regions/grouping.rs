@@ -291,6 +291,24 @@ fn heading_over_body(above: &[usize], row: &[usize], next: Option<&Vec<usize>>, 
         && (leading - gap).abs() > scale * 0.08 + 0.5
 }
 
+/// A row that opens with a number and a full stop (`2. Visit`) where a sentence wrapped, not where an
+/// item began: the paragraph so far opens with no marker of its own and its last row stops
+/// short of the end of a sentence, so the line is that sentence's next words (a date, "page 3.").
+/// The number is not 1, which opens a list.
+fn wrapped_number(block: &TextBlock, row: &[usize], lines: &[TextLine]) -> bool {
+    let text = |r: &[usize]| r.iter().filter_map(|i| lines.get(*i)).map(|l| l.text.as_str()).collect::<String>();
+    let this = text(row);
+    let this = this.trim_start();
+    let digits = this.chars().take_while(char::is_ascii_digit).count();
+    let numbered = digits > 0 && this.get(digits..).is_some_and(|rest| rest.starts_with(". ") || rest.starts_with(") "));
+    if !numbered || this.get(..digits).is_some_and(|n| n.trim_start_matches('0') == "1") {
+        return false;
+    }
+    let Some(first) = block.rows.first().map(|r| text(r)) else { return false };
+    let Some(last) = block.rows.last().map(|r| text(r)) else { return false };
+    !opens_with_marker(first.trim_start()) && last.trim_end().chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == ',')
+}
+
 fn group_layout(lines: &[TextLine], mixed: bool, rules: &[[f64; 4]]) -> Vec<TextBlock> {
     let mut rows: Vec<Vec<usize>> = Vec::new();
     for (i, line) in lines.iter().enumerate() {
@@ -306,6 +324,8 @@ fn group_layout(lines: &[TextLine], mixed: bool, rules: &[[f64; 4]]) -> Vec<Text
             scanned
                 && (mixed || same_style(prev, line))
                 && same_plane(prev, line)
+                && prev.shares_cell(line)
+                && prev.cell == line.cell
                 // The wider baseline tolerance joins unlike sizes at an adjoining edge (#3252).
                 // A raised smaller run can overlap that edge by rounding its advance (#7190).
                 // Allow only 1% of its size, so overprinted text and truly stacked rows stay apart.
@@ -315,6 +335,9 @@ fn group_layout(lines: &[TextLine], mixed: bool, rules: &[[f64; 4]]) -> Vec<Text
                         && rise.abs() < larger * 0.5))
                 && gap >= -smaller * 0.2
                 && gap < larger * 1.5
+                // Text objects set apart by more than a word space are the cells of a row, not one line
+                // of words (a borderless table): a rewrite of one would close the gap up.
+                && (mixed || prev.origin.bt_op == line.origin.bt_op || gap < prev.size.max(line.size) * 0.9)
                 && !cell_border_between(rules, prev.rect, line.rect, line.size)
                 // Separate same-style text objects that merely touch or overlap, with no space
                 // between them, are separate labels (for example a paragraph dragged against
@@ -340,7 +363,7 @@ fn group_layout(lines: &[TextLine], mixed: bool, rules: &[[f64; 4]]) -> Vec<Text
             // A bullet of its own opens a list item (#2564): such a row is a new paragraph, and
             // letting it join is what made an edit of the row above delete this item and the ones
             // after it.
-            if starts_list_item(row, lines) {
+            if starts_list_item(row, lines) && !wrapped_number(block, row, lines) {
                 return false;
             }
             let Some(prev_row) = block.rows.last() else { return false };
@@ -355,10 +378,19 @@ fn group_layout(lines: &[TextLine], mixed: bool, rules: &[[f64; 4]]) -> Vec<Text
             let hanging = frame[0] > pr[0]
                 && frame[0] - pr[0] <= tol * 3.0
                 && block.lines.first().and_then(|&i| lines.get(i)).is_some_and(|l| opens_with_marker(l.text.trim_start()));
-            let aligned = (pr[0] - frame[0]).abs() < tol
-                || ((pr[0] + pr[2] - frame[0] - frame[2]) / 2.0).abs() < tol
-                || (pr[2] - frame[2]).abs() < tol
-                || hanging;
+            // The block opens with a list marker and this row starts well left of it: the item's
+            // wrapped rows sit at the marker or right of it, so this is the paragraph after the
+            // list, which the loose test below would read as the item's own row, a marker's
+            // width away.
+            let outdented = block.rows.first().and_then(|r| frame_row_rect(r, lines)).is_some_and(|first_row| {
+                first_row[0] - frame[0] > tol * 0.3
+                    && block.lines.first().and_then(|&i| lines.get(i)).is_some_and(|l| opens_with_marker(l.text.trim_start()))
+            });
+            let aligned = !outdented
+                && ((pr[0] - frame[0]).abs() < tol
+                    || ((pr[0] + pr[2] - frame[0] - frame[2]) / 2.0).abs() < tol
+                    || (pr[2] - frame[2]).abs() < tol
+                    || hanging);
             // Once a paragraph has two rows, its own leading is the measured baseline gap. A
             // blank line is about twice that, so a wider gap is the next paragraph (#2517). A
             // single row uses the text object's TL when it has one: a gap equal to that TL
@@ -434,6 +466,7 @@ fn group_layout(lines: &[TextLine], mixed: bool, rules: &[[f64; 4]]) -> Vec<Text
                 && (!mixed || !(invisible(prev) || invisible(first)))
                 && (mixed || same_style(prev, first))
                 && same_plane(prev, first)
+                && prev.shares_cell(first)
                 // The rewrite sets every row in the first one's horizontal scale.
                 && (prev.origin.state.scale - first.origin.state.scale).abs() < 1e-6
                 && aligned

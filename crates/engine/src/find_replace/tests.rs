@@ -687,6 +687,24 @@ fn a_paragraph_that_gains_rows_is_reported_as_grown() {
     assert_eq!(plan.grown_by, 0.0);
 }
 
+/// A replacement wider than the cell it is clipped to is cut off at the cell's edge: the plan names the
+/// line so it can be shortened. One that fits, or a line already cut off, is not reported.
+#[test]
+fn a_replacement_wider_than_its_clipped_cell_is_reported_as_cut_off() {
+    let cell = "q 100 700 120 14 re W n BT /F1 12 Tf 1 0 0 1 102 703 Tm (Victoria) Tj ET Q";
+    let (mut s, id) = open(pdf(cell));
+    let plan = replace_all(&mut s, id, &query("Victoria", "Vancouver, British Columbia"));
+    assert_eq!(plan.replaced, 1);
+    assert_eq!(plan.cut_off, [(0, "Vancouver, British Columbia".to_owned())], "{plan:?}");
+    let (mut s, id) = open(pdf(cell));
+    let plan = replace_all(&mut s, id, &query("Victoria", "Nanaimo"));
+    assert_eq!((plan.replaced, plan.cut_off.len()), (1, 0));
+    // Already cut off before the replacement: not the replacement's doing.
+    let (mut s, id) = open(pdf("q 100 700 60 14 re W n BT /F1 12 Tf 1 0 0 1 102 703 Tm (A line far too long for the box) Tj ET Q"));
+    let plan = replace_all(&mut s, id, &query("far", "very"));
+    assert_eq!((plan.replaced, plan.cut_off.len()), (1, 0), "{plan:?}");
+}
+
 /// `text` broken greedily into rows no wider than `measure` points in 10 pt Helvetica, the way a
 /// word processor sets ragged-right text, and drawn with no word spacing and no marks: each row
 /// ends because the next word would not have fitted, and none reaches a common edge but the longest.

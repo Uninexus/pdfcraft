@@ -897,3 +897,16 @@ fn listing_angles_without_a_scale_walks_the_page_tree_once() {
     // The public lookup still finds its page.
     assert_eq!(scale_at(&d, 0, [100.0, 100.0]).unwrap().unit, "in");
 }
+
+/// X and Y are read in the same unit as the length they make up, also when the scale's distance
+/// unit is not the unit the scale was set in.
+#[test]
+fn the_x_and_y_readout_is_in_the_unit_of_the_length() {
+    let scale = Scale { distance_factor: 1000.0, ..Scale::new(1.0, "m", 3).unwrap() };
+    let r = reading(Kind::Distance, &[[0.0, 0.0], [3.0, 0.0]], &scale).unwrap();
+    close(r.value, 3000.0);
+    close(r.delta_x, 3000.0);
+    close(r.delta_y, 0.0);
+    let r = reading(Kind::Distance, &[[0.0, 0.0], [3.0, 4.0]], &scale).unwrap();
+    close(r.delta_x.hypot(r.delta_y), r.value);
+}
