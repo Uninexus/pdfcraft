@@ -1,7 +1,7 @@
 // PLAN: the `craft` dependency in crates/ui-egui/Cargo.toml needs the `text` feature for `craft::text` (owner: pdf-hub-w1).
 use craft::behavior::kurbo::Point;
 use craft::behavior::overlay::Align;
-use craft::pages::ui::TextMark;
+use craft::pages::ui::{PageTexts as _, TextMark, TextSelection};
 use craft::text::find::{FindMatches, FindOptions};
 use craft::text::ui::find::{FindBar, FindBarState, FindRequest};
 use craft::ui::canvas_controls::TaskBar;
@@ -14,6 +14,8 @@ use craft::ui::runtime::access::{Politeness, announce};
 use std::collections::{BTreeMap, HashMap};
 
 use pdfcraft_render::{DestView, OutlineItem, Query, QueryError, QueryMode, QueryRules};
+
+use std::ops::Range;
 
 use super::{DocView, Rect, ViewAction};
 
@@ -68,6 +70,25 @@ pub struct FindChoices {
     pub whole_word: bool,
     pub include_comments: bool,
     pub include_bookmarks: bool,
+}
+
+fn escape_id() -> egui::Id {
+    egui::Id::unique("pdfcraft-escape-in-frame")
+}
+
+/// Notes the frame of an Escape press seen in the raw input, before the runtime and the find bar's field take it.
+/// The runtime can hold the press back (after a click into the field, say), so `find_bar` still counts it for the
+/// next two frames. Frames, not passes: one frame can run several passes.
+pub(crate) fn note_escape(ctx: &egui::Context, pressed: bool) {
+    if pressed {
+        let frame = ctx.cumulative_frame_nr();
+        ctx.data_mut(|d| d.insert_temp(escape_id(), frame));
+    }
+}
+
+fn escape_in_frame(ctx: &egui::Context) -> bool {
+    let seen = ctx.data(|d| d.get_temp::<u64>(escape_id()));
+    seen.is_some_and(|at| ctx.cumulative_frame_nr().saturating_sub(at) <= 2)
 }
 
 /// The find bar (⌘F): query, matches across the document, current match.
@@ -127,6 +148,9 @@ pub struct Find {
     reveal_bookmark: Option<BookmarkHit>,
     /// The match count the find bar last announced.
     said_count: Option<String>,
+    /// The selection the search was last taken from (⌘F with text selected), so pressing it again
+    /// does not take it over what was typed since.
+    pub taken: Option<TextSelection>,
     /// Where the find bar was drawn last pass: a click on its arrows reaches the app as a command, and split view
     /// sends it to the pane whose bar the pointer was on.
     pub bar_rect: Option<egui::Rect>,
@@ -232,6 +256,19 @@ impl Find {
     }
 }
 
+/// The longest selection ⌘F takes as the search text, in characters: a selection past a few
+/// lines is not something one looks for.
+const FIND_PHRASE_MAX: usize = 200;
+
+/// `selected` as a search phrase: its lines and runs of spaces become single spaces, so the
+/// one-line find field shows what the page reads as; but no space where the page search reads
+/// none at a line end (between Chinese or Japanese characters, after a soft hyphen). `None` for
+/// nothing but white space, and for a selection too long to be a search (a Select All).
+pub(super) fn find_phrase(selected: &str) -> Option<String> {
+    let phrase = pdfcraft_render::text::query_of_lines(selected);
+    (!phrase.is_empty() && phrase.chars().count() <= FIND_PHRASE_MAX).then_some(phrase)
+}
+
 impl DocView {
     /// Open the find bar (or focus it if already open).
     pub fn open_find(&mut self) {
@@ -250,8 +287,47 @@ impl DocView {
         f.bar.open_replace();
     }
 
+    /// ⌘F: [`Self::open_find`], with the text selected in the document as the search, run at
+    /// once, as Acrobat, Preview and browsers do (#5141). With nothing selected, the bar opens as
+    /// it was: with the last search.
+    pub fn open_find_for_selection(&mut self) {
+        // The search runs on each page alone, so a selection across pages is no phrase to find:
+        // the bar opens with the last search, as for Select All.
+        let selection = self.session.text.selection.filter(|s| !self.session.all_text && s.pages().start() == s.pages().end());
+        let phrase = selection.and_then(|_| self.selected_text().as_deref().and_then(find_phrase));
+        // The page of the selection, which in a two-page view or a scroll that shows two is not
+        // always the one the view counts as current.
+        let anchor = selection.map_or_else(|| self.current(), |s| s.page);
+        // The glyphs of the selection on its page, to start from the match that covers them.
+        let glyphs = selection.and_then(|s| s.glyphs_on(s.page, self.doc_texts().page(s.page)?));
+        self.open_find();
+        if let (Some(phrase), Some(selection), Some(f)) = (phrase, selection, self.find.as_mut()) {
+            // A selection already taken as the search is not taken again until it changes: what
+            // was typed since stays.
+            if f.taken == Some(selection) {
+                return;
+            }
+            f.taken = Some(selection);
+            // The same search again keeps its matches and the match the reader is on.
+            if f.query != phrase || f.case_query != phrase {
+                f.query = phrase;
+                // A new search starts from the page of the selection: an earlier one that
+                // followed its matches here must not pull this one back to the page it began on.
+                f.matches = FindMatches::new(anchor);
+                self.rerun_find_covering(glyphs.map(|g| (anchor, g)));
+            }
+        }
+    }
+
     /// Re-run the search on all pages whose text is known (after the query changed).
     pub fn rerun_find(&mut self) {
+        self.rerun_find_covering(None);
+    }
+
+    /// [`Self::rerun_find`], with the match that covers `selected` (a page and its glyphs) the
+    /// current one when there is one, so a word that also occurs earlier on the page keeps the
+    /// reader where the selection is.
+    fn rerun_find_covering(&mut self, selected: Option<(usize, Range<usize>)>) {
         let current = self.view.current;
         let Some(f) = self.find.as_mut() else { return };
         f.case_query = f.query.clone();
@@ -284,6 +360,13 @@ impl DocView {
             for (p, ranges) in found {
                 reveal |= f.matches.set_page(p, ranges);
             }
+        }
+        let covering = selected.and_then(|(page, glyphs)| {
+            f.matches.matches().iter().position(|m| m.page == page && m.range.start < glyphs.end && glyphs.start < m.range.end)
+        });
+        if let Some(i) = covering.filter(|&i| f.matches.current() != Some(i)) {
+            f.matches.pick(i);
+            reveal = true;
         }
         let target = f.matches.current_match().map(|m| m.page).filter(|_| reveal);
         if let Some(p) = target {
@@ -637,6 +720,11 @@ pub(super) fn find_bar(view: &mut DocView, doc: &pdfcraft_engine::Document, area
         find.bar_rect = None;
         return;
     }
+    // The query field clears itself on the first Escape and only passes the next one on. Esc
+    // takes the reader back to reading in one press, as in 0.22.0 (#9254), so an Escape that
+    // emptied a typed query closes the bar in the same pass.
+    let had_query = !find.query.is_empty();
+    let escape = escape_in_frame(ui.ctx());
     // One id per pane, so two panes' bars do not share a field id (and so the focus).
     let mut included_changed = false;
     let bookmark = find.current_bookmark();
@@ -694,7 +782,8 @@ pub(super) fn find_bar(view: &mut DocView, doc: &pdfcraft_engine::Document, area
     find.bar_rect = Some(shown.response.rect);
     find.bar_pass = ui.ctx().cumulative_pass_nr();
     let Some(out) = shown.inner else { return };
-    if out.closed {
+    let cleared_by_escape = escape && had_query && view.find.as_ref().is_some_and(|f| f.query.is_empty());
+    if out.closed || cleared_by_escape {
         view.find = None;
         return;
     }

@@ -22,11 +22,20 @@ pub(crate) fn run(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
     // Before the host draws: an open Space Audit must not paint the figures of a document no longer in front.
     crate::optimize_ui::follow_space_audit(app);
+    #[cfg(not(target_arch = "wasm32"))]
+    let update_was_open = app.dialogs.is_open::<craft::update::stack_dialogs::UpdatePromptDialog>();
     app.dialogs.run(ui);
     // Opened after the host ran, so the pad shows from the next pass and sees none of the input that asked for it.
     if draw_signature {
         super::signature::open_for_signing(app);
         ctx.request_repaint();
+    }
+    // Record a visible offer, even when the user closes the app without answering it. A check that
+    // failed, found nothing or is queued behind another startup dialog has shown no prompt.
+    #[cfg(not(target_arch = "wasm32"))]
+    if !update_was_open && app.dialogs.is_open::<craft::update::stack_dialogs::UpdatePromptDialog>() {
+        app.last_update_prompt_day = Some(app.session.today());
+        app.save_settings();
     }
     windows(app, ui);
     results(app, &ctx);
@@ -88,6 +97,8 @@ fn results(app: &mut PdfCraftApp, ctx: &egui::Context) {
     app.fix_hairlines_pass(ctx);
     app.page_boxes_pass(ctx);
     app.page_transitions_pass(ctx);
+    app.page_scale_pass(ctx);
+    app.page_scale_shared_pass(ctx);
     app.protect_pass(ctx);
     app.pdfa_pass(ctx);
     app.pdfx_verify_pass();
@@ -151,7 +162,7 @@ fn results(app: &mut PdfCraftApp, ctx: &egui::Context) {
     app.redact_folder_pass(ctx);
     // Workflows.
     crate::optimize_ui::pass(app, ctx);
-    crate::create_ui::pass(app);
+    crate::create_ui::pass(app, ctx);
     crate::a11y_ui::pass(ctx, app);
     crate::actions_ui::pass(app);
     crate::sign_preview_ui::pass(app);

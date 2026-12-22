@@ -19,6 +19,7 @@ use craft::ui::runtime::focus::{self, FocusTarget};
 use craft::ui::style::Span;
 use craft::ui::text::NumberField;
 use craft::ui::text::TextField;
+use pdfcraft_render::PageInfo;
 use pdfcraft_render::QueryError;
 
 use super::right::PanelResult;
@@ -154,7 +155,8 @@ pub(crate) fn announce_result(ctx: &egui::Context, query: &str, line: Option<&st
 pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let mut result = PanelResult::default();
     let Some((index, id)) = app.active_ids() else { return result };
-    let pages = app.session.get(id).map_or(0, |d| d.info.pages.len());
+    let page_info: &[PageInfo] = app.session.get(id).map_or(&[], |d| &d.info.pages);
+    let pages = page_info.len();
     let names: Vec<(u64, String)> = if app.open_docs_search.on {
         (0..app.views.len()).filter_map(|i| Some((app.views.get(i)?.view_key(), crate::canvas::tab_label(app, i)?))).collect()
     } else {
@@ -289,7 +291,11 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
         .selection(Bind::given(current))
         .natural_height(true)
         .show_items(ui, &results, &mut |key, _| match key {
-            Hit::Page(p) => ListRow::new(crate::i18n::fmt(tl!("Page {label}"), &[("label", &(p + 1).to_string())])).section_heading(),
+            Hit::Page(p) => {
+                // The page's label (iv, A-1), as the page box and the other panels show it.
+                let label = page_info.get(*p).map_or_else(|| (p + 1).to_string(), |info| info.label.clone());
+                ListRow::new(crate::i18n::fmt(tl!("Page {label}"), &[("label", &label)])).section_heading()
+            }
             Hit::Comments => ListRow::new(tl!("Comments").to_string()).section_heading(),
             Hit::Bookmarks => ListRow::new(tl!("Bookmarks").to_string()).section_heading(),
             Hit::Match(i) => {
@@ -323,7 +329,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let mut go = None;
     for event in &out.events {
         match event {
-            CollectionEvent::Selection(SelectionChange::Set(keys)) => {
+            CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
                 if let Some(Hit::Match(i)) = keys.last() {
                     go = Some(*i);
                 }

@@ -360,6 +360,72 @@ fn failed_driver_properties_refuse_the_job_in_the_dialog_and_direct_submission()
     assert!(h.state().print_draft.driver_settings_error.is_none());
 }
 
+#[test]
+fn driver_properties_wait_while_a_job_is_still_being_sent() {
+    let mut h = harness();
+    list_printers(&mut h, &["Office"]);
+    let jobs = record_spooler(&mut h);
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = calls.clone();
+    h.state_mut().driver_dialog = Some(Arc::new(move |_, _| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(false)
+    }));
+    // The job is queued but not run, so it is still holding the spooler while it is being sent.
+    h.open();
+    h.settle();
+    h.pick(Some("Office"));
+    h.settle();
+    h.ok();
+    // Nothing from here runs the host's jobs (`settle` would), so the queued print still holds the spooler at the click.
+    h.open();
+    h.pick(Some("Office"));
+    assert!(h.jobs.waiting() > 0, "the print is still waiting to be sent");
+    h.get_by_role_and_label(Role::Button, "Properties…").click();
+    h.run_steps(3);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0, "the driver's dialog must not open on the window while the job is sent");
+    assert!(crate::support::shown_notice(&h).is_some_and(|text| text.contains("still being sent")));
+    assert!(h.state().print_draft.driver_settings_error.is_none(), "waiting must not stop the next print");
+    // Once the job has been sent, Properties opens as usual.
+    h.run_print();
+    assert_eq!(jobs.lock().unwrap().len(), 1);
+    h.open();
+    h.settle();
+    h.pick(Some("Office"));
+    h.settle();
+    h.get_by_role_and_label(Role::Button, "Properties…").click();
+    h.run_steps(3);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(h.state().print_draft.driver_settings_error.is_none());
+}
+
+#[test]
+fn driver_properties_wait_while_the_printer_papers_are_still_being_read() {
+    let mut h = harness();
+    list_printers(&mut h, &["Office", "Lab"]);
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = calls.clone();
+    h.state_mut().driver_dialog = Some(Arc::new(move |_, _| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(false)
+    }));
+    h.open();
+    h.settle();
+    // Choosing another printer starts reading its papers, which holds the spooler until that read is run.
+    h.pick(Some("Lab"));
+    assert!(h.jobs.waiting() > 0, "the papers are still being read");
+    h.get_by_role_and_label(Role::Button, "Properties…").click();
+    h.run_steps(3);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0, "the driver's dialog must not open on the window while the papers are read");
+    assert!(crate::support::shown_notice(&h).is_some());
+    assert!(h.state().print_draft.driver_settings_error.is_none());
+    // Once the papers have arrived, Properties opens as usual.
+    h.settle();
+    h.get_by_role_and_label(Role::Button, "Properties…").click();
+    h.run_steps(3);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
 /// A printer list of the named printers, the first the default, with no papers of their own.
 fn list_printers(h: &mut Rig, names: &[&str]) {
     let listed: Vec<spool::Printer> = names.iter().enumerate().map(|(i, n)| printer(n, i == 0)).collect();
@@ -526,6 +592,59 @@ fn invalid_ranges_are_explained_in_the_preview() {
     h.set("range", json!("7"));
     assert!(h.state().print_draft.settings(1, &[]).is_err(), "page 7 of a one-page document is out of range");
     assert!(h.preview_says_why(1), "the preview says why");
+}
+
+/// A range typed into the Pages field is what prints: the field takes the keyboard while All is chosen
+/// and typing in it chooses Pages (it was disabled then, so it took no typing and the whole document printed).
+#[test]
+fn a_range_typed_into_the_pages_field_is_what_prints() {
+    use pdfcraft_ui_egui::PrintWhich;
+    let mut h = harness();
+    let bytes = h.state().session.create_blank(200.0, 300.0, 10).unwrap();
+    let ctx_h = h.ctx.clone();
+    h.state_mut().open_bytes(&ctx_h, "ten.pdf", None, bytes.as_ref().clone()).unwrap();
+    h.run_steps(3);
+    h.open();
+    h.pick(None);
+    assert_eq!(h.state().print_draft.which, PrintWhich::All);
+    h.get_by_role_and_label(Role::TextInput, "Pages").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "Pages").type_text("5-6");
+    h.run_steps(3);
+    assert_eq!(h.state().print_draft.which, PrintWhich::Range);
+    assert_eq!(h.state().print_draft.range, "5-6");
+    h.ok();
+    assert!(!h.is_open());
+    let doc = pdfcraft_cos::Document::open(h.saved(0)).unwrap();
+    assert_eq!(pdfcraft_model::pages(&doc).len(), 2);
+}
+
+/// Tabbing onto and past the Pages field is not choosing Pages: an empty range would print every
+/// page instead of the Selected pages or Current page that was picked.
+#[test]
+fn tabbing_past_the_pages_field_keeps_the_earlier_choice() {
+    use pdfcraft_ui_egui::PrintWhich;
+    for (start, id) in [(PrintWhich::Selected, "selected"), (PrintWhich::Current, "current")] {
+        let mut h = harness();
+        let bytes = h.state().session.create_blank(200.0, 300.0, 5).unwrap();
+        let ctx_h = h.ctx.clone();
+        h.state_mut().open_bytes(&ctx_h, "five.pdf", None, bytes.as_ref().clone()).unwrap();
+        h.run_steps(3);
+        let tab = h.state().views.len() - 1;
+        h.state_mut().views[tab].select_pages(&[1, 3]);
+        h.open();
+        h.set("which", json!(id));
+        assert_eq!(h.state().print_draft.which, start);
+        let mut reached = false;
+        for _ in 0..40 {
+            h.key_press(egui::Key::Tab);
+            h.run_steps(2);
+            reached |= h.get_by_role_and_label(Role::TextInput, "Pages").accesskit_node().is_focused();
+            assert_eq!(h.state().print_draft.which, start);
+        }
+        assert!(reached, "Tab never reached the Pages field");
+        assert_eq!(h.state().print_draft.range, "");
+    }
 }
 
 #[test]
@@ -2171,6 +2290,42 @@ fn print_dialog_starts_from_the_documents_presets() {
     assert_eq!((d.size, d.duplex), own);
     let now = h.state().settings_snapshot().print;
     assert_eq!(saved.duplex, now.duplex, "a document's presets are not saved as the user's");
+}
+
+/// #3377: Ctrl+P, Enter prints. The dialog opens on the default printer with its settings ready, and Enter (with
+/// nothing that takes it focused) presses Print, as the highlighted button promises, so a stack of documents goes out
+/// with Ctrl+P, Enter, Ctrl+W each.
+#[test]
+fn enter_right_after_opening_prints_to_the_default_printer() {
+    let mut h = harness();
+    let jobs = record_spooler(&mut h);
+    list_printers(&mut h, &["Office_Laser"]);
+    h.open();
+    h.settle();
+    assert_eq!(h.destination(), Destination::Printer("Office_Laser".into()));
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    h.run_print();
+    assert_eq!(jobs.lock().unwrap().len(), 1, "Enter sent the job");
+    assert!(!h.is_open(), "the dialog closed once the job was sent");
+}
+
+/// #3377, from the keyboard alone: Ctrl+P (⌘P) opens the dialog, and the Enter right after it prints, rather than
+/// opening the printer list the dialog starts on.
+#[test]
+fn ctrl_p_then_enter_prints_without_the_mouse() {
+    let mut h = harness();
+    let jobs = record_spooler(&mut h);
+    list_printers(&mut h, &["Office_Laser"]);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::P);
+    h.run_steps(3);
+    assert!(h.is_open(), "Ctrl+P opened the Print dialog");
+    h.settle();
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    h.run_print();
+    assert_eq!(jobs.lock().unwrap().len(), 1, "Enter sent the job");
+    assert!(!h.is_open(), "the dialog closed once the job was sent");
 }
 
 /// Reverse pages belongs to the printer, as a stack that comes out face up does: the printer

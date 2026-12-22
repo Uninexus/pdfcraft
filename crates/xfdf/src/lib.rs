@@ -38,7 +38,9 @@ use fdf::{MAX_FDF_BYTES, MAX_FDF_OBJECTS};
 pub use fdf::{export_fdf, export_fdf_comments};
 #[cfg(test)]
 use xfdf::{LOCKED, find_by_name};
-pub use xfdf::{Outline, comment_count, comment_outlines, comment_pages, comments_bounds, export_xfdf, export_xfdf_comments, import_comments};
+pub use xfdf::{
+    Outline, comment_count, comment_outlines, comment_pages, comment_rects, comments_bounds, export_xfdf, export_xfdf_comments, import_comments,
+};
 use xfdf::{apply_values, import_xfdf};
 
 #[cfg(test)]

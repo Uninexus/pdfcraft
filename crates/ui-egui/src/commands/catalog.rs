@@ -7,8 +7,8 @@ use std::sync::{Arc, OnceLock};
 use craft::keymap::{Key, Mods, Overrides};
 use craft::menu::Chord;
 use craft::ui::runtime::commands::{
-    AppCatalog, Binding, CommandDef, CommandDefError, CommandGate, CommandInput, CommandKind, CommandRef, CommandState, CommandStates, ModalRule,
-    Scope,
+    AppCatalog, Binding, CommandDef, CommandDefError, CommandGate, CommandInput, CommandKind, CommandRef, CommandSet, CommandState, CommandStates,
+    ModalRule, QuitCommand, Scope,
 };
 use pdfcraft_engine::commands::{self as engine, CommandSpec};
 
@@ -46,8 +46,8 @@ pub(crate) const CATALOG_ONLY: &[(&str, &str, &str)] = &[
 /// Commands whose chords and rows are the framework's clipboard commands.
 const FRAMEWORK_EDIT: &[&str] = &["edit.copy", "edit.paste"];
 
-/// The built catalogs, one per platform and single-key setting (see [`shared_catalog`]).
-static CATALOGS: [OnceLock<Option<AppCatalog>>; 4] = [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()];
+/// The built catalogs, one per platform, shortcut style and single-key setting (see [`shared_catalog`]).
+static CATALOGS: [OnceLock<Option<AppCatalog>>; 8] = [const { OnceLock::new() }; 8];
 
 /// The framework's bindings PdfCraft takes away. Its window commands "Show or Hide Panels" (with and without the
 /// tools) sit on a bare Tab and Shift+Tab and fire when nothing has the focus, which is where Tab lands after the
@@ -70,7 +70,7 @@ fn kind_of(id: &str) -> CommandKind {
     match id {
         "view.layout.single" | "view.layout.two_up" => CommandKind::Radio { group: Some("layout".into()) },
         "view.theme.system" | "view.theme.light" | "view.theme.dark" => CommandKind::Radio { group: Some("theme".into()) },
-        PANEL => CommandKind::Radio { group: Some("panel".into()) },
+        id if menus::is_panel_command(id) => CommandKind::Radio { group: Some("panel".into()) },
         "view.continuous"
         | "view.page_gaps"
         | "view.show_guides"
@@ -89,9 +89,9 @@ fn kind_of(id: &str) -> CommandKind {
     }
 }
 
-/// The catalog's rows, for the chords of macOS (`mac`) or of the other platforms. A row an earlier one already
+/// The catalog's rows, for the chords of macOS (`mac`), of Windows (`windows`) or of the other platforms. A row an earlier one already
 /// has the id of is left out, so the catalog never refuses two defs of one id.
-pub(crate) fn catalog(mac: bool, single_key: bool) -> Result<AppCatalog, CommandDefError> {
+pub(crate) fn catalog(mac: bool, windows: bool, single_key: bool) -> Result<AppCatalog, CommandDefError> {
     let mut defs: Vec<CommandDef> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut push = |def: CommandDef, chords: Vec<Chord>| {
@@ -119,7 +119,10 @@ pub(crate) fn catalog(mac: bool, single_key: bool) -> Result<AppCatalog, Command
         push(def, chords);
     }
     for (id, label, shortcut) in EXTRA.iter().filter(|(id, ..)| !FRAMEWORK_EDIT.contains(id)) {
-        push(CommandDef::new(CommandRef::new(*id), *label, Scope::app()), shortcut.and_then(menus::chord).into_iter().collect());
+        push(
+            CommandDef::new(CommandRef::new(*id), *label, Scope::app()),
+            menus::extra_shortcut(id, *shortcut, windows).and_then(menus::chord).into_iter().collect(),
+        );
     }
     for (id, label, icon) in CATALOG_ONLY {
         let mut def = CommandDef::new(CommandRef::new(*id), *label, Scope::app()).with_icon(*icon);
@@ -129,8 +132,14 @@ pub(crate) fn catalog(mac: bool, single_key: bool) -> Result<AppCatalog, Command
         }
         push(def, Vec::new());
     }
+    for (_, name, label) in PANELS {
+        push(CommandDef::new(menus::panel_command(name), *label, Scope::app()), Vec::new());
+    }
     // The platform catalogs have different bindings, so switching between them rebuilds the keymap.
-    AppCatalog::new(defs, u64::from(mac) | (u64::from(single_key) << 1))
+    let catalog = AppCatalog::new(defs, u64::from(mac) | (u64::from(windows) << 1) | (u64::from(single_key) << 2))?;
+    // The framework's Quit defaults to Cmd+Q (Ctrl+Q off macOS). Linux and macOS bind Quit to app.quit, which beats that
+    // default; Windows' Exit has no shortcut (#9227), so nothing would, and Ctrl+Q would ask to close the window.
+    Ok(if windows { catalog.replace_defaults(QuitCommand::Quit.id(), Vec::new()) } else { catalog })
 }
 
 /// The chords a registry command takes beside its own shortcut: Alt+← / Alt+→ (⌥ on macOS) go back and forward
@@ -159,9 +168,9 @@ fn single_key_chord(id: &str) -> Option<Chord> {
 }
 
 /// The catalog for this platform's chords and the single-key setting, built once each.
-pub(crate) fn shared_catalog(mac: bool, single_key: bool) -> Option<AppCatalog> {
-    let cell = &CATALOGS[usize::from(mac) | (usize::from(single_key) << 1)];
-    cell.get_or_init(|| catalog(mac, single_key).ok()).clone()
+pub(crate) fn shared_catalog(mac: bool, windows: bool, single_key: bool) -> Option<AppCatalog> {
+    let cell = &CATALOGS[usize::from(mac) | (usize::from(windows) << 1) | (usize::from(single_key) << 2)];
+    cell.get_or_init(|| catalog(mac, windows, single_key).ok()).clone()
 }
 
 /// The command state for this frame: the gate, the catalog and a state row for every command. The rows go into the
@@ -177,14 +186,14 @@ pub(crate) fn command_input(app: &mut PdfCraftApp, ctx: &egui::Context) -> Comma
     let organize = app.active.and_then(|i| app.views.get(i)).is_some_and(|v| v.organize);
     let reads_clipboard = !organize && !app.is_preparing();
     let mut input = CommandInput::new().gate(CommandGate::new(gated, |gated, _| !*gated)).paste_reads_clipboard(reads_clipboard).overrides(unbound());
-    if let Some(catalog) = shared_catalog(super::mac_shortcuts(ctx), app.single_key_accelerators) {
+    if let Some(catalog) = shared_catalog(super::mac_shortcuts(ctx), super::windows_shortcuts(ctx), app.single_key_accelerators) {
         input = input.catalog(catalog);
     }
     let mut commands: Vec<CommandRef> = engine::COMMANDS.iter().map(|s| CommandRef::new(s.id)).collect();
     commands.extend(EXTRA.iter().map(|(id, ..)| CommandRef::new(*id)));
     commands.extend((0..app.recent.len()).map(|index| CommandRef::with_params("file.open_recent", serde_json::json!({ "index": index }))));
     commands.extend((0..app.views.len()).map(|index| CommandRef::with_params(DOCUMENT, serde_json::json!({ "index": index }))));
-    commands.extend(PANELS.iter().map(|(_, name, _)| CommandRef::with_params(PANEL, serde_json::json!({ "panel": name }))));
+    commands.extend(PANELS.iter().map(|(_, name, _)| menus::panel_command(name)));
     let mut states = CommandStates::new();
     for command in commands {
         let state = state_of(app, ctx, &command, gated);
@@ -209,20 +218,27 @@ fn state_of(app: &PdfCraftApp, ctx: &egui::Context, command: &CommandRef, gated:
     {
         state = state.hint(app.disabled_reason(spec));
     }
-    if menus::panel(command).is_some_and(|panel| has_content(app, panel)) {
-        state = state.marked(true);
+    if menus::is_panel_command(&command.id)
+        && let Some(hint) = menus::panel(command).and_then(|panel| content_hint(app, panel))
+    {
+        state = state.marked(true).hint(tl!(hint));
     }
     state
 }
 
-/// Whether a side panel has something to show in the active document.
-fn has_content(app: &PdfCraftApp, panel: crate::RightPanel) -> bool {
-    let Some((_, id)) = app.active_ids() else { return false };
-    let Some(doc) = app.session.get(id) else { return false };
+/// The meaning of the content dot on a closed panel in the active document.
+fn content_hint(app: &PdfCraftApp, panel: crate::RightPanel) -> Option<&'static str> {
+    use crate::RightPanel;
+    let (_, id) = app.active_ids()?;
+    let doc = app.session.get(id)?;
     match panel {
-        crate::RightPanel::Bookmarks => !doc.info.outline.is_empty(),
-        crate::RightPanel::Layers => !doc.info.layers.is_empty(),
-        _ => false,
+        RightPanel::Comments if doc.info.annotations.iter().any(|a| a.is_comment()) => Some("Has comments"),
+        RightPanel::Bookmarks if !doc.info.outline.is_empty() => Some("Has bookmarks"),
+        RightPanel::Fields if !doc.info.fields.is_empty() => Some("Has form fields"),
+        RightPanel::Layers if !doc.info.layers.is_empty() => Some("Has layers"),
+        RightPanel::Attachments if !doc.info.attachments.is_empty() => Some("Has attachments"),
+        RightPanel::Signatures if doc.is_signed() => Some("Signed"),
+        _ => None,
     }
 }
 
@@ -271,7 +287,7 @@ fn enabled(app: &PdfCraftApp, ctx: &egui::Context, command: &CommandRef) -> bool
         PASTE => has_doc,
         SELECT_ALL | DELETE => has_doc || app.combine_showing() && !app.combine_draft.is_empty(),
         id if id.starts_with("view.zoom.") || id.starts_with("view.rotate.") => has_doc,
-        PANEL => menus::panel(command).is_some(),
+        id if menus::is_panel_command(id) => menus::panel(command).is_some(),
         id => enabled_id(id),
     }
 }
@@ -298,7 +314,7 @@ fn checked(app: &PdfCraftApp, command: &CommandRef) -> Option<bool> {
         "view.theme.system" => app.theme_preference == ModeChoice::System,
         "view.theme.light" => app.theme_preference == ModeChoice::Light,
         "view.theme.dark" => app.theme_preference == ModeChoice::Dark,
-        PANEL => menus::panel(command).is_some_and(|p| app.right() == Some(p)),
+        id if menus::is_panel_command(id) => menus::panel(command).is_some_and(|p| app.right() == Some(p)),
         _ => return None,
     })
 }

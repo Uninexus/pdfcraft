@@ -32,6 +32,8 @@ struct DocumentOpenData<'a> {
     name: String,
     path: Option<String>,
     bytes: Arc<Vec<u8>>,
+    /// The file as read, before opening appended any revision in memory (see `Editor::file`).
+    file: Arc<Vec<u8>>,
     info: DocInfo,
     structure: Result<Result<pdfcraft_cos::Document, pdfcraft_cos::CosError>, Box<dyn std::any::Any + Send>>,
     render_password: Option<String>,
@@ -127,6 +129,7 @@ impl Session {
         password: Option<&str>,
     ) -> Result<PreparedDocument, OpenError> {
         let input = bytes.clone();
+        let file = bytes.clone();
         let cos = std::panic::catch_unwind(|| pdfcraft_cos::Document::open_with_password(bytes.clone(), password));
         // The renderer authenticates on its own. It cannot use the owner password of R2–R4
         // files, so give it the user password that owner authentication recovers.
@@ -239,6 +242,7 @@ impl Session {
                             time_scale: context.xfa_time_scale,
                             answers: Default::default(),
                             relaid: false,
+                            instances_removed: &mut Vec::new(),
                         };
                         let changes = xfa::on_open(&mut work, &tpl, &mut run);
                         if run.ran_away {
@@ -307,8 +311,10 @@ impl Session {
             Vec::new()
         };
         let as_opened = as_read.filter(|o| !Arc::ptr_eq(&o.bytes, &bytes));
-        let mut document =
-            Self::build_document(context, DocumentOpenData { name, path, bytes, info, structure: cos, render_password, password, xfa, as_opened });
+        let mut document = Self::build_document(
+            context,
+            DocumentOpenData { name, path, bytes, file, info, structure: cos, render_password, password, xfa, as_opened },
+        );
         document.changed_on_open = !Arc::ptr_eq(&input, &document.bytes) && *input != *document.bytes;
         // A script that ran away on open turns the form's scripts off for this document.
         document.xfa_template = if ran_away { None } else { xfa_template };
@@ -321,9 +327,9 @@ impl Session {
         Ok(PreparedDocument { document })
     }
 
-    /// The last step of opening: build the document record and register it.
+    /// Build a document record; `commit_open` later registers the prepared document in the session.
     fn build_document(context: &OpenContext, data: DocumentOpenData<'_>) -> Document {
-        let DocumentOpenData { name, path, bytes, mut info, structure: cos, render_password, password, xfa, as_opened } = data;
+        let DocumentOpenData { name, path, bytes, file, mut info, structure: cos, render_password, password, xfa, as_opened } = data;
         let mut config = RenderConfig { password: render_password.as_deref().map(Arc::from), ..Default::default() };
         let (mut editor, read_only_reason) = match cos {
             Ok(Ok(cos)) => {
@@ -333,11 +339,14 @@ impl Session {
                     Some(Editor {
                         cos,
                         saved,
+                        file,
                         saved_keys: keys.clone(),
                         unsaved_file: false,
                         undo: Vec::new(),
                         redo: Vec::new(),
                         checkpoints: Vec::new(),
+                        redaction_lineage: Arc::new(Vec::new()),
+                        saved_redaction_lineage: Arc::new(Vec::new()),
                         keys,
                         appearances: AppearanceCache::default(),
                         field_appearances: pdfcraft_forms::FieldAppearanceCache::default(),
@@ -429,6 +438,10 @@ impl Session {
             dirty: false,
             changed_on_open: false,
             generation: 0,
+            xfa_removal_epoch: 0,
+            xfa_recent_removals: Default::default(),
+            content_generation: 0,
+            reload_generation: 0,
             read_only_reason,
             form: Arc::new(form),
             tabs_follow_structure: false,

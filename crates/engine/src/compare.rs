@@ -344,8 +344,17 @@ fn visual_of_pairs(
 
 impl crate::Document {
     /// Standards ▸ Verify PDF/A: the rules the document breaks for `level`.
-    pub fn pdfa_verify(&self, level: pdfcraft_preflight::Level) -> Vec<pdfcraft_preflight::Issue> {
-        self.editor.as_ref().map(|e| pdfcraft_preflight::verify(&e.cos, level)).unwrap_or_default()
+    ///
+    /// The checks read the object graph. A document whose objects could not be read (opened
+    /// read-only) was not checked, so it is an error rather than an empty list: no problems found
+    /// must not be said of a file nobody looked at (ISO 19005-2 clause 6 rules are about the file's
+    /// objects).
+    pub fn pdfa_verify(&self, level: pdfcraft_preflight::Level) -> Result<Vec<pdfcraft_preflight::Issue>, EditError> {
+        let editor = self.editor.as_ref().ok_or_else(|| {
+            let why = self.read_only_reason.as_deref().unwrap_or("its structure could not be read");
+            EditError::Invalid(format!("the document's objects could not be read ({why}), so it was not checked for {}", level.label()))
+        })?;
+        Ok(pdfcraft_preflight::verify(&editor.cos, level))
     }
 
     /// Standards ▸ Verify PDF/X: what the document declares and what stands between it and the
@@ -1183,6 +1192,7 @@ impl crate::Document {
         let mut truncated = Vec::new();
         // Each image object is encoded once and shared by every place that draws it.
         let mut encoded: HashMap<ObjRef, PreparedImage> = HashMap::new();
+        let mut masks = pdfcraft_create::Masks::default();
         let mut image_bytes = image_budget;
         let pages = self
             .info
@@ -1216,7 +1226,8 @@ impl crate::Document {
                             rect: visible_rect(b.rect),
                             size: b.size * unit,
                             bold,
-                            italic,
+                            // Or as reading tells it: by the face's name or italic angle, or letters its matrix leans.
+                            italic: b.italic || italic,
                             color: b.color,
                             rotation: b.rotation - f64::from(info.rotation),
                         }
@@ -1230,8 +1241,8 @@ impl crate::Document {
                         let object = im.object?;
                         let prepared = encoded.entry(object).or_insert_with(|| {
                             let refused = image_work.refused();
-                            let (ext, bytes) =
-                                pdfcraft_create::image_file_within(cos, object, &mut *image_work).map_err(|_| image_work.refused() > refused)?;
+                            let (ext, bytes) = pdfcraft_create::image_file_reusing(cos, object, &mut *image_work, &mut masks)
+                                .map_err(|_| image_work.refused() > refused)?;
                             image_bytes = image_bytes.checked_sub(bytes.len()).ok_or(true)?;
                             Ok((if ext == "jpg" { "jpg" } else { "png" }, Arc::from(bytes)))
                         });

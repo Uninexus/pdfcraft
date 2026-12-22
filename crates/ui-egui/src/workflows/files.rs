@@ -801,12 +801,22 @@ impl PdfCraftApp {
         if !self.plain_file_names(&named) {
             return;
         }
+        let active = self.active_ids().map(|(_, id)| id);
+        let doc_path = active.and_then(|id| self.session.get(id)).and_then(|d| d.path.as_deref()).map(std::path::PathBuf::from);
+        let fallback = self.host.files().last_folder("export.folder");
+        let mut request = PickRequest::folder("export.folder").title(title);
+        if let Some(dir) = crate::export_ui::export_start_folder(doc_path.as_deref(), &self.export_folders, fallback.as_deref()) {
+            request = request.directory(dir);
+        }
         {
             // The zone is read now, not once the folder is chosen: the picker doesn't stop the
             // app, and `from`'s tab may close, forgetting its zone, before the answer comes.
             let zone = from.and_then(|from| self.attachment_zones.get(&from).cloned());
             let chosen = move |app: &mut Self, ctx: &egui::Context, picked: Picked| {
                 let Some(dir) = picked.first_path() else { return };
+                if let Some(id) = active {
+                    app.remember_export_folder_of(id, doc_path, dir.clone());
+                }
                 let taken: Vec<String> =
                     named.iter().filter(|(name, _)| app.host.files().exists(&dir.join(name))).map(|(name, _)| name.clone()).collect();
                 if taken.is_empty() {
@@ -816,7 +826,7 @@ impl PdfCraftApp {
                     app.ask_replace_files(&taken, &dir, move |app, ctx| app.write_into(ctx, &into, &named, zone.as_deref(), after));
                 }
             };
-            self.pick_file(PickRequest::folder("export.folder").title(title), None, chosen);
+            self.pick_file(request, None, chosen);
         }
     }
 
@@ -972,7 +982,7 @@ impl PdfCraftApp {
             self.document_fonts = None;
         }
         if self.document_fonts.is_none() && !self.font_scan.contains(&()) {
-            self.submit_scan(|| text_fonts::discover(&text_fonts::installed_directories()));
+            self.submit_scan(text_fonts::discover_installed);
         }
         self.document_fonts.as_ref()
     }
@@ -1052,19 +1062,23 @@ impl PdfCraftApp {
         }
         let Some(doc) = self.session.get(id) else { return };
         let stem = doc.name.trim_end_matches(".pdf").trim_end_matches(".PDF").to_string();
-        let folder = document_folder(doc.path.as_deref());
+        let ext = format.extension();
+        let doc_path = doc.path.as_deref().map(std::path::PathBuf::from);
+        let fallback = self.host.files().last_folder("export.office");
         // Scanned pages have no text until it is recognized, which waits for the file's name.
         let scanned =
             cfg!(not(target_arch = "wasm32")) && self.ocr_draft.export_scans && self.session.scan_ocr_job(id, self.ocr_draft.settings()).is_some();
         let bytes = (!scanned).then(|| doc.export_office(format));
-        let ext = format.extension();
         let mut request =
             PickRequest::save("export.office").title(tl!("Export")).filter(ext.to_uppercase(), &[ext]).file_name(format!("{stem}.{ext}"));
-        if let Some(folder) = folder {
-            request = request.default_directory(folder);
+        if let Some(folder) = crate::export_ui::export_start_folder(doc_path.as_deref(), &self.export_folders, fallback.as_deref()) {
+            request = request.directory(folder);
         }
         self.pick_file(request, None, move |app, ctx, picked| {
             let Some(path) = picked.first_path() else { return };
+            if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                app.remember_export_folder_of(id, doc_path, dir.to_path_buf());
+            }
             match &bytes {
                 Some(bytes) => {
                     app.write_export(&path, bytes);
@@ -1137,8 +1151,9 @@ impl PdfCraftApp {
         let Some((_, id)) = self.active_ids() else { return };
         let Some(doc) = self.session.get(id) else { return };
         let stem = doc.name.trim_end_matches(".pdf").trim_end_matches(".PDF").to_string();
-        let folder = document_folder(doc.path.as_deref());
+        let doc_path = doc.path.as_deref().map(std::path::PathBuf::from);
         let xfa = doc.info.xfa.is_some();
+        let fallback = self.host.files().last_folder("export.data");
         let title = if comments { tl!("Export comments") } else { tl!("Export form data") };
         let mut request = PickRequest::save("export.data").title(title).file_name(format!("{stem}.xfdf"));
         request = if comments {
@@ -1156,11 +1171,14 @@ impl PdfCraftApp {
         } else {
             request.filter("XFDF", &["xfdf"]).filter("FDF", &["fdf"]).filter("XML", &["xml"]).filter("CSV", &["csv"]).filter(tl!("Text"), &["txt"])
         };
-        if let Some(folder) = folder {
-            request = request.default_directory(folder);
+        if let Some(folder) = crate::export_ui::export_start_folder(doc_path.as_deref(), &self.export_folders, fallback.as_deref()) {
+            request = request.directory(folder);
         }
         self.pick_file(request, None, move |app, ctx, picked| {
             let Some(path) = picked.first_path() else { return };
+            if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                app.remember_export_folder_of(id, doc_path, dir.to_path_buf());
+            }
             // Include what was typed while the save panel was open (#166).
             if !app.commit_typing_in(ctx, id) {
                 return;

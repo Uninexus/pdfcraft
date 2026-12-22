@@ -15,6 +15,7 @@ use craft::ui::list::{HueTarget, List, ListRow};
 use craft::ui::notices::Notice;
 use craft::ui::patterns::form_dialogs::{DialogFields, HostedParamDialog, Param, ParamDialog, ParamKind};
 use craft::ui::primitives::IconSpec;
+use craft::ui::sections::Section;
 use craft::ui::style::DataColor;
 use egui::Color32;
 use pdfcraft_engine::DocId;
@@ -39,6 +40,11 @@ pub struct CompareState {
     /// document's own). Without ranges page n is against page n; with ranges the pages of the two
     /// ranges are paired by position.
     pub visual: Vec<VisualRegion>,
+    /// How alike each compared page looks (0-based page, the engine's score); a page the engine
+    /// could not score is absent.
+    pub similarity: Vec<(usize, f64)>,
+    /// How many pages in the compared range got no score (not rendered, or sized differently).
+    pub unscored: usize,
     pub selected: Option<usize>,
     /// Side by side: the old file on the left, the new on the right, scrolled and zoomed
     /// together.
@@ -241,6 +247,45 @@ fn kind_label(kind: Kind) -> String {
     }
 }
 
+/// A page's similarity as a whole percent rounded down, or `None` without a score. Never 100 unless
+/// the score is exactly 1 and the page has no listed visual difference: the score is computed on
+/// luma, so a colour-only change can score 1 while the compare lists it.
+pub(crate) fn similarity_percent(score: f64, has_region: bool) -> Option<u32> {
+    if !score.is_finite() {
+        return None;
+    }
+    let capped = score < 1.0 || has_region;
+    let pct = (score.clamp(0.0, 1.0) * 100.0).floor() as u32;
+    Some(if capped { pct.min(99) } else { pct })
+}
+
+/// The row for one scored page of the new file.
+fn similarity_text(page: usize, pct: u32) -> String {
+    crate::i18n::fmt(tl!("New file, page {p}: {pct}% alike"), &[("p", &(page + 1).to_string()), ("pct", &pct.to_string())])
+}
+
+/// The text of one scored page's row.
+fn similarity_row(s: &CompareState, &(page, score): &(usize, f64)) -> Option<String> {
+    let has_region = s.visual.iter().any(|(p, _)| *p == page);
+    similarity_percent(score, has_region).map(|pct| similarity_text(page, pct))
+}
+
+/// The "Page similarity" section: collapsed at first, one virtualised row per scored page, and a
+/// line for the pages that got no score.
+fn similarity_section(ui: &mut egui::Ui, s: &CompareState) {
+    Section::new(tl!("Page similarity")).initially_open(false).show(ui, |ui, _| {
+        if s.unscored > 0 {
+            let line = crate::i18n::trn(crate::i18n::current(), s.unscored as u64, "{n} page was not scored", "{n} pages were not scored");
+            Text::new(line).shade(Shade::Muted).show(ui);
+        }
+        let order: Vec<usize> = (0..s.similarity.len()).collect();
+        let keyed_rows = keyed(&order, |i| *i);
+        List::new(tl!("Scores by page").to_string()).show_items(ui, &keyed_rows, &mut |key, _| {
+            ListRow::new(s.similarity.get(*key).and_then(|row| similarity_row(s, row)).unwrap_or_default())
+        });
+    });
+}
+
 /// A count of one kind of difference after its coloured badge.
 fn count_row(ui: &mut egui::Ui, colour: Color32, n: usize, kind: &str) {
     let text = crate::i18n::fmt(tl!("{n} {kind}"), &[("n", &n.to_string()), ("kind", kind)]);
@@ -336,6 +381,7 @@ pub(crate) fn panel(ui: &mut egui::Ui, state: &Option<CompareState>, id: DocId) 
                     .state(item.row.clone())
             },
         );
+        similarity_section(ui, s);
         if let Some(picked) = selection.items.first().copied().filter(|p| Some(*p) != s.selected) {
             action = Some(PanelAction::Select(picked));
         }
@@ -505,7 +551,9 @@ impl PdfCraftApp {
         match self.session.compare_in_scans(old, new, old_range, new_range, options, text) {
             Ok(result) => {
                 // The pages of the two ranges are paired by position, as `doc_compare` does.
-                let visual = self.session.compare_visual_regions_in(old, new, 72.0, old_range, new_range).unwrap_or_default();
+                let (visual, scores) = self.session.compare_visual_scored_in(old, new, 72.0, old_range, new_range).unwrap_or_default();
+                let similarity: Vec<(usize, f64)> = scores.iter().filter_map(|&(page, s)| s.filter(|s| s.is_finite()).map(|s| (page, s))).collect();
+                let unscored = scores.len().saturating_sub(similarity.len());
                 let n = result.changes.len();
                 // Side by side when the old version is open in a tab and the window has the room.
                 let side_by_side = self.views.iter().any(|v| v.id == old) && ctx.content_rect().width() >= 1000.0;
@@ -516,6 +564,8 @@ impl PdfCraftApp {
                     old_range,
                     new_range,
                     visual,
+                    similarity,
+                    unscored,
                     selected: None,
                     side_by_side,
                     views: Default::default(),
@@ -762,5 +812,19 @@ mod tests {
             assert_eq!(parse_range(bad, 4), Err(RangeError::NotARange), "{bad}");
         }
         assert_eq!(parse_range("1", 0), Err(RangeError::Outside), "a file with no pages has no page 1");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::similarity_percent;
+
+    #[test]
+    fn percent_never_reads_100_for_a_page_with_a_listed_difference() {
+        assert_eq!(similarity_percent(1.0, false), Some(100));
+        assert_eq!(similarity_percent(1.0, true), Some(99));
+        assert_eq!(similarity_percent(0.9999, false), Some(99));
+        assert_eq!(similarity_percent(f64::NAN, false), None);
+        assert_eq!(similarity_percent(0.004, false), Some(0));
     }
 }

@@ -3,8 +3,8 @@
 //! The export runs as a job and reports progress in the notice bar; the files go through the host's
 //! file service, which downloads them on the web.
 
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use craft::host::queue::Priority;
@@ -300,8 +300,9 @@ fn all_free(names: impl Iterator<Item = String>, taken: &dyn Fn(&str) -> bool) -
     if there.is_empty() { Ok(()) } else { Err(there) }
 }
 
-/// Exports through `sink`, and returns the notice. Nothing is written when `taken` says any of the
-/// files is already there: their names are the error.
+/// Run one export, handing each file it makes to `sink` by name, and return the message that
+/// says how it went. The status shows how many pages are done while it runs. Nothing is written
+/// when `taken` says any of the files is already there: their names are the error.
 fn run(task: ExportTask<'_>, taken: &dyn Fn(&str) -> bool, mut sink: impl FnMut(&str, Vec<u8>) -> Result<(), String>) -> Result<String, Vec<String>> {
     let ExportTask { src, kind, dpi, format, min_side, pages, stem, file, status, lang } = task;
     // Runs on a worker thread: messages are drawn in the UI's language.
@@ -314,8 +315,12 @@ fn run(task: ExportTask<'_>, taken: &dyn Fn(&str) -> bool, mut sink: impl FnMut(
             Ok(o) => o,
             Err(e) => return Ok(crate::i18n::fmt(tl!("Export stopped: {e}"), &[("e", &e.to_string())])),
         };
-        let names: Vec<String> =
-            out.images.iter().enumerate().map(|(k, img)| pdfcraft_engine::export::image_file_name(&stem, img, k + 1, src.pages)).collect();
+        let names: Vec<String> = out
+            .images
+            .iter()
+            .enumerate()
+            .map(|(k, img)| pdfcraft_engine::export::image_file_name(&stem, img, k + 1, src.pages, out.images.len()))
+            .collect();
         all_free(names.iter().cloned(), taken)?;
         for (name, img) in names.iter().zip(&out.images) {
             if let Err(e) = sink(name, img.data.clone()) {
@@ -432,7 +437,65 @@ fn picked_file(path: &std::path::Path, extensions: &[&str]) -> Option<(PathBuf, 
     }
 }
 
+/// Choose the starting folder for an export picker (#9214):
+/// 1. the folder picked for an export of `doc_path` earlier in this run (if it still exists);
+/// 2. `doc_path`'s own folder (if it exists on disk);
+/// 3. `fallback` (whatever unsaved/new documents fall back to).
+pub(crate) fn export_start_folder(doc_path: Option<&Path>, session_folders: &HashMap<PathBuf, PathBuf>, fallback: Option<&Path>) -> Option<PathBuf> {
+    export_start_folder_with(doc_path, session_folders, fallback, Path::is_dir)
+}
+
+fn export_start_folder_with(
+    doc_path: Option<&Path>,
+    session_folders: &HashMap<PathBuf, PathBuf>,
+    fallback: Option<&Path>,
+    dir_exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    if let Some(doc_path) = doc_path {
+        if let Some(remembered) = session_folders.get(doc_path).filter(|d| !d.as_os_str().is_empty() && dir_exists(d)) {
+            return Some(remembered.clone());
+        }
+        if let Some(parent) = doc_path.parent().filter(|d| !d.as_os_str().is_empty() && dir_exists(d)) {
+            return Some(parent.to_path_buf());
+        }
+    }
+    fallback.filter(|d| !d.as_os_str().is_empty() && dir_exists(d)).map(Path::to_path_buf)
+}
+
 impl PdfCraftApp {
+    /// Remember `dir` as the export folder for `doc_path` for the rest of this run (never saved to prefs).
+    pub(crate) fn remember_export_folder(&mut self, doc_path: PathBuf, dir: PathBuf) {
+        if !dir.as_os_str().is_empty() {
+            self.export_folders.insert(doc_path, dir);
+        }
+    }
+
+    /// Remember `dir` for document `id` under its path now, not the one `captured` when its picker
+    /// opened: the panel can be modeless (macOS) and a rename or Save As meanwhile moved the document.
+    pub(crate) fn remember_export_folder_of(&mut self, id: crate::DocId, captured: Option<PathBuf>, dir: PathBuf) {
+        let path = self.session.get(id).and_then(|d| d.path.as_deref().map(PathBuf::from)).or(captured);
+        if let Some(path) = path {
+            self.remember_export_folder(path, dir);
+        }
+    }
+
+    /// Carry a document's remembered export folder to `new` after Save As or Rename. `old` is `None`
+    /// for a document that had no file yet.
+    pub(crate) fn move_export_folder(&mut self, old: Option<&Path>, new: PathBuf) {
+        if old == Some(new.as_path()) {
+            return;
+        }
+        // The file saved over at `new` no longer exists as itself, so its remembered folder goes too.
+        match old.and_then(|old| self.export_folders.remove(old)) {
+            Some(dir) => {
+                self.export_folders.insert(new, dir);
+            }
+            None => {
+                self.export_folders.remove(&new);
+            }
+        }
+    }
+
     /// Start exporting the active document with the dialog's settings.
     pub(crate) fn start_export(&mut self, ctx: &egui::Context, kind: ExportKind) {
         // What's typed in a form field is part of the document (#166).
@@ -470,6 +533,8 @@ impl PdfCraftApp {
         }
         let src = if kind == ExportKind::Text { doc.text_export_source() } else { doc.export_source() };
         let stem = doc.name.trim_end_matches(".pdf").trim_end_matches(".PDF").to_string();
+        #[cfg(not(target_arch = "wasm32"))]
+        let doc_path = doc.path.as_deref().map(PathBuf::from);
         let current = self.views[view].current();
         let pages = self.export_draft.range.pages(src.pages, current, &[]);
         let dpi = self.export_draft.dpi;
@@ -484,22 +549,33 @@ impl PdfCraftApp {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let fallback = self.host.files().last_folder("export.folder");
+            let start = export_start_folder(doc_path.as_deref(), &self.export_folders, fallback.as_deref());
             // Scanned pages have no text until it is recognized, which waits for the destination.
             let scanned = kind == ExportKind::Text
                 && self.ocr_draft.export_scans
                 && self.session.scan_ocr_job_for(id, &task.pages, self.ocr_draft.settings()).is_some();
             // One file is named in the Save dialog; several go into a folder under their own names.
             let Some((suggested, label, extensions)) = single_file(&task) else {
-                let request = PickRequest::folder("export.folder").title(tl!("Choose a folder for the exported files"));
-                self.pick_first(request, None, move |app, ctx, dir| app.export_to(ctx, id, task, dir, HashSet::new(), scanned));
+                let mut request = PickRequest::folder("export.folder").title(tl!("Choose a folder for the exported files"));
+                if let Some(dir) = start {
+                    request = request.directory(dir);
+                }
+                self.pick_first(request, None, move |app, ctx, dir| {
+                    app.remember_export_folder_of(id, doc_path, dir.clone());
+                    app.export_to(ctx, id, task, dir, HashSet::new(), scanned)
+                });
                 return;
             };
             let mut request = PickRequest::save("export.file").file_name(suggested).filter(label, extensions);
-            if let Some(folder) = self.session.get(id).and_then(|d| d.path.as_deref()).and_then(|p| std::path::Path::new(p).parent()) {
+            if let Some(folder) =
+                start.or_else(|| self.session.get(id).and_then(|d| d.path.as_deref()).and_then(|p| Path::new(p).parent()).map(Path::to_path_buf))
+            {
                 request = request.default_directory(folder);
             }
             self.pick_first(request, None, move |app, ctx, path| {
                 let Some((dir, name, picked)) = picked_file(&path, extensions) else { return };
+                app.remember_export_folder_of(id, doc_path, dir.clone());
                 let confirmed = picked.then(|| name.clone()).into_iter().collect();
                 app.export_to(ctx, id, ExportTask_ { file: Some(name), ..task }, dir, confirmed, scanned);
             });
@@ -592,4 +668,155 @@ pub struct TextExport {
     pub(crate) task: ExportTask_,
     pub(crate) dir: PathBuf,
     pub(crate) confirmed: HashSet<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::export_start_folder;
+
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("pdfcraft-export-folder-{tag}-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create test folder");
+            Self(dir)
+        }
+
+        fn subdir(&self, name: &str) -> PathBuf {
+            let dir = self.0.join(name);
+            std::fs::create_dir_all(&dir).expect("create test subfolder");
+            dir
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn doc_in_existing_folder_proposes_its_folder_over_fallback() {
+        let root = TempDir::new("existing");
+        let doc_dir = root.subdir("doc");
+        let doc_path = doc_dir.join("report.pdf");
+        let fallback = root.subdir("old_fallback");
+
+        let chosen = export_start_folder(Some(&doc_path), &HashMap::new(), Some(&fallback));
+        assert_eq!(chosen, Some(doc_dir));
+    }
+
+    #[test]
+    fn session_pick_for_this_doc_wins_over_doc_folder_and_fallback() {
+        let root = TempDir::new("same-doc");
+        let doc_dir = root.subdir("doc");
+        let doc_path = doc_dir.join("report.pdf");
+        let picked = root.subdir("picked");
+        let fallback = root.subdir("old_fallback");
+
+        let mut session = HashMap::new();
+        session.insert(doc_path.clone(), picked.clone());
+
+        let chosen = export_start_folder(Some(&doc_path), &session, Some(&fallback));
+        assert_eq!(chosen, Some(picked));
+    }
+
+    #[test]
+    fn session_pick_for_another_doc_does_not_win() {
+        let root = TempDir::new("other-doc");
+        let dir_a = root.subdir("a");
+        let dir_b = root.subdir("b");
+        let picked_a = root.subdir("picked_a");
+        let doc_a = dir_a.join("a.pdf");
+        let doc_b = dir_b.join("b.pdf");
+
+        let mut session = HashMap::new();
+        session.insert(doc_a, picked_a.clone());
+
+        let chosen = export_start_folder(Some(&doc_b), &session, Some(&picked_a));
+        assert_eq!(chosen, Some(dir_b));
+    }
+
+    #[test]
+    fn doc_without_path_uses_fallback() {
+        let root = TempDir::new("unsaved");
+        let dir_a = root.subdir("a");
+        let picked_a = root.subdir("picked_a");
+        let fallback = root.subdir("fallback");
+
+        let mut session = HashMap::new();
+        session.insert(dir_a.join("a.pdf"), picked_a);
+
+        assert_eq!(export_start_folder(None, &session, Some(&fallback)), Some(fallback));
+        assert_eq!(export_start_folder(None, &session, None), None);
+    }
+
+    #[test]
+    fn doc_path_whose_folder_vanished_uses_fallback() {
+        let root = TempDir::new("vanished");
+        let vanished = root.0.join("gone");
+        let doc_path = vanished.join("report.pdf");
+        let fallback = root.subdir("fallback");
+
+        assert_eq!(export_start_folder(Some(&doc_path), &HashMap::new(), Some(&fallback)), Some(fallback));
+        assert_eq!(export_start_folder(Some(&doc_path), &HashMap::new(), None), None);
+        // A last-used folder deleted since is no start either.
+        assert_eq!(export_start_folder(Some(&doc_path), &HashMap::new(), Some(&root.0.join("deleted_fallback"))), None);
+        assert_eq!(export_start_folder(None, &HashMap::new(), Some(&root.0.join("deleted_fallback"))), None);
+    }
+
+    #[test]
+    fn vanished_session_pick_falls_back_to_existing_doc_folder() {
+        let root = TempDir::new("vanished-pick");
+        let doc_dir = root.subdir("doc");
+        let doc_path = doc_dir.join("report.pdf");
+        let vanished_pick = root.0.join("deleted_pick");
+
+        let mut session = HashMap::new();
+        session.insert(doc_path.clone(), vanished_pick);
+
+        assert_eq!(export_start_folder(Some(&doc_path), &session, Some(Path::new("/unused"))), Some(doc_dir));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn move_export_folder_carries_entry_to_new_path() {
+        let mut app = crate::PdfCraftApp::for_unit_tests();
+        let old = PathBuf::from("/docs/a.pdf");
+        let new = PathBuf::from("/docs/b.pdf");
+        let picked = PathBuf::from("/exports");
+
+        // No entry -> nothing inserted.
+        app.move_export_folder(Some(&old), new.clone());
+        assert!(app.export_folders.is_empty());
+
+        // Remembered entry moves to the new path.
+        app.remember_export_folder(old.clone(), picked.clone());
+        app.move_export_folder(Some(&old), new.clone());
+        assert_eq!(app.export_folders.get(&old), None);
+        assert_eq!(app.export_folders.get(&new), Some(&picked));
+
+        // Same path -> kept in place.
+        app.move_export_folder(Some(&new), new.clone());
+        assert_eq!(app.export_folders.get(&new), Some(&picked));
+
+        // Saving a document with no entry over a file that had one drops the replaced file's entry.
+        let other = PathBuf::from("/docs/c.pdf");
+        app.move_export_folder(Some(&other), new.clone());
+        assert_eq!(app.export_folders.get(&new), None);
+
+        // So does saving or signing a document that had no file yet over it.
+        app.remember_export_folder(new.clone(), picked.clone());
+        app.move_export_folder(None, new.clone());
+        assert_eq!(app.export_folders.get(&new), None);
+    }
 }

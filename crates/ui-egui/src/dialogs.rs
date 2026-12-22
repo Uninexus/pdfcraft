@@ -27,6 +27,8 @@ pub(super) mod media_actions_ui;
 pub(super) mod model3d_ui;
 pub(crate) mod page_dialogs;
 pub(crate) mod page_props;
+pub(super) mod page_scale_shared_ui;
+pub(super) mod page_scale_ui;
 pub(super) mod pageboxes;
 pub(super) mod pdf20_structure_ui;
 pub(super) mod pdfx_verify_ui;

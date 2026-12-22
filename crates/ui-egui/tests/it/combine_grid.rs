@@ -240,7 +240,7 @@ fn combine_shows_a_grid_by_default_and_the_view_is_kept_in_the_settings() {
     h.get_by_label("List view").click();
     h.run_steps(2);
     assert_eq!(h.state().combine_view, CombineView::List);
-    h.get_by_label("File name");
+    h.get_by_role_and_label(Role::ColumnHeader, "File name");
     // Kept in the settings, and read back.
     let saved = h.state().settings_snapshot();
     let mut fresh = crate::control::new_app();
@@ -720,10 +720,10 @@ fn dragging_a_page_moves_that_page_even_between_another_files_pages() {
     let (p3, a) = (card(&h, &page_card(3, "b.pdf")), card(&h, "a.pdf"));
     drag(&mut h, p3.center(), a.center() - vec2(a.width() * 0.3, 0.0));
     assert_eq!(parts(&h), ["b.pdf:[0, 2]", "a.pdf:[0]", "b.pdf:[3, 1]", "c.pdf:[0]"]);
-    // A file's tile still moves its whole file, and a drop among a file's pages goes before that file.
+    // A file's tile moves the whole file into the exact gap, splitting the target part.
     let (cc, early) = (card(&h, "c.pdf"), card(&h, &page_card(3, "b.pdf")));
     drag(&mut h, cc.center(), early.center() - vec2(early.width() * 0.3, 0.0));
-    assert_eq!(names(&h), ["c.pdf", "b.pdf", "a.pdf", "b.pdf"], "before the file whose page it was dropped on");
+    assert_eq!(parts(&h), ["b.pdf:[0]", "c.pdf:[0]", "b.pdf:[2]", "a.pdf:[0]", "b.pdf:[3, 1]"]);
 }
 
 #[test]
@@ -976,3 +976,5 @@ fn combine_options_convert_the_result() {
     let notice = crate::support::shown_notice(&h).unwrap_or_default();
     assert!(notice.contains("converted to PDF/A-2b"), "{notice}");
 }
+
+mod insert_file;

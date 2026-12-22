@@ -1,3 +1,4 @@
+use super::scale::scale_pages;
 use super::{
     AddedContent, Arc, Edit, EditError, FieldValue, ImageEdit, MarkFile, NewAnnotation, Shape, a11y, copy_image, decode_data_file, embed_image,
     fit_picture, image_content_type, is_xfa_data_file, js, mark_source, measure, model_poster, strip_xfa, unrestricted, xfa, xfa_after_data_change,
@@ -92,6 +93,17 @@ pub(crate) fn check_permission(edit: &Edit, p: &pdfcraft_cos::Permissions) -> Re
                 Err(EditError::NotPermitted("filling in form fields"))
             }
         }
+        // An import brings in field values, comments or both, which Table 22 allows by their own
+        // bits: filling in existing fields (bit 9, or 6), comments (bit 6). Changes to the
+        // document (bit 4) allow either, as they always have here. It goes ahead when any of them
+        // is set, and what it brought in is checked once the file is read ([`check_import_permission`]).
+        Edit::ImportData { .. } => {
+            if p.modify() || p.fill_forms() || p.annotate() {
+                Ok(())
+            } else {
+                Err(EditError::NotPermitted("importing form data or comments"))
+            }
+        }
         Edit::Protect(_) | Edit::RemoveProtection => {
             if unrestricted(p) {
                 Ok(())
@@ -102,6 +114,10 @@ pub(crate) fn check_permission(edit: &Edit, p: &pdfcraft_cos::Permissions) -> Re
         // Converting the appearances of comments and form fields changes them too, which
         // content changes alone do not allow.
         Edit::ConvertColours { settings, .. } if settings.annotations && !(p.modify() && p.annotate()) => {
+            Err(EditError::NotPermitted(if p.modify() { "comments" } else { "changes to the document" }))
+        }
+        // Scaling moves the comments on the pages with their content.
+        Edit::ScalePages { .. } if !(p.modify() && p.annotate()) => {
             Err(EditError::NotPermitted(if p.modify() { "comments" } else { "changes to the document" }))
         }
         // Spots in the appearances of comments and form fields are converted too.
@@ -139,7 +155,6 @@ pub(crate) fn check_permission(edit: &Edit, p: &pdfcraft_cos::Permissions) -> Re
         | Edit::PasteObjects { .. }
         | Edit::ClearRedactions
         | Edit::RemoveHidden { .. }
-        | Edit::ImportData { .. }
         | Edit::AddLink { .. }
         | Edit::SetLink { .. }
         | Edit::DeleteLink { .. }
@@ -210,7 +225,9 @@ pub(crate) fn check_permission(edit: &Edit, p: &pdfcraft_cos::Permissions) -> Re
         | Edit::RegisterTextFont { .. }
         | Edit::EditPageImage { .. }
         | Edit::Flatten { .. }
-        | Edit::FlattenFillSign => {
+        | Edit::FlattenFillSign
+        // It changes the pages' content, not only which pages there are (Table 22, bit 4).
+        | Edit::ScalePages { .. } => {
             if p.modify() {
                 Ok(())
             } else {
@@ -242,6 +259,57 @@ pub(crate) fn is_edit_note(line: &str) -> bool {
 pub(crate) fn renamed_names(renamed: &[(String, String)]) -> crate::LeftOutNames {
     let shown = renamed.iter().take(5).map(|(old, new)| format!("{} → {}", skipped_text(old), skipped_text(new))).collect();
     crate::LeftOutNames { count: renamed.len(), shown }
+}
+
+/// Whether the opening password (`None`: no restrictions) allows what an import brought in
+/// (Table 22): field values need filling in forms (bits 9 or 6), comments need bit 6; changes to
+/// the document (bit 4) allow both, as [`check_permission`] allowed any import before it judged
+/// them apart. A file holding both is refused as a whole where either part is.
+fn check_import_permission(p: Option<&pdfcraft_cos::Permissions>, comments: bool, fields: bool) -> Result<(), EditError> {
+    let Some(p) = p else { return Ok(()) };
+    if comments && !(p.annotate() || p.modify()) {
+        return Err(EditError::NotPermitted("comments"));
+    }
+    if fields && !(p.fill_forms() || p.modify()) {
+        return Err(EditError::NotPermitted("filling in form fields"));
+    }
+    Ok(())
+}
+
+/// The comments on the document's pages when the opening password allows neither comments nor
+/// changes to the document (Table 22, bits 6 and 4), for [`keep_comments`]; `None` otherwise.
+pub(crate) fn comments_without_permission(
+    p: Option<&pdfcraft_cos::Permissions>,
+    doc: &pdfcraft_cos::Document,
+) -> Option<std::collections::HashSet<pdfcraft_cos::ObjRef>> {
+    p.filter(|p| !(p.annotate() || p.modify())).map(|_| page_comments(doc))
+}
+
+/// Refuses an edit that removed one of the comments `before` held ([`comments_without_permission`]).
+pub(crate) fn keep_comments(before: Option<std::collections::HashSet<pdfcraft_cos::ObjRef>>, doc: &pdfcraft_cos::Document) -> Result<(), EditError> {
+    match before {
+        Some(before) if !before.is_subset(&page_comments(doc)) => {
+            Err(EditError::NotPermitted("removing its comments, which laying the form out again for this data would do"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The comments on the document's pages: every annotation in a page's `/Annots` other than a
+/// widget or a link, by object.
+fn page_comments(doc: &pdfcraft_cos::Document) -> std::collections::HashSet<pdfcraft_cos::ObjRef> {
+    let mut out = std::collections::HashSet::new();
+    for page in pdfcraft_model::pages(doc) {
+        let Some(annots) = page.dict.get(b"Annots").map(|a| doc.resolve(a)) else { continue };
+        for a in annots.as_array().map(Vec::as_slice).unwrap_or_default() {
+            let pdfcraft_cos::Object::Ref(r) = a else { continue };
+            let subtype = doc.get(*r).as_dict().and_then(|d| d.name(b"Subtype").map(<[u8]>::to_vec));
+            if !matches!(subtype.as_deref(), Some(b"Widget" | b"Link")) {
+                out.insert(*r);
+            }
+        }
+    }
+    out
 }
 
 /// What a comment import left out of comments it did import (an appearance it could not read),
@@ -393,6 +461,7 @@ pub(crate) struct EditCtx {
     pub(crate) xfa_answers: xfa::XfaAnswers,
     /// The form's scripts or new data laid it out again: its pages and widgets were replaced.
     pub(crate) xfa_relaid: bool,
+    pub(crate) xfa_instances_removed: Vec<String>,
     /// The edit took the XFA out of the form: what went with it, for the document's warnings.
     pub(crate) xfa_removed: Vec<String>,
     /// Pages in the document, for `xfa.layout.pageCount()`.
@@ -437,6 +506,9 @@ pub(crate) struct EditCtx {
     /// how many it rewrote to use the new name, and how many read a name it builds at run
     /// time and so it couldn't check.
     pub(crate) last_rename: Option<pdfcraft_forms::RenameReport>,
+    /// What the opening password allows (`None`: no restrictions): an import is checked against
+    /// it by what it brought in ([`check_import_permission`]).
+    pub(crate) permissions: Option<pdfcraft_cos::Permissions>,
 }
 
 impl EditCtx {
@@ -490,6 +562,7 @@ impl EditCtx {
             xfa_time_scale: 1,
             xfa_answers: Default::default(),
             xfa_relaid: false,
+            xfa_instances_removed: Vec::new(),
             xfa_removed: Vec::new(),
             pages: 0,
             highlight: false,
@@ -508,6 +581,7 @@ impl EditCtx {
             substituted: Vec::new(),
             import_left_out: Vec::new(),
             last_rename: None,
+            permissions: None,
         }
     }
 
@@ -845,6 +919,17 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             pdfcraft_organize::replace_pages(doc, pages, &src, src_pages)?;
         }
         Edit::SetPageBox { pages, which, spec } => pdfcraft_organize::set_page_box(doc, pages, *which, *spec)?,
+        Edit::ScalePages { pages, request } => {
+            // The marks an earlier redaction of this edit applied are in the page's old geometry;
+            // checked against the scaled page, they would miss what is under them. Fail closed.
+            if !cx.redaction_marks.is_empty() {
+                return Err(EditError::Invalid(
+                    "a batch that applies redactions can't also scale pages: the scaled pages can't be checked against the marks; the document was not changed"
+                        .into(),
+                ));
+            }
+            scale_pages(doc, pages, request.clone())?
+        }
         Edit::SetTransition { pages, spec } => pdfcraft_organize::set_transition(doc, pages, spec)?,
         Edit::InsertPagesFrom { name, bytes, pages, at, field_conflicts } => {
             let src = crate::sources::open_source_into(name, bytes, doc)?;
@@ -1101,6 +1186,7 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
                 time_scale: cx.xfa_time_scale,
                 answers: std::mem::take(&mut cx.xfa_answers),
                 relaid: false,
+                instances_removed: &mut cx.xfa_instances_removed,
             };
             let ran = if matches!(activity.as_str(), "enter" | "exit") {
                 xfa::on_focus(doc, &tpl, som, activity, &mut run).map(|changes| changes.is_empty())
@@ -1430,6 +1516,7 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             }
         }
         Edit::ImportData { name, bytes } if bytes.starts_with(b"%PDF-") => {
+            check_import_permission(cx.permissions.as_ref(), true, false)?;
             let src = comment_source(bytes).map_err(|p| EditError::Source(format!("{name}: {p}")))?;
             import_comments_of_pdf(doc, &src, name, cx)?;
         }
@@ -1440,6 +1527,7 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             match text {
                 Some(Ok(text)) if is_xfa_data_file(&text) => {
                     let expect_root = cx.xfa.as_ref().and_then(|t| t.root.common.name.clone());
+                    check_import_permission(cx.permissions.as_ref(), false, true)?;
                     let r = pdfcraft_xfa::import_data(doc, &text, expect_root.as_deref(), cx.xfa_datasets)
                         .map_err(|e| EditError::Write(e.to_string()))?;
                     cx.xfa_datasets = r.stream.or(cx.xfa_datasets);
@@ -1455,6 +1543,7 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
                     let mut data = doc.clone();
                     match pdfcraft_xfdf::import(&mut data, bytes) {
                         Ok(report) => {
+                            check_import_permission(cx.permissions.as_ref(), report.comments > 0, report.fields > 0 || !report.rejected.is_empty())?;
                             // The importer hands back what the form refused. When that is all the
                             // file gave, nothing was imported: say so, and leave the document
                             // (and its Undo and Redo) as it was.
@@ -1469,7 +1558,10 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
                             *doc = data;
                         }
                         Err(e) if bytes[..bytes.len().min(1024)].windows(5).any(|w| w == b"%PDF-") => match comment_source(bytes) {
-                            Ok(src) => import_comments_of_pdf(doc, &src, name, cx)?,
+                            Ok(src) => {
+                                check_import_permission(cx.permissions.as_ref(), true, false)?;
+                                import_comments_of_pdf(doc, &src, name, cx)?
+                            }
                             Err(SourceProblem::Unreadable(_)) => return Err(e.into()),
                             Err(p) => return Err(EditError::Source(format!("{name}: {p}"))),
                         },

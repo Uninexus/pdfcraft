@@ -138,6 +138,9 @@ impl PdfCraftApp {
             driver_error: None,
             driver_settings_error: None,
             pending_setup_paper: None,
+            driver_settings: None,
+            driver_error: None,
+            driver_settings_error: None,
             current_page: current,
             sheet: 0,
             selected,
@@ -318,7 +321,7 @@ impl PdfCraftApp {
         if !summed && d.comment_summary {
             d.reveal_summary_sort = REVEAL_PASSES;
         }
-        let printer_changed = chosen.is_some() && d.printer != before;
+        let printer_changed = d.printer != before;
         if printer_changed {
             d.driver_settings = None;
             d.driver_settings_error = None;
@@ -508,6 +511,17 @@ impl PdfCraftApp {
         let d = &mut self.print_draft;
         let Some(p) = d.printer.clone() else { return };
         if spool::HAS_DRIVER_SETTINGS_DIALOG || dialog.is_some() {
+            // The driver's dialog runs on the GUI thread, and a print job holds the spooler's provider lock
+            // until the spooler has taken every sheet (`spool::submit_with_progress`), while a paper read
+            // holds it for the read (`spool::printer_papers`) and a two-sided read on any printer holds it
+            // too (`spool::two_sided`): opening it now would freeze the window for as long as that takes.
+            // Say so instead.
+            // A notice, not `driver_settings_error`: that one stops Print until Properties… opens again.
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.print_tasks.holds_spooler(&p) {
+                self.notify_tr("Printer properties can't open while a print job is still being sent, or a printer's papers or two-sided support are still being read. Try again when it finishes.");
+                return;
+            }
             #[cfg(windows)]
             let parent = winsafe::HWND::GetActiveWindow().map(|h| h.ptr() as isize);
             #[cfg(not(windows))]

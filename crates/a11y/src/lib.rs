@@ -44,7 +44,9 @@ fn count_mark_reads(_n: usize) {
     MARK_READS.with(|c| c.set(c.get().saturating_add(_n)));
 }
 
-pub use alt::{AltError, ArtifactError, Figure, figures, mark_decorative, mark_tag_artifact, set_alt};
+pub use alt::{
+    AltError, ArtifactError, Figure, Listing, MAX_STRUCTURE_ELEMENTS, figure_listing, figures, mark_decorative, mark_tag_artifact, set_alt,
+};
 pub use autotag::{AutoTagError, AutoTagResult, RunningText, autotag_text, running_text};
 pub use autotag_fields::tag_form_fields;
 pub use heading_levels::{TextBlock, heading_levels};
@@ -85,7 +87,9 @@ pub struct ReviewDecision {
     pub page: Option<u64>,
     pub note: Option<String>,
 }
-pub use tags::{TagContentItem, TagError, TagInfo, TagPlacement, TagProperty, move_tag, set_tag_property, tag_content, tags};
+pub use tags::{
+    ContentSource, TagContentItem, TagError, TagInfo, TagPlacement, TagProperty, move_tag, set_tag_property, tag_content, tag_listing, tags,
+};
 pub use untagged::{MarkedPage, NO_TAGS, SkippedPage, UntaggedArtifacts, UntaggedError, mark_untagged_artifacts, plan_untagged_artifacts};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

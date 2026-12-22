@@ -49,6 +49,14 @@ DeviceCMYK `k`), so text added to a print file can be 100 K black. `content_list
 
 `ai_edit_plan {doc, instruction, ...}` asks the configured AI model (same settings as `ai_ask`) to carry out an editing request and returns the proposed calls as `steps` (`tool`, `args`, `why`, `summary`, `destructive`) without touching the document. The calls the model may make are a fixed list in `pdfcraft_engine::ai_edit` (rotate, delete, move, reverse, duplicate and insert pages, set the title, author, subject or keywords, fill or clear form fields, add text); each is checked against the document, as the calls before it leave it, and a reply with a call that cannot run is sent back to the model with the reason (three tries). `ai_edit_apply {doc, steps}` runs a confirmed list: all steps are checked first, they run in order, and if one fails the earlier ones are undone. Applied steps are ordinary undo steps (`undo_steps` says how many `edit_undo` calls take them back); nothing is saved. The desktop app's Edit with AI uses the same engine code. The model protocol (one JSON object with `message` and `calls`) lives in `pdfcraft-ai`'s `agent` module, so any chat-completions server or the ChatGPT-plan route works without native function calling.
 
+## Reduce File Size
+
+`doc_reduce` accepts an optional `quality` of `screen` (the default) or `print`. Screen uses the
+standard reduction settings. Print reduces supported unmasked JPEGs to 300 ppi above 450 ppi
+at JPEG quality 85 and keeps lossless graphics and masked images at their original resolution
+and samples. The tool writes the destination only when the output is smaller and leaves the
+open document unchanged.
+
 ## Text search and cache limits
 
 `text_word_count` counts the current snapshot without filling the text cache. It returns totals
@@ -282,10 +290,22 @@ the first reason a group was left as it was) or the page is out of range.
 
 ### Superscript and subscript normalization
 
-`text_script` changes characters to their Unicode superscript or subscript forms; it does not
-change the font size or baseline. For characters that have such forms, uniformly plain text
-toggles to the requested script, and uniformly scripted text toggles back to plain text.
-Characters without a matching form stay unchanged and do not determine the selection's state.
+`text_script` takes `mode`: `rise` (the default) or `characters`.
+
+By default (`rise`) the text keeps its characters and font. Its runs are drawn smaller
+(`size_ratio`, default 0.6 of the size around them) on a raised or lowered baseline by text rise
+(`superscript_rise`, default 0.34 of that size, and `subscript_drop`, default 0.18), so Find, copy
+and extraction still read the plain characters. Text whose every run is already in that script goes
+back to the baseline at the size around it. A raise or drop under 0.01 is refused when it would
+raise text (clearing takes any value), and so is text too small to read as off the baseline. The
+paragraph is refused, and left unchanged, when any of its runs is hidden text (rendering mode 3,
+an OCR layer), in either mode: the rewrite would draw it over the scan.
+
+With `mode: "characters"` it instead changes characters to their Unicode superscript or subscript
+forms; it does not change the font size or baseline. For characters that have such forms,
+uniformly plain text toggles to the requested script, and uniformly scripted text toggles back to
+plain text. Characters without a matching form stay unchanged and do not determine the
+selection's state.
 
 A selection mixing plain and target-script characters normalizes to the requested script.
 For example, subscript changes `H₂2` to `H₂₂`, then to `H22` on the next call; superscript

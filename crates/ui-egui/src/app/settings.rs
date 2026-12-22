@@ -5,6 +5,7 @@
 //! clamps and refusals a value needs live in `PdfCraftApp::apply_settings`, so a hostile
 //! `config.toml` and a hostile legacy file reach the same code.
 
+use craft::settings::migrate::LegacyInput;
 use craft::settings::{LegacyFile, SectionError, Settings};
 use craft::theme::{ModeChoice, MotionChoice};
 use craft::ui::contract::ColumnLayout;
@@ -24,10 +25,13 @@ pub struct Layout {
     pub reload_changed_files: Option<bool>,
     pub autosave_minutes: Option<u32>,
     pub update_check_at_start: Option<bool>,
+    pub last_update_prompt_day: Option<(i64, u32, u32)>,
     pub show_secured_notice: Option<bool>,
+    pub show_signature_badges: Option<bool>,
     pub text_links: Option<bool>,
     pub caret_on_open: Option<bool>,
     pub tabs_follow_structure: Option<bool>,
+    pub selection_footer_percent: Option<u8>,
     /// JSON text: the pinned folders.
     pub pinned_folders: Option<String>,
     /// JSON text: which pinned folders are collapsed.
@@ -137,6 +141,8 @@ pub struct Behavior {
     pub ocr: Option<String>,
     /// JSON text: the Export to Image choices.
     pub export_images: Option<String>,
+    /// The last confirmed Reduce File Size quality.
+    pub reduce_quality: Option<String>,
     pub default_zoom: Option<String>,
     pub language: Option<String>,
     pub flatten_fill_sign: Option<bool>,
@@ -233,7 +239,7 @@ impl Signature {
         if self.pad_coordinates != Some(true)
             && !is_nightly()
             && [&slots.signature, &slots.initials].into_iter().any(|s| matches!(s, Some(craft::review::SavedSignature::Drawn(_))))
-            && let Some((previous, _, _)) = craft::settings::migrate::import_legacy(&craft::settings::DiskFiles, &legacy_files())
+            && let Some((previous, _, _)) = craft::settings::migrate::import_legacy(&craft::settings::DiskFiles, &legacy_files(), &mut Vec::new())
             && let Some(source) = previous.signature.signatures
         {
             let mut repaired = slots;
@@ -477,7 +483,10 @@ pub fn legacy_files_in(folders: &[PathBuf]) -> Vec<LegacyFile<PdfCraftSettings>>
         .iter()
         .flat_map(|folder| {
             let path = folder.join("app.ron");
-            [LegacyFile { path: path.clone(), parse: parse_app_ron_pdfcraft }, LegacyFile { path, parse: parse_app_ron_printcraft }]
+            [
+                LegacyFile { paths: vec![path.clone()], parse: parse_app_ron_pdfcraft },
+                LegacyFile { paths: vec![path], parse: parse_app_ron_printcraft },
+            ]
         })
         .collect()
 }
@@ -485,13 +494,22 @@ pub fn legacy_files_in(folders: &[PathBuf]) -> Vec<LegacyFile<PdfCraftSettings>>
 type Parsed = Result<(PdfCraftSettings, Vec<SectionError>), String>;
 
 /// An `app.ron` written by PdfCraft: the JSON string under `pdfcraft`.
-fn parse_app_ron_pdfcraft(bytes: &[u8]) -> Parsed {
-    parse_app_ron(bytes, "pdfcraft")
+fn parse_app_ron_pdfcraft(inputs: &[LegacyInput<'_>]) -> Parsed {
+    parse_app_ron(the_file(inputs)?, "pdfcraft")
 }
 
 /// An `app.ron` written by PrintCraft, PdfCraft's former name: the JSON string under `printcraft`.
-fn parse_app_ron_printcraft(bytes: &[u8]) -> Parsed {
-    parse_app_ron(bytes, "printcraft")
+fn parse_app_ron_printcraft(inputs: &[LegacyInput<'_>]) -> Parsed {
+    parse_app_ron(the_file(inputs)?, "printcraft")
+}
+
+/// The bytes of the one `app.ron` a legacy entry names; a file that could not be read is unusable.
+fn the_file<'a>(inputs: &[LegacyInput<'a>]) -> Result<&'a [u8], String> {
+    match inputs.first() {
+        Some(Ok(Some(bytes))) => Ok(bytes),
+        Some(Err(error)) => Err(error.to_string()),
+        Some(Ok(None)) | None => Err("no app.ron".to_owned()),
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -684,10 +702,13 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
             reload_changed_files: r.bool("reload_changed_files"),
             autosave_minutes: r.f64("autosave_minutes").filter(|n| *n >= 1.0 && n.is_finite() && n.fract() == 0.0).map(|n| n as u32),
             update_check_at_start: r.bool("update_check_at_start"),
+            last_update_prompt_day: None, // Older releases did not record when the prompt appeared.
             show_secured_notice: r.bool("show_secured_notice"),
+            show_signature_badges: r.bool("show_signature_badges"),
             text_links: r.bool("text_links"),
             caret_on_open: r.bool("caret_on_open"),
             tabs_follow_structure: r.bool("tabs_follow_structure"),
+            selection_footer_percent: r.typed("selection_footer_percent"),
             pinned_folders: r.text("pinned_folders"),
             pinned_folders_collapsed: r.text("pinned_folders_collapsed"),
             pinned_tools: r.list("pinned_tools"),
@@ -774,6 +795,7 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
             right_panel_closed: r.bool("right_panel_closed"),
             ocr: r.text("ocr"),
             export_images: r.text("export_images"),
+            reduce_quality: r.string("reduce_quality"),
             default_zoom: r.string("default_zoom"),
             language: r.string("language"),
             flatten_fill_sign: r.bool("flatten_fill_sign"),

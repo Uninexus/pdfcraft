@@ -308,6 +308,7 @@ struct PrefsDraft {
     autosave_minutes: u32,
     update_check_at_start: bool,
     show_secured_notice: bool,
+    show_signature_badges: bool,
     recent_limit: usize,
     system_title_bar: bool,
     show_page_edge_shadows: bool,
@@ -327,6 +328,7 @@ struct PrefsDraft {
     export_scans: bool,
     caret_on_open: bool,
     tabs_follow_structure: bool,
+    selection_footer_percent: u8,
     units: Unit,
     /// Preferences > Grid: the page grid, in points, and the unit its numbers are shown in.
     grid: pdfcraft_engine::guides::Grid,
@@ -370,6 +372,7 @@ impl PrefsDraft {
             autosave_minutes: app.autosave_minutes,
             update_check_at_start: app.update_check_at_start,
             show_secured_notice: app.show_secured_notice,
+            show_signature_badges: app.show_signature_badges,
             recent_limit: app.recent_limit,
             system_title_bar: app.title_bar_choice == TitleBarPref::System,
             show_page_edge_shadows: app.show_page_edge_shadows,
@@ -388,6 +391,7 @@ impl PrefsDraft {
             export_scans: app.ocr_draft.export_scans,
             caret_on_open: app.caret_on_open,
             tabs_follow_structure: app.session.tabs_follow_structure(),
+            selection_footer_percent: app.selection_footer_percent,
             units: app.units,
             grid: crate::grid_prefs::effective(&app.session),
             grid_unit: app.grid_unit,
@@ -435,6 +439,7 @@ impl PrefsDraft {
             autosave_minutes: 1,
             update_check_at_start: true,
             show_secured_notice: true,
+            show_signature_badges: true,
             recent_limit: crate::RECENT_FILES_DEFAULT,
             system_title_bar: false,
             show_page_edge_shadows: true,
@@ -453,6 +458,7 @@ impl PrefsDraft {
             export_scans: true,
             caret_on_open: false,
             tabs_follow_structure: false,
+            selection_footer_percent: 0,
             units: Unit::default(),
             grid: crate::grid_prefs::default_grid(),
             grid_unit: Unit::default(),
@@ -569,7 +575,7 @@ impl PdfCraftApp {
                 .layout(PreferencesLayout::Cards)
                 // Production applies each row as it changes, and Escape closes the window with the typing kept.
                 .escape_keeps_typing()
-                .remember(SaveKey::new("pdfcraft.preferences"))
+                .embedded()
                 .show(ui, &mut prefs)
         };
         if let Some(request) = output.pick_color {
@@ -897,6 +903,7 @@ impl PreferencesModel for Prefs<'_> {
             ("general.autosave", PrefValue::Int(v)) => d.autosave_minutes = u32::try_from(v).unwrap_or(1).clamp(1, crate::AUTOSAVE_MINUTES_MAX),
             ("general.updates", PrefValue::Bool(v)) => d.update_check_at_start = v,
             ("general.secured_notice", PrefValue::Bool(v)) => d.show_secured_notice = v,
+            ("general.signature_badges", PrefValue::Bool(v)) => d.show_signature_badges = v,
             ("general.recent", PrefValue::Int(v)) => d.recent_limit = usize::try_from(v).unwrap_or(0).min(crate::RECENT_FILES_MAX),
             ("general.title_bar", PrefValue::Bool(v)) => d.system_title_bar = v,
             ("appearance.edge_shadows", PrefValue::Bool(v)) => d.show_page_edge_shadows = v,
@@ -955,6 +962,7 @@ impl PreferencesModel for Prefs<'_> {
             ("view.export_scans", PrefValue::Bool(v)) => d.export_scans = v,
             ("accessibility.caret", PrefValue::Bool(v)) => d.caret_on_open = v,
             ("accessibility.tabs", PrefValue::Bool(v)) => d.tabs_follow_structure = v,
+            ("view.selection_footer_percent", PrefValue::Int(v)) => d.selection_footer_percent = v.clamp(0, 100) as u8,
             ("view.show_page_boxes", PrefValue::Bool(on)) => d.show_page_boxes = on,
             ("view.units", PrefValue::Choice(id)) => d.units = lookup(&unit_table(), &id).unwrap_or(d.units),
             ("grid.unit", PrefValue::Choice(id)) => d.grid_unit = lookup(&unit_table(), &id).unwrap_or(d.grid_unit),
@@ -1150,6 +1158,7 @@ impl PreferencesModel for Prefs<'_> {
                 d.autosave_minutes = fresh.autosave_minutes;
                 d.update_check_at_start = fresh.update_check_at_start;
                 d.show_secured_notice = fresh.show_secured_notice;
+                d.show_signature_badges = fresh.show_signature_badges;
                 d.recent_limit = fresh.recent_limit;
                 d.system_title_bar = fresh.system_title_bar;
             }
@@ -1170,6 +1179,7 @@ impl PreferencesModel for Prefs<'_> {
                 d.show_form_field_reminder = fresh.show_form_field_reminder;
                 d.text_links = fresh.text_links;
                 d.export_scans = fresh.export_scans;
+                d.selection_footer_percent = fresh.selection_footer_percent;
                 d.units = fresh.units;
                 d.blank_paper = fresh.blank_paper;
                 d.show_page_boxes = fresh.show_page_boxes;
@@ -1284,6 +1294,7 @@ impl PreferencesDraft for Prefs<'_> {
         }
         self.app.update_check_at_start = d.update_check_at_start;
         self.app.show_secured_notice = d.show_secured_notice;
+        self.app.show_signature_badges = d.show_signature_badges;
         self.app.recent_limit = d.recent_limit;
         self.app.recent.truncate(d.recent_limit);
         let title_bar = if d.system_title_bar { TitleBarPref::System } else { TitleBarPref::Integrated };
@@ -1307,6 +1318,7 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.ocr_draft.export_scans = d.export_scans;
         self.app.caret_on_open = d.caret_on_open;
         self.app.session.set_tabs_follow_structure(d.tabs_follow_structure);
+        self.app.set_selection_footer_percent(d.selection_footer_percent);
         self.app.units = d.units;
         self.app.grid_unit = d.grid_unit;
         // Only a grid that was changed becomes the session's preference, so an untouched page leaves it unset.
@@ -1317,7 +1329,8 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.scroll_speed = d.scroll_speed;
         self.app.invert_middle_drag = d.invert_middle_drag;
         self.app.single_key_accelerators = d.single_key_accelerators;
-        self.app.comment_prefs.author = d.author;
+        // A name of only spaces is no name, as it is when the settings are read back.
+        self.app.comment_prefs.author = d.author.trim().to_string();
         self.app.identity_email = d.identity_email.trim().chars().take(crate::MAX_AUTHOR_CHARS).collect();
         self.app.session.set_login_name(&d.login_name, d.author_from_login_name);
         self.app.form_tooltips = d.form_tooltips;
@@ -1413,6 +1426,12 @@ impl Prefs<'_> {
             rows.push(RowSpec::new("general.updates", tl!("Check for updates when PdfCraft starts"), RowKind::Bool(d.update_check_at_start)));
         }
         rows.push(RowSpec::new("general.secured_notice", tl!("Show a notice when a document is secured"), RowKind::Bool(d.show_secured_notice)));
+        // Viewer chrome only: validation and the Signatures panel are the same either way (#4221).
+        rows.push(RowSpec::new(
+            "general.signature_badges",
+            tl!("Show validation marks over signed signatures"),
+            RowKind::Bool(d.show_signature_badges),
+        ));
         #[cfg(not(target_arch = "wasm32"))]
         rows.push(
             RowSpec::new("general.recent", tl!("Recent files to keep"), RowKind::int(d.recent_limit as i64, 0..=crate::RECENT_FILES_MAX as i64))
@@ -1429,9 +1448,13 @@ impl Prefs<'_> {
         );
         rows.push(
             RowSpec::new("general.title_bar", tl!("Use system title bar"), RowKind::Bool(d.system_title_bar))
-                .help(tl!(
-                    "Show a basic title bar for the window buttons instead of the tab strip. GNOME doesn't draw title bars for apps, so this one doesn't follow its theme."
-                ))
+                .help(if cfg!(target_os = "linux") {
+                    tl!(
+                        "Show a basic title bar for the window buttons instead of the tab strip. GNOME doesn't draw title bars for apps, so this one doesn't follow its theme."
+                    )
+                } else {
+                    tl!("Show a basic title bar for the window buttons instead of the tab strip.")
+                })
                 .visible(self.app.system_title_bar_available(self.ctx)),
         );
         PageSpec::new("general", tl!("General & Interface"), rows)
@@ -1492,6 +1515,12 @@ impl Prefs<'_> {
                 .help(tl!("Only web (http, https) and email addresses open, and PdfCraft asks first, as for other links.")),
             RowSpec::new("view.export_scans", tl!("Recognize text in scanned pages when exporting"), RowKind::Bool(d.export_scans))
                 .help(tl!("For Word, PowerPoint, HTML, RTF and Markdown. The words go into the exported file; the PDF is not changed.")),
+            RowSpec::new(
+                "view.selection_footer_percent",
+                tl!("Footer excluded from text selection (% of page height)"),
+                RowKind::int(i64::from(d.selection_footer_percent), 0..=100),
+            )
+            .help(tl!("Skip text in the bottom part of each page when selecting and copying. Set to 0 to include the whole page.")),
             choice_row("view.units", tl!("Units"), d.units, &unit_table()).help(tl!("For page sizes and margins.")),
             choice_row("view.paper", tl!("Paper for new blank pages"), d.blank_paper, &paper_table())
                 .help(tl!("Used by Create > Blank page. It starts as the paper of the system's region.")),

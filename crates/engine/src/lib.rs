@@ -122,8 +122,8 @@ pub use text_preview::{TextEditPreview, UnmarkedPages};
 
 pub use pdfcraft_organize::{
     AF_RELATIONSHIPS, AssociatedFile, AssociatedList, BoxSpec, FieldConflicts, MAX_AF_BYTES, MAX_AF_ENTRIES, MAX_AF_ROWS, MAX_IMPORT_BOOKMARKS,
-    OutlineNode, OutlineTree, PageBox, PageBoxReport, SplitBy, Transition, TransitionSpec, mime_for_name, split_ranges, unmapped as outline_unmapped,
-    view_arity as outline_view_arity,
+    OutlineNode, OutlineTree, PageBox, PageBoxReport, ScaleMatch, ScaleMode, ScaleOrientation, ScaleRequest, SharedMeasures, SharedScale, SplitBy,
+    Transition, TransitionSpec, mime_for_name, split_ranges, unmapped as outline_unmapped, view_arity as outline_view_arity,
 };
 
 pub use pdfcraft_organize::LabelStyle;
@@ -228,7 +228,9 @@ pub use pdfcraft_redact::{Claim as RedactionClaim, Identification as RedactionId
 pub use pdfcraft_sign as sign;
 pub use pdfcraft_sign::{SignOptions, SignatureInfo, Status as SignatureStatus, StatusCaptions, TrustStore};
 pub use pdfcraft_xfdf::Format as DataFormat;
-pub use pdfcraft_xfdf::{Outline as CommentOutline, comment_count, comment_outlines, comment_pages, comments_bounds, is_xfdf_comments};
+pub use pdfcraft_xfdf::{
+    Outline as CommentOutline, comment_count, comment_outlines, comment_pages, comment_rects, comments_bounds, is_xfdf_comments,
+};
 
 use bookmarks::outline_rows;
 pub use bookmarks::{BookmarkPage, BookmarkRow};
@@ -242,7 +244,7 @@ pub use document::{
 };
 use document::{carry_verdict_marks, display_bytes, info_fields, recovered_render_password, same_pages, shown_under_redactions, undrawn_notices};
 pub use edit::{BATCH_LABELS, EDIT_LABELS, Edit};
-pub use error::{EditError, SourceProblem};
+pub use error::{CopyOf, EditError, SourceProblem};
 pub use fill_sign::{displayed_offset, text_box_at, typed_signature_graphic, typed_signature_shape};
 pub use history::{Label, MAX_CHECKPOINT_NAME_CHARS, MAX_CHECKPOINTS};
 use layers::{apply_layer_state, print_layer_states, print_preview_layers, set_default_layer_state, use_layer_choices};
@@ -255,7 +257,9 @@ use protection::unrestricted;
 pub use protection::{Changes, Printing, Protection, SecuritySummary};
 pub use rename::{RenameError, new_file_name, rename_target};
 pub use session::{CommentSummary, INSERT_FROM_CLIPBOARD, InsertPlan, Session};
-pub use sources::{CombineSource, Combined, OfficeBatch, OfficeLocator, OfficeRunner, combine_source_check, office_to_pdf, source_page_count};
+pub use sources::{
+    CombineSource, Combined, OfficeBatch, OfficeLocator, OfficeRunner, combine_source_check, mark_source_check, office_to_pdf, source_page_count,
+};
 use sources::{open_source, open_source_with};
 #[cfg(test)]
 use test_hooks::{
@@ -274,7 +278,7 @@ pub use pdfcraft_edit::ArrangeOrder;
 
 use clock::{local_utc_offset, parse_ymd};
 pub use doc_state::{DocId, ImageEdit, OptimizeReport, RecoverySnapshot, SplitPart, guard, merge_data_files, merge_data_files_counted};
-use doc_state::{LOW_RESOLUTION_PRINT_DPI, editor_signatures, render_threads, renderer_password, signatures_of, writable};
+use doc_state::{LOW_RESOLUTION_PRINT_DPI, check_reopens, editor_signatures, render_threads, renderer_password, signatures_of, writable};
 
 /// The configuration of the pool that draws the viewer: the document's own, plus installed CJK
 /// fonts for fonts a PDF does not embed (`pdfcraft_render::RenderConfig::system_fonts`). Exports,
@@ -295,5 +299,7 @@ mod edit_all_javascripts_tests;
 mod link_javascript_tests;
 #[cfg(test)]
 mod measurement_group_tests;
+#[cfg(test)]
+mod scale_shared_tests;
 #[cfg(test)]
 mod tests;

@@ -103,11 +103,10 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
                 LayerItem::Layer(li) => {
                     let Some(layer) = info.layers.get(*li) else { return ListRow::new("") };
                     let list_row = ListRow::new(layer.name.clone())
-                        .layer(true)
                         .depth(depth)
                         .cells(icx.cells())
                         .state(icx.row.clone())
-                        .toggle(ToggleCell::eye(EYE, layer.visible).row_press());
+                        .toggle(ToggleCell::eye(EYE, layer.visible).always_visible().row_press());
                     if layer.visible { list_row } else { list_row.ink(RowInk::Dimmed) }
                 }
             }
@@ -125,7 +124,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     }
     if !toggled {
         for event in &out.events {
-            if let CollectionEvent::Selection(SelectionChange::Set(keys)) = event
+            if let CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } = event
                 && let Some(key) = keys.last()
                 && let Some(layer) = order.layer(*key)
             {

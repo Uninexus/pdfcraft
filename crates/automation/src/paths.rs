@@ -146,10 +146,17 @@ pub(crate) fn child(dir: &Path, name: &str) -> PathBuf {
 /// every one of them is (never a name that is taken: writing there would replace that file). A name
 /// is taken by any entry, a link that leads nowhere included, which `exists()` misses (#9430).
 pub(crate) fn unused(dir: &Path, stem: &str) -> Result<PathBuf> {
-    std::iter::once(child(dir, &format!("{stem}.pdf")))
-        .chain((2..10_000u32).map(|n| child(dir, &format!("{stem} ({n}).pdf"))))
-        .find(|p| p.symlink_metadata().is_err())
-        .ok_or_else(|| failed(format!("{}: no unused output name available for {stem}", dir.display())))
+    output_names(dir, stem).find(|p| p.symlink_metadata().is_err()).ok_or_else(|| no_unused_name(dir, stem))
+}
+
+/// The names [`unused`] picks from, in order: `<stem>.pdf`, then `<stem> (2).pdf` to `(9999)`.
+pub(crate) fn output_names<'a>(dir: &'a Path, stem: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
+    std::iter::once(child(dir, &format!("{stem}.pdf"))).chain((2..10_000u32).map(move |n| child(dir, &format!("{stem} ({n}).pdf"))))
+}
+
+/// The error for every one of [`output_names`] taken.
+pub(crate) fn no_unused_name(dir: &Path, stem: &str) -> ToolError {
+    failed(format!("{}: no unused output name available for {stem}", dir.display()))
 }
 
 /// The most names [`refuse_existing`] lists before counting the rest.

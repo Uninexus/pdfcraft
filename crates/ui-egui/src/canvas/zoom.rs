@@ -27,6 +27,7 @@ impl DocView {
             zoom: self.view.zoom,
         });
         self.session.text.selection = None;
+        self.session.all_text = false;
         self.session.presenter = Default::default();
         // Full screen presents the document: the page grid steps aside until it is left.
         self.grid_behind_presentation = std::mem::take(&mut self.organize);
