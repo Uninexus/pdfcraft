@@ -453,6 +453,9 @@ pub struct PdfCraftApp {
     pub(crate) panel_focus: Option<(RightPanel, u8)>,
     /// The panel whose start holds the focus, while it does.
     pub(crate) panel_stop: Option<RightPanel>,
+    /// Passes left in which the stop asked for the focus again, until the focus was seen on it (the pass after a panel
+    /// opens is a hidden sizing pass that takes the focus off a stop requested in the one before).
+    pub(crate) panel_stop_tries: u8,
     /// The left rulers the last pass drew: the floating toolbar is kept off them.
     pub(crate) left_rulers: Vec<egui::Rect>,
     /// Where the floating toolbar stood before a ruler moved it, and where it was moved to.

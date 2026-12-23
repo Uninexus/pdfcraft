@@ -368,6 +368,7 @@ impl PdfCraftApp {
             dialog_return: None,
             panel_focus: None,
             panel_stop: None,
+            panel_stop_tries: 0,
             left_rulers: Vec::new(),
             toolbar_before_rulers: None,
             toolbar_margin: None,

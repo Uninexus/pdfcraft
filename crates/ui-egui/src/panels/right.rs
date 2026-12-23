@@ -208,11 +208,21 @@ pub fn panel_body(app: &mut PdfCraftApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>,
         None => {}
     }
     if let Some(start) = start {
+        let visible = ui.is_visible();
         if waiting && app.panel_focus.is_some_and(|(wanted, _)| wanted == panel) {
             app.panel_focus = None;
             app.panel_stop = Some(panel);
+            app.panel_stop_tries = 6;
             craft::ui::runtime::focus::request(&ctx, craft::ui::runtime::focus::FocusTarget::Id(start.response.id));
-        } else if !start.focused {
+        } else if visible && start.focused {
+            app.panel_stop_tries = 0;
+        } else if !visible {
+            // A hidden sizing pass: the stop holds nothing in it, and says nothing of where the focus is.
+        } else if app.panel_stop_tries > 0 {
+            // Not on the stop yet: ask again.
+            app.panel_stop_tries -= 1;
+            craft::ui::runtime::focus::request(&ctx, craft::ui::runtime::focus::FocusTarget::Id(start.response.id));
+        } else {
             app.panel_stop = None;
         }
     }
