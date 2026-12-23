@@ -1192,7 +1192,7 @@ impl Document {
         }
         if signed.any(|s| s.certify == Some(1) && s.status != pdfcraft_sign::pdf::Status::Invalid) {
             return Err(crate::EditError::Invalid(
-                "the document was certified with no changes allowed, so it can't be signed again; ask its author for an uncertified copy. The document was not signed"
+                "the document was certified with no changes allowed: it carries a certification that allows no changes, so it can't be signed again; ask its author for an uncertified copy. the document was not signed"
                     .into(),
             ));
         }

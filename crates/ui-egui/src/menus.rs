@@ -792,22 +792,22 @@ mod tests {
             [
                 vec!["create.file", "create.images", "create.clipboard"],
                 vec!["page.combine", "create.multiple", "create.multiple_separate"],
-                vec!["create.blank"],
+                vec!["create.blank", "create.blank_custom"],
             ]
         );
         assert_eq!(
             sections(submenu(file, "Export")),
-            [vec!["export.docx", "export.pptx", "export.image", "export.html"], vec!["export.rtf", "export.text"], vec!["export.all_images"]]
+            [vec!["export.docx", "export.pptx", "export.image", "export.html"], vec!["export.rtf", "export.xml", "export.text"], vec!["export.all_images"]]
         );
         assert_eq!(
             sections(&bar.menu(MenuRole::Edit).unwrap().children),
             [
-                vec!["edit.undo", "edit.redo"],
+                vec!["edit.undo", "edit.redo", "edit.history", "edit.checkpoint"],
                 vec![CUT, "edit.copy", PASTE, DELETE, SELECT_ALL, ">Pages"],
                 vec!["comment.copy", "comment.paste"],
-                vec!["edit.column_select", "edit.snapshot"],
-                vec!["edit.attach", "form.clear"],
-                vec!["edit.find", "edit.replace", "edit.advanced_search"],
+                vec!["edit.column_select", "edit.list_lettered", "edit.list_roman", "edit.snapshot"],
+                vec!["edit.attach", "form.clear", "tools.javascripts", "edit.bates_files"],
+                vec!["edit.find", "edit.replace", "edit.advanced_search", "edit.search_folder"],
                 vec!["app.preferences"],
             ]
         );
