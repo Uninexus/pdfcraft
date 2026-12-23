@@ -19642,7 +19642,7 @@ fn the_archive_action_writes_only_conforming_files() {
     let r = actions::run_on(archive, "r.pdf", src, false, |_, _| {}).unwrap();
     let mut s2 = Session::new();
     let id = s2.open("out.pdf", None, r.bytes, None).unwrap();
-    assert!(s2.get(id).unwrap().pdfa_verify(pdfcraft_preflight::Level::A2b).is_empty());
+    assert!(s2.get(id).unwrap().pdfa_verify(pdfcraft_preflight::Level::A2b).unwrap().is_empty());
 
     let unembedded = s.create_from_text("t", "Records to keep").unwrap();
     let e = actions::run_on(archive, "t.pdf", unembedded, false, |_, _| {}).unwrap_err();

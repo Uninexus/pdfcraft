@@ -15,7 +15,8 @@ use std::ops::Range;
 use craft::behavior::kurbo::Point;
 use craft::pages::ui::PageBody;
 use craft::text::ui::editor::{
-    CaretLine, CharToggle, EditKind, EditorEnd, EditorMode, HostLine, HostRun, StyleKey, TextEditor, TextEditorHost, TextSelection,
+    CaretAffinity, CaretLine, CharToggle, EditKind, EditorEnd, EditorMode, HostLine, HostRun, StyleKey, TextEditor, TextEditorHost, TextReplacement,
+    TextSelection,
 };
 use craft::ui::buttons::{Button, ToggleButton};
 use craft::ui::canvas_controls::TaskBar;
@@ -537,7 +538,7 @@ impl TextEditorHost for Host<'_> {
         &self.open.text
     }
 
-    fn replace(&mut self, range: Range<usize>, text: &str, _kind: EditKind) -> Option<usize> {
+    fn replace(&mut self, range: Range<usize>, text: &str, _kind: EditKind) -> Option<TextReplacement> {
         let count = self.open.styles.len();
         let start = range.start.min(count);
         let end = range.end.clamp(start, count);
@@ -549,7 +550,7 @@ impl TextEditorHost for Host<'_> {
         self.open.text.replace_range(a..b, text);
         self.open.styles.splice(start..end, std::iter::repeat_n(style, added));
         self.open.typing = style;
-        Some(added)
+        Some(TextReplacement::new(start..start + added, TextSelection::caret_at(start + added)))
     }
 
     fn hit(&mut self, at: Point) -> (usize, usize) {
@@ -559,8 +560,8 @@ impl TextEditorHost for Host<'_> {
         (self.nearest(line, at.x as f32 - self.origin.x), line)
     }
 
-    fn caret(&mut self, offset: usize, line: Option<usize>) -> Option<CaretLine> {
-        let line = line.unwrap_or_else(|| self.line_of(offset));
+    fn caret(&mut self, offset: usize, _affinity: CaretAffinity) -> Option<CaretLine> {
+        let line = self.line_of(offset);
         let top = self.point(self.x_of(offset, line), line);
         Some(CaretLine::new(top, Point::new(top.x, top.y + f64::from(self.line_height()))))
     }
@@ -610,17 +611,17 @@ impl TextEditorHost for Host<'_> {
         self.range(line)
     }
 
-    fn line_step(&mut self, offset: usize, lines: i32) -> usize {
+    fn line_step(&mut self, offset: usize, _affinity: CaretAffinity, lines: i32) -> (usize, CaretAffinity) {
         let from = self.line_of(offset);
         let last = self.line_ranges().len().saturating_sub(1) as i64;
         let to = (from as i64 + i64::from(lines)).clamp(0, last) as usize;
         let x = self.x_of(offset, from);
-        self.nearest(to, x)
+        (self.nearest(to, x), CaretAffinity::Downstream)
     }
 
-    fn line_edge(&mut self, offset: usize, end: bool) -> usize {
+    fn line_edge(&mut self, offset: usize, _affinity: CaretAffinity, end: bool) -> (usize, CaretAffinity) {
         let range = self.range(self.line_of(offset));
-        if end { range.end } else { range.start }
+        (if end { range.end } else { range.start }, CaretAffinity::Downstream)
     }
 
     fn style_key(&mut self, key: StyleKey, selection: TextSelection) -> bool {

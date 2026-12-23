@@ -1521,6 +1521,29 @@ fn shaped_border(
     Some(rect)
 }
 
+/// A callout's leader line, with the arrowhead (`/LE`) at its first point, appended to `c`.
+/// `None` for an ending or points the appearance does not draw.
+fn callout_leader(c: &mut String, d: &Dict, cl: &[f64], bw: f64, line_color: [f64; 3], bg: Option<[f64; 3]>) -> Option<()> {
+    let end = match d.get(b"LE") {
+        None => b"None".to_vec(),
+        Some(o) => o.as_name()?.to_vec(),
+    };
+    if !known_ending(&end) {
+        return None;
+    }
+    let lw = bw.max(0.5);
+    let pts: Vec<(f64, f64)> = cl.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).collect();
+    if pts.len() < 2 || pts.iter().any(|p| !p.0.is_finite() || !p.1.is_finite()) {
+        return None;
+    }
+    c.push_str(&format!("{}{}{} w 1 J 1 j\n", rg_stroke(line_color), rg(bg.unwrap_or([1.0; 3])), n(lw)));
+    for (i, p) in pts.iter().enumerate() {
+        c.push_str(&format!("{} {} {}\n", n(p.0), n(p.1), if i == 0 { "m" } else { "l" }));
+    }
+    c.push_str("S\n");
+    line_end(c, &end, pts[0], pts[1], lw).then_some(())
+}
+
 fn draw_free_text(context: &AppearanceContext<'_>, mut drawing: AppearanceDrawing, dr_face: Option<pdfcraft_fonts::Std14>) -> Option<Stream> {
     let d = context.dict;
     let parts = context.parts;
@@ -1564,26 +1587,7 @@ fn draw_free_text(context: &AppearanceContext<'_>, mut drawing: AppearanceDrawin
         }
         // The leader line, for a callout (Table 177 `/IT`; [`is_callout`]).
         if is_callout(d) {
-            let end = match d.get(b"LE") {
-                None => b"None".to_vec(),
-                Some(o) => o.as_name()?.to_vec(),
-            };
-            if !known_ending(&end) {
-                return None;
-            }
-            let lw = bw.max(0.5);
-            let pts: Vec<(f64, f64)> = cl.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).collect();
-            if pts.len() < 2 || pts.iter().any(|p| !p.0.is_finite() || !p.1.is_finite()) {
-                return None;
-            }
-            c.push_str(&format!("{}{}{} w 1 J 1 j\n", rg_stroke(line_color), rg(bg.unwrap_or([1.0; 3])), n(lw)));
-            for (i, p) in pts.iter().enumerate() {
-                c.push_str(&format!("{} {} {}\n", n(p.0), n(p.1), if i == 0 { "m" } else { "l" }));
-            }
-            c.push_str("S\n");
-            if !line_end(&mut c, &end, pts[0], pts[1], lw) {
-                return None;
-            }
+            callout_leader(&mut c, d, &cl, bw, line_color, bg)?;
         }
     }
     // An oval or a circle (`/PCBorderShape`) around the text box, which is `/Rect` inset by

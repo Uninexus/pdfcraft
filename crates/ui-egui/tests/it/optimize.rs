@@ -5,7 +5,6 @@ use std::sync::Arc;
 use craft::host::{ManualJobs, Picked, ScriptedFiles};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use egui_kittest::kittest::Queryable as _;
 use pdfcraft_ui_egui::PdfCraftApp;
 
 use crate::support;

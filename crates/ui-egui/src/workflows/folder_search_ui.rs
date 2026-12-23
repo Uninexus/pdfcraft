@@ -463,7 +463,7 @@ pub(crate) fn section(ui: &mut egui::Ui, fs: &mut FolderSearch, can_search: bool
         });
     for event in &out.events {
         let hit = match event {
-            CollectionEvent::Selection(SelectionChange::Set(keys)) => keys.last(),
+            CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => keys.last(),
             CollectionEvent::Activate(key) => Some(key),
             _ => None,
         };

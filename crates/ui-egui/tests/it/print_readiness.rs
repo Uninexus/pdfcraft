@@ -129,7 +129,7 @@ fn set(app: &mut PdfCraftApp, key: &str, value: &str) -> Result<(), String> {
 fn the_dialog_measures_with_the_default_thresholds_until_one_is_set() {
     let app = open_report();
     let id = app.views[0].id;
-    let plain = app.session.get(id).unwrap().print_readiness();
+    let plain = app.session.get(id).unwrap().print_readiness().unwrap();
     assert!(app.readiness_report.as_ref() == Some(&plain), "the default report is the tool's report without options");
     assert!(ids(&app, "ink-total").len() == 1 && ids(&app, "page-bleed").is_empty(), "{:?}", app.readiness_report);
     assert!(ids(&app, "image-ppi")[0].1.contains("close-up"), "{:?}", ids(&app, "image-ppi"));

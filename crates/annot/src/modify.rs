@@ -151,7 +151,7 @@ pub fn set_text_runs(doc: &mut Document, page: usize, index: usize, runs: &[Text
         rich_text_in(d, style);
         touch(d, meta);
     })?;
-    match fitted_box(doc, r, &text) {
+    match fitted_box(doc, r, &text, false) {
         Some(rect) => apply_text_box(doc, r, rect, meta, true),
         None => draw_appearance(doc, r),
     }

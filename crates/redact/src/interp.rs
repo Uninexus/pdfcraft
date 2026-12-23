@@ -691,7 +691,7 @@ impl Walk {
         if !self.path.is_empty() && matches!(o, b"g" | b"rg" | b"k" | b"G" | b"RG" | b"K" | b"cs" | b"CS" | b"sc" | b"SC" | b"scn" | b"SCN") {
             // Renderers read a colour operator inside a path as the colour of the paint that ends
             // it. Ending the path here wrote it out and left the paint without one to remove.
-            self.colour_state(&op);
+            self.colour_state(scope, resources, &op);
             self.pending.push(op);
             return;
         }
@@ -749,7 +749,7 @@ impl Walk {
             // `/Name scn` selects a pattern as the fill colour; numbers select a plain colour
             // and clear it. `cs` with a space other than /Pattern clears it too.
             b"scn" | b"SCN" | b"cs" | b"CS" | b"g" | b"rg" | b"k" | b"G" | b"RG" | b"K" => {
-                self.colour_state(&op);
+                self.colour_state(scope, resources, &op);
                 Some(op)
             }
             _ => Some(op),
@@ -759,7 +759,7 @@ impl Walk {
 
     /// Follows a colour operator: `/Name scn` selects a pattern as the fill colour; numbers select
     /// a plain colour and clear it. `cs` with a space other than /Pattern clears it too.
-    fn colour_state(&mut self, op: &Op) {
+    fn colour_state(&mut self, scope: &Scope<'_>, resources: &Dict, op: &Op) {
         let o = op.op.as_slice();
         match o {
             b"scn" | b"SCN" => {

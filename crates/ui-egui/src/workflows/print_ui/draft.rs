@@ -115,16 +115,6 @@ impl std::fmt::Debug for PrivateDriverSettings {
     }
 }
 
-/// A driver's per-job settings can contain credentials. Never include them in debug output.
-#[derive(Clone, PartialEq)]
-pub struct PrivateDriverSettings(pub spool::DriverSettings);
-
-impl std::fmt::Debug for PrivateDriverSettings {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("PrivateDriverSettings([redacted])")
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct PrintDraft {
     /// The unit the sheet size is shown in (Preferences).

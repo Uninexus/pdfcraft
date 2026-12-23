@@ -545,6 +545,8 @@ mod tests {
             options: Vec::new(),
             selected: Vec::new(),
             single_value_is_array: false,
+            options_omitted: false,
+            value_omitted: false,
             da: "/Helv 10 Tf 0 g".into(),
             quadding: 0,
             tooltip: None,

@@ -587,7 +587,7 @@ mod tests {
 
         let settings = ConvertColours { target: ColourTarget::Gray, preserve_black: false, ..ConvertColours::default() };
         let mut state = State::default();
-        let (rewritten, count) = rewrite(b"/A cs 0 0 10 10 re f", &mut state, &doc, &cs_res, &settings);
+        let (rewritten, count) = rewrite(b"/A cs 0 0 10 10 re f", &mut state, &doc, &cs_res, &settings, &|| true);
         assert_eq!(count, 1);
         let text = String::from_utf8_lossy(rewritten.as_deref().unwrap_or_default());
         assert!(text.contains("0 g"), "expected black (0 g) initial colour for chained DeviceCMYK: {text}");

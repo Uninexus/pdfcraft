@@ -773,7 +773,7 @@ pub(super) fn listing_path(doc: &Document, field: ObjRef) -> Vec<ObjRef> {
     path
 }
 
-fn enumerate_tracking(doc: &Document, track: Option<(ObjRef, &mut Vec<ObjRef>)>) -> (Vec<Field>, usize) {
+fn enumerate_tracking(doc: &Document, track: Option<(ObjRef, &mut Vec<ObjRef>)>) -> (Vec<Field>, usize, usize) {
     let _ = FORM_READS.try_with(|n| n.set(n.get().saturating_add(1)));
     let af = acroform(doc);
     let mut page_of = std::collections::HashMap::new();

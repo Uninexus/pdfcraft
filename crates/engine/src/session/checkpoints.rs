@@ -45,15 +45,17 @@ impl Session {
         let label = Label::with("Restore checkpoint {name}", checkpoint.name);
         let previous = std::mem::replace(&mut editor.cos, checkpoint.cos);
         let previous_keys = std::mem::replace(&mut editor.keys, checkpoint.keys);
-        editor.undo.push((label.clone(), previous, previous_keys, Scope::Full));
+        let lineage = editor.redaction_lineage.clone();
+        editor.undo.push((label.clone(), previous, previous_keys, Scope::Full, lineage));
         Self::adopt_keys(doc);
         let refreshed = guard(|| Self::refresh_restored(doc, Scope::Full)).unwrap_or_else(|m| Err(EditError::Reopen(m)));
         if let Err(e) = refreshed {
             if let Some(ed) = doc.editor.as_mut()
-                && let Some((_, previous, keys, _)) = ed.undo.pop()
+                && let Some((_, previous, keys, _, lineage)) = ed.undo.pop()
             {
                 ed.cos = previous;
                 ed.keys = keys;
+                ed.redaction_lineage = lineage;
             }
             Self::adopt_keys(doc);
             if !matches!(guard(|| Self::refresh(doc)), Ok(Ok(()))) {
@@ -70,7 +72,7 @@ impl Session {
         doc.edit_notices.clear();
         Self::sync_dirty(doc);
         if let Some(editor) = doc.editor.as_ref()
-            && let Some((_, previous, _, _)) = editor.undo.last()
+            && let Some((_, previous, _, _, _)) = editor.undo.last()
         {
             sync_script_history(doc, previous, &editor.cos);
         }

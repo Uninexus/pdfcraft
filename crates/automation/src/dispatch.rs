@@ -51,6 +51,17 @@ impl Automation {
         out
     }
 
+    /// `doc_info`: the document's report, the boxes of the pages asked for, and whether it may be saved in place.
+    fn doc_info_report(&mut self, a: &Args) -> Result<Value> {
+        let id = self.doc(a)?.id;
+        let box_pages = if a.get("box_pages").is_some() { self.pages(a, "box_pages")? } else { Vec::new() };
+        self.session.refresh_fonts(id);
+        let doc = self.doc(a)?;
+        let mut out = info(doc, &box_pages.into_iter().collect());
+        out["document"] = self.with_save_in_place(doc, out["document"].take());
+        Ok(out)
+    }
+
     fn call_tool(&mut self, name: &str, args: &Value) -> Result<Vec<Content>> {
         let empty = json!({});
         let args = if args.is_null() { &empty } else { args };
@@ -67,15 +78,7 @@ impl Automation {
             // The listing reads session state only: whether a document may be saved in place
             // is a filesystem check, so doc_open and doc_info report it, one document at a time.
             "doc_list" => json!({ "documents": self.session.docs().iter().map(summary).collect::<Vec<_>>() }),
-            "doc_info" => {
-                let id = self.doc(&a)?.id;
-                let box_pages = if a.get("box_pages").is_some() { self.pages(&a, "box_pages")? } else { Vec::new() };
-                self.session.refresh_fonts(id);
-                let doc = self.doc(&a)?;
-                let mut out = info(doc, &box_pages.into_iter().collect());
-                out["document"] = self.with_save_in_place(doc, out["document"].take());
-                out
-            }
+            "doc_info" => self.doc_info_report(&a)?,
             "doc_close" => self.doc_close(&a)?,
             "doc_save" => self.doc_save(&a)?,
             "doc_rename" => self.doc_rename(&a)?,

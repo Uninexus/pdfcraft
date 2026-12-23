@@ -378,35 +378,11 @@ pub(super) fn validate_into(context: SignatureValidation<'_>, v: &Dict) {
     }
 }
 
-/// The verdict once the signature value has been checked: chain and trust, the signing time
-/// against the certificate's validity, and what later revisions changed.
-fn finish_validation(context: SignatureValidation<'_>, verified: VerifiedSignature<'_>) {
-    let SignatureValidation { doc, bytes, trust, info, cache, .. } = context;
-    let VerifiedSignature { covered, certificate: cert, embedded, cms_time, unverified_time } = verified;
-    info.signing_time = cms_time.or_else(|| info.date.as_deref().and_then(crate::der::time_from_pdf));
-    // The time the chain is judged at: trusted timestamp, else the signer's claimed time.
-    let at = info.timestamp_time.or(info.signing_time);
-    let (chain, refused) = build_chain_noted(&cert, embedded.iter().chain(trust.anchors()), at);
-    let chain: Vec<Certificate> = chain.into_iter().cloned().collect();
-    // The first trusted certificate going up the chain, and what makes it trusted.
-    let anchor = chain.iter().find_map(|c| trust.source_of(c).map(|s| (c.display_name(), s)));
-    let trusted = anchor.is_some();
-    info.chain = chain;
-    info.certificate = Some(cert.clone());
-    if let Some(why) = refused
-        && !trusted
-    {
-        info.details.push(why);
-    }
-    // Revocation evidence embedded in the document security store, if any. A verified
-    // revocation is final: later blocks must not soften the verdict.
-    let signer = info.chain.first().cloned();
-    let revocation = check_dss_revocation(doc, signer.as_ref(), &at, info);
-    let revoked = revocation == DssRevocation::Revoked;
-    // Changes after signing.
+/// What changed after the signed revision (`covered` bytes of `bytes`), and whether the fields this
+/// signature locks kept their values. Sets the signature's certification on `info` too.
+fn changes_after_signing(doc: &Document, bytes: &[u8], covered: usize, info: &mut SignatureInfo, cache: &DigestCache) -> (Modification, Locked) {
     let mut locks = Locked::Kept;
-    info.changes_checked = true;
-    info.modification = if whole_file(bytes, covered) {
+    let modification = if whole_file(bytes, covered) {
         Modification::None
     } else {
         // The permissions are the signed revision's: a later one can rewrite `/P` (#1788) or the
@@ -459,6 +435,38 @@ fn finish_validation(context: SignatureValidation<'_>, verified: VerifiedSignatu
             _ => classify_changes(doc, None, info.certify),
         }
     };
+    (modification, locks)
+}
+
+/// The verdict once the signature value has been checked: chain and trust, the signing time
+/// against the certificate's validity, and what later revisions changed.
+fn finish_validation(context: SignatureValidation<'_>, verified: VerifiedSignature<'_>) {
+    let SignatureValidation { doc, bytes, trust, info, cache, .. } = context;
+    let VerifiedSignature { covered, certificate: cert, embedded, cms_time, unverified_time } = verified;
+    info.signing_time = cms_time.or_else(|| info.date.as_deref().and_then(crate::der::time_from_pdf));
+    // The time the chain is judged at: trusted timestamp, else the signer's claimed time.
+    let at = info.timestamp_time.or(info.signing_time);
+    let (chain, refused) = build_chain_noted(&cert, embedded.iter().chain(trust.anchors()), at);
+    let chain: Vec<Certificate> = chain.into_iter().cloned().collect();
+    // The first trusted certificate going up the chain, and what makes it trusted.
+    let anchor = chain.iter().find_map(|c| trust.source_of(c).map(|s| (c.display_name(), s)));
+    let trusted = anchor.is_some();
+    info.chain = chain;
+    info.certificate = Some(cert.clone());
+    if let Some(why) = refused
+        && !trusted
+    {
+        info.details.push(why);
+    }
+    // Revocation evidence embedded in the document security store, if any. A verified
+    // revocation is final: later blocks must not soften the verdict.
+    let signer = info.chain.first().cloned();
+    let revocation = check_dss_revocation(doc, signer.as_ref(), &at, info);
+    let revoked = revocation == DssRevocation::Revoked;
+    // Changes after signing.
+    info.changes_checked = true;
+    let (modification, locks) = changes_after_signing(doc, bytes, covered, info, cache);
+    info.modification = modification;
     let mut problems = false;
     // The changes are handed over as the words they are, not stitched into the sentence, so an
     // interface can say both in its own language.

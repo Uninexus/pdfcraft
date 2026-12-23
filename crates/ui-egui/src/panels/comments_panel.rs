@@ -337,9 +337,9 @@ pub(crate) fn show(
     // Badges and menu rows are asked for reply by reply, every pass.
     let replies: HashMap<(usize, usize), &Annotation> = info.annotations.iter().filter(|a| a.is_reply()).map(|a| ((a.page, a.index), a)).collect();
     // The dock title has one line. Lay out its subtitle before the composer so both get their own space.
-    let replies = reply_count(info);
-    if replies > 0 {
-        let caption = crate::i18n::trn(crate::i18n::current(), replies as u64, "{n} reply", "{n} replies");
+    let reply_total = reply_count(info);
+    if reply_total > 0 {
+        let caption = crate::i18n::trn(crate::i18n::current(), reply_total as u64, "{n} reply", "{n} replies");
         Text::new(caption).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
     }
     // The panel ends an edit at or after a deleted reply. Below, the editor of a later reply follows that reply up.

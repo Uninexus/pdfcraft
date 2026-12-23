@@ -71,7 +71,9 @@ impl SecurityPolicy {
         let compatibility = match s.algorithm {
             Algorithm::Aes256 => "aes-256",
             Algorithm::Aes128 => "aes-128",
-            Algorithm::Rc4_128 => "rc4-128",
+            // Read from a file that leaves its metadata unencrypted; saved again as RC4, which the
+            // writer turns back into crypt filters for that case.
+            Algorithm::Rc4_128 | Algorithm::Rc4_128CryptFilter => "rc4-128",
             Algorithm::Rc4_40 => "rc4-40",
         };
         json!({

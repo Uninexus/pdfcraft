@@ -314,7 +314,7 @@ fn batch_pdfa_step_saves_a_file_that_verifies_and_reports_per_file_errors() {
 
     // The synthetic file is not PDF/A; the step makes it one the verifier accepts the identification of.
     let (session, id) = open_output(&dir.path().join("input/a.pdf"));
-    let before = session.get(id).unwrap().pdfa_verify(Level::A2b);
+    let before = session.get(id).unwrap().pdfa_verify(Level::A2b).unwrap();
     assert!(before.iter().any(|i| i.fixable), "the fixture must need converting");
     assert!(session.get(id).unwrap().standards().pdfa.is_none());
 
@@ -334,7 +334,7 @@ fn batch_pdfa_step_saves_a_file_that_verifies_and_reports_per_file_errors() {
     let (session, id) = open_output(&dir.path().join("out/a.pdf"));
     let doc = session.get(id).unwrap();
     assert_eq!(doc.standards().pdfa, Some((2, "B".to_string())));
-    let after = doc.pdfa_verify(Level::A2b);
+    let after = doc.pdfa_verify(Level::A2b).unwrap();
     assert!(after.iter().all(|i| !i.fixable), "everything fixable was fixed: {after:?}");
     assert_eq!(after.len() as u64, step["remaining_issues"].as_u64().unwrap());
     assert_eq!(step["compliant"], after.is_empty(), "{step}");

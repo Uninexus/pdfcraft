@@ -1941,7 +1941,8 @@ mod tests {
         let ctx = egui::Context::default();
         let faces = BTreeMap::new();
         let view = CanvasView::new(Rect::NOTHING, Point::ORIGIN, 1.0);
-        let mut host = ParagraphHost { ctx: &ctx, ed: &mut ed, faces: &faces, view, scale: 1.0, width: 400.0, origin: Pos2::ZERO, galley: None };
+        let mut host =
+            ParagraphHost { ctx: &ctx, ed: &mut ed, faces: &faces, view, scale: 1.0, width: 400.0, origin: Pos2::ZERO, galley: None, moved: None };
         host.replace(0..8, "", EditKind::Deleted);
         assert_eq!(ed.text, "text");
         assert!(ed.rise.is_empty(), "typing: {:?}", ed.rise);

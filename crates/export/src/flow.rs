@@ -136,8 +136,9 @@ fn list_item_runs(runs: &[Run]) -> bool {
 
 fn list_item_chars(mut chars: impl Iterator<Item = (usize, char)>) -> bool {
     let Some((_, first)) = chars.find(|(_, c)| !c.is_whitespace()) else { return false };
-    if DASHES.contains(&first) && t.chars().nth(1).is_some_and(|c| c.is_ascii_digit()) {
-        return false;
+    // A dash straight before a digit is a minus sign, not a bullet.
+    if DASHES.contains(&first) {
+        return !chars.next().is_some_and(|(_, c)| c.is_ascii_digit());
     }
     if BULLETS.contains(&first) || DASHES.contains(&first) || first == '*' {
         return true;
@@ -281,7 +282,17 @@ mod tests {
     use super::*;
 
     fn block(text: &str, rect: [f64; 4], bold: bool, italic: bool) -> Block {
-        Block { text: text.to_string(), rect, size: 12.0, bold, italic, color: [0.0, 0.0, 0.0], rotation: 0.0, space_around: [false, false] }
+        Block {
+            text: text.to_string(),
+            rect,
+            size: 12.0,
+            bold,
+            italic,
+            color: [0.0, 0.0, 0.0],
+            rotation: 0.0,
+            space_around: [false, false],
+            mono: false,
+        }
     }
 
     fn run<'a>(b: &'a Block) -> Run<'a> {

@@ -1,6 +1,7 @@
 use super::area::{MARK_SIDE_SHARE, mark_anchor, verdict_mark_rect};
 use super::cache::{black_only, grayscale};
 use super::*;
+use craft::host::queue::QueueOptions;
 use craft::pages::ui::PlacedPage;
 use craft::ui::primitives::textures::{LoadFailure, Revision, TextureState, TextureStore, TextureStoreOptions};
 
@@ -38,7 +39,7 @@ fn text_view(text: &str) -> DocView {
         .map(|(i, c)| {
             let (x0, x1) = (20.0 + 10.0 * i as f32, 30.0 + 10.0 * i as f32);
             let quad = [[x0, 112.0], [x1, 112.0], [x1, 100.0], [x0, 100.0]];
-            pdfcraft_render::TextGlyph { text: c.to_string(), rect: [x0, 100.0, x1, 112.0], quad, direction: [1.0, 0.0] }
+            pdfcraft_render::TextGlyph { text: c.to_string().into(), rect: [x0, 100.0, x1, 112.0], quad, direction: [1.0, 0.0] }
         })
         .collect();
     let len = glyphs.len();

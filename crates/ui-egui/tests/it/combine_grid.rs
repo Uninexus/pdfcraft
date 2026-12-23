@@ -972,7 +972,7 @@ fn combine_options_convert_the_result() {
     h.run_steps(5);
     let s = h.state();
     let doc = s.views.first().and_then(|v| s.session.get(v.id)).expect("the combined document");
-    assert!(doc.pdfa_verify(pdfcraft_engine::pdfa::Level::A2b).is_empty());
+    assert!(doc.pdfa_verify(pdfcraft_engine::pdfa::Level::A2b).unwrap().is_empty());
     let notice = crate::support::shown_notice(&h).unwrap_or_default();
     assert!(notice.contains("converted to PDF/A-2b"), "{notice}");
 }

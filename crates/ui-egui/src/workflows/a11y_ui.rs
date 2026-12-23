@@ -586,9 +586,9 @@ fn summary(report: &Report) -> String {
 }
 
 /// The Accessibility Checker panel.
-pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId) -> Option<PanelAction> {
+pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId, saved: Option<u64>) -> Option<PanelAction> {
     // The summary and comparison can grow too. Scroll them and the results tree together (#9686).
-    Stack::new().fill().scroll(Scroll::vertical()).show(ui, |ui, _| panel_contents(ui, state, doc)).inner.flatten()
+    Stack::new().fill().scroll(Scroll::vertical()).show(ui, |ui, _| panel_contents(ui, state, doc, saved)).inner.flatten()
 }
 
 fn panel_contents(ui: &mut Ui, state: &mut A11yState, doc: DocId, saved: Option<u64>) -> Option<PanelAction> {

@@ -1,6 +1,5 @@
 use super::listing::{DigestCache, mk_rotation, nums, sig_fields, text, walk_sig_fields};
 use super::{Certificate, Dict, DigestAlg, DigitalId, Document, HashSet, ObjRef, Object, PdfString, SaveOptions, SignError, SignedData, Stream};
-use pdfcraft_cos::ObjRef;
 
 // ── signing ─────────────────────────────────────────────────────────────────────────────────
 

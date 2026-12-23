@@ -294,6 +294,7 @@ fn sign_boxes_keep_long_pastes_whole() {
     // Sign as: reason, location and the chosen ID's password.
     h.state_mut().digital_ids.push(pdfcraft_ui_egui::DigitalIdEntry {
         name: "Grace Hopper".into(),
+        sign_name: "Grace Hopper".into(),
         path: "/nowhere/grace.p12".into(),
         subject: "CN=Grace Hopper".into(),
         issuer: String::new(),

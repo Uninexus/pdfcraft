@@ -324,7 +324,7 @@ mod single_key_tests {
     use super::catalog;
 
     fn bound(single_key: bool, id: &str) -> usize {
-        let catalog = catalog(false, single_key).expect("the catalog builds");
+        let catalog = catalog(false, false, single_key).expect("the catalog builds");
         catalog.defs().iter().find(|d| d.command.id == id).map_or(0, |d| d.defaults.len())
     }
 

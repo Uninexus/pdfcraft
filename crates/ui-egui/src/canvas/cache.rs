@@ -199,7 +199,7 @@ impl DocView {
     /// demand; reads it on the calling thread with the view's [`InlineTextRenderer`]; and installs it before returning,
     /// so an edit later in the pass drops it like any held layer. The read's wake asks for the next pass while demand
     /// is left. Without it the pages go to the queue's lanes, as many as the pass asks for.
-    pub(super) fn want_text(&mut self, session: &pdfcraft_engine::Session, visible: &[usize], rest: &[usize], run_inline: bool) {
+    pub(crate) fn want_text(&mut self, session: &pdfcraft_engine::Session, visible: &[usize], rest: &[usize], run_inline: bool) {
         self.drain_text_results();
         self.retain_text_layers(visible);
         let Some(doc) = session.get(self.id) else { return };

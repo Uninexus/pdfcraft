@@ -288,7 +288,7 @@ impl OpenDocsSearch {
             view.session.hold_text = wanted;
             if wanted {
                 let ahead: Vec<usize> = (0..doc.pages).filter(|p| !doc.scanned.contains(p)).take(PAGES_AHEAD).collect();
-                view.want_text(session, &[], &ahead);
+                view.want_text(session, &[], &ahead, cfg!(target_arch = "wasm32"));
             }
         }
         self.docs.sort_by_key(|d| order.get(&d.key).copied().unwrap_or(usize::MAX));
@@ -397,7 +397,7 @@ pub(crate) fn section(ui: &mut egui::Ui, state: &OpenDocsSearch, can_search: boo
         });
     for event in &out.events {
         let hit = match event {
-            CollectionEvent::Selection(SelectionChange::Set(keys)) => keys.last(),
+            CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => keys.last(),
             CollectionEvent::Activate(key) => Some(key),
             _ => None,
         };

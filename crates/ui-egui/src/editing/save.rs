@@ -750,7 +750,12 @@ mod delivery_tests {
     fn apply_redaction(app: &mut PdfCraftApp, ctx: &egui::Context) {
         use pdfcraft_engine::{NewAnnotation, Shape, Style, rect_quad};
         let previous = app.views[0].redactions_applied;
-        let shape = Shape::Redact { quads: vec![rect_quad([10.0, 140.0, 90.0, 180.0])], overlay: String::new(), look: Default::default() };
+        let shape = Shape::Redact {
+            quads: vec![rect_quad([10.0, 140.0, 90.0, 180.0])],
+            overlay: String::new(),
+            look: Default::default(),
+            matched: Vec::new(),
+        };
         let mark = NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: String::new(), author: String::new() };
         assert!(app.apply_edit(ctx, pdfcraft_engine::Edit::AddAnnotation(mark)));
         assert!(app.apply_edit(ctx, pdfcraft_engine::Edit::ApplyRedactions { pages: None }));
@@ -763,7 +768,12 @@ mod delivery_tests {
         let ctx = egui::Context::default();
         let id = app.views[0].id;
         use pdfcraft_engine::{Edit, NewAnnotation, Shape, Style, rect_quad};
-        let shape = Shape::Redact { quads: vec![rect_quad([10.0, 140.0, 90.0, 180.0])], overlay: String::new(), look: Default::default() };
+        let shape = Shape::Redact {
+            quads: vec![rect_quad([10.0, 140.0, 90.0, 180.0])],
+            overlay: String::new(),
+            look: Default::default(),
+            matched: Vec::new(),
+        };
         let mark = NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: String::new(), author: String::new() };
         assert!(app.apply_edit(&ctx, Edit::AddAnnotation(mark)));
         let batch = || Edit::Batch { label: "Batch redaction".into(), edits: vec![Edit::ApplyRedactions { pages: None }] };

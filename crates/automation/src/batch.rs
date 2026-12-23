@@ -129,7 +129,7 @@ impl<'a> Recipe<'a> {
                     // completed, and `compliant` says whether verification found none.
                     let verified = saved.and_then(|(candidate, warnings)| {
                         let doc = session.get(id).ok_or_else(|| failed("the PDF/A document closed during conversion"))?;
-                        Ok((candidate, warnings, doc.pdfa_verify(self.pdfa).len()))
+                        Ok((candidate, warnings, doc.pdfa_verify(self.pdfa).map_err(failed)?.len()))
                     });
                     session.close(id);
                     let (candidate, warnings, remaining) = verified?;

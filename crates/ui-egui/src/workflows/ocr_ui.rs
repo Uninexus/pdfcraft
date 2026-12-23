@@ -778,9 +778,10 @@ impl PdfCraftApp {
             return;
         };
         let (settings, guard) = (job.settings.clone(), job.guard.clone());
+        let generation = self.session.get(id).map_or(0, |d| d.content_generation());
         let count = Arc::new(JobCount::default());
         count.set(0, job.pages.len());
-        self.run_ocr_job(ctx, id, job, settings, count, guard, None, false, Some(Waiting::Export(target)));
+        self.run_ocr_job(ctx, id, job, settings, count, (guard, generation), None, false, Some(Waiting::Export(target)));
     }
 
     /// Export to text with scanned pages among those chosen: they are read first, in the
@@ -801,9 +802,10 @@ impl PdfCraftApp {
             return self.submit_export_replacing(id, export.task, export.dir, export.confirmed);
         };
         let (settings, guard) = (job.settings.clone(), job.guard.clone());
+        let generation = self.session.get(id).map_or(0, |d| d.content_generation());
         let count = Arc::new(JobCount::default());
         count.set(0, job.pages.len());
-        self.run_ocr_job(ctx, id, job, settings, count, guard, None, false, Some(Waiting::Text(Box::new(export))));
+        self.run_ocr_job(ctx, id, job, settings, count, (guard, generation), None, false, Some(Waiting::Text(Box::new(export))));
     }
 
     /// The recognition a text export waited for has ended: export with the words, unless it was
@@ -861,9 +863,10 @@ impl PdfCraftApp {
     fn read_for_compare(&mut self, ctx: &egui::Context, job: pdfcraft_engine::ocr::OcrJob, run: CompareRun) {
         let id = if run.reading_old { run.request.old } else { run.request.new };
         let (settings, guard) = (job.settings.clone(), job.guard.clone());
+        let generation = self.session.get(id).map_or(0, |d| d.content_generation());
         let count = Arc::new(JobCount::default());
         count.set(0, job.pages.len());
-        self.run_ocr_job(ctx, id, job, settings, count, guard, None, false, Some(Waiting::Compare(Box::new(run))));
+        self.run_ocr_job(ctx, id, job, settings, count, (guard, generation), None, false, Some(Waiting::Compare(Box::new(run))));
     }
 
     /// One of the files a comparison waited for has been read: read the other, or compare.

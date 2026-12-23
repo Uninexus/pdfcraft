@@ -444,7 +444,7 @@ mod tests {
         for (content, hidden) in cases {
             let doc = page(content);
             let plain = text_lines(&doc, 0).unwrap();
-            let (reading, _) = lines::reading_lines(&doc, 0).unwrap();
+            let (reading, _) = lines::reading_lines(&doc, 0, &[]).unwrap();
             for (path, got) in [("text_lines", &plain), ("reading_lines", &reading)] {
                 assert_eq!(got.len(), 1, "{path}: {content}: one joined line expected, got {got:?}");
                 assert_eq!(got.first().map(TextLine::hides), Some(hidden), "{path}: {content}");

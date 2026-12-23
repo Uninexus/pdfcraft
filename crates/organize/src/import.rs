@@ -98,7 +98,7 @@ fn import_shared(
     conflicts: FieldConflicts,
     own_document: bool,
 ) -> Result<ImportOutcome, OrganizeError> {
-    import_pages_registering(dst, src, src_pages, at, Some(conflicts))
+    import_pages_registering(dst, src, src_pages, at, Some(conflicts), own_document)
 }
 
 /// Copy pages `src_pages` of `src` into `dst` at `at` only for what they show, as Replace Pages
@@ -107,7 +107,7 @@ fn import_shared(
 /// to (one with a widget on no page, or reached only through some other page key) would stay
 /// behind in the form after the copies go (#7920). Returns the new page references in order.
 pub(crate) fn import_pages_for_content(dst: &mut Document, src: &Document, src_pages: &[usize], at: usize) -> Result<Vec<ObjRef>, OrganizeError> {
-    import_pages_registering(dst, src, src_pages, at, None).map(|o| o.pages)
+    import_pages_registering(dst, src, src_pages, at, None, false).map(|o| o.pages)
 }
 
 /// [`import_pages_with`], registering the copied fields with their names resolved per `fields`,
@@ -118,6 +118,7 @@ fn import_pages_registering(
     src_pages: &[usize],
     at: usize,
     fields: Option<FieldConflicts>,
+    own_document: bool,
 ) -> Result<ImportOutcome, OrganizeError> {
     let before: HashSet<u32> = dst.object_numbers().into_iter().collect();
     let imported = match import_pages_copied(dst, src, src_pages, at, fields, own_document) {
@@ -269,7 +270,7 @@ fn import_pages_mapped(
     conflicts: FieldConflicts,
     own_document: bool,
 ) -> Result<Imported, OrganizeError> {
-    import_pages_copied(dst, src, src_pages, at, Some(conflicts))
+    import_pages_copied(dst, src, src_pages, at, Some(conflicts), own_document)
 }
 
 /// [`import_pages_mapped`], leaving the copied fields out of `dst`'s form when `fields` is `None`.
@@ -279,6 +280,7 @@ fn import_pages_copied(
     src_pages: &[usize],
     at: usize,
     fields: Option<FieldConflicts>,
+    own_document: bool,
 ) -> Result<Imported, OrganizeError> {
     let source = walk(src)?;
     if let Some(bad) = src_pages.iter().find(|i| **i >= source.len()) {

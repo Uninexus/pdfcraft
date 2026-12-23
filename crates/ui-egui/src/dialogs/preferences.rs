@@ -9,7 +9,7 @@ use craft::theme::variant::Tone;
 use craft::theme_store::SelectionChange;
 use craft::theme_store::ui::AppearancePage;
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Bind, Entry, Lazy, Politeness, Props as _, SaveKey, Show as _};
+use craft::ui::contract::{Bind, Entry, Lazy, Politeness, Props as _, Show as _};
 use craft::ui::dialog::DialogHost;
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::patterns::preferences::{

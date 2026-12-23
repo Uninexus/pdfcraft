@@ -138,7 +138,7 @@ fn archive_documents_opens_the_wizard_on_its_action_and_writes_pdfa() {
     let bytes = files.file(Path::new("/out/r.pdf")).unwrap();
     let mut reopened = Session::new();
     let id = reopened.open("r.pdf", None, Arc::new(bytes), None).unwrap();
-    assert!(reopened.get(id).unwrap().pdfa_verify(pdfcraft_engine::pdfa::Level::A2b).is_empty());
+    assert!(reopened.get(id).unwrap().pdfa_verify(pdfcraft_engine::pdfa::Level::A2b).unwrap().is_empty());
 }
 
 #[test]

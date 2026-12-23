@@ -103,7 +103,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui, _: &mut BodyCx<'_>)
         };
         for event in &out.events {
             match event {
-                CollectionEvent::Selection(SelectionChange::Set(keys)) => {
+                CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
                     if let Some(key) = keys.last() {
                         pick(app, *key);
                     }
@@ -137,7 +137,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui, _: &mut BodyCx<'_>)
     let mut go = None;
     for event in &out.events {
         match event {
-            CollectionEvent::Selection(SelectionChange::Set(keys)) => {
+            CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
                 if let Some(key) = keys.last() {
                     app.history_panel.step = Some((id, *key, depth));
                 }

@@ -266,7 +266,7 @@ fn similarity_text(page: usize, pct: u32) -> String {
 
 /// The text of one scored page's row.
 fn similarity_row(s: &CompareState, &(page, score): &(usize, f64)) -> Option<String> {
-    let has_region = s.visual.iter().any(|(p, _)| *p == page);
+    let has_region = s.visual.iter().any(|r| r.page == page);
     similarity_percent(score, has_region).map(|pct| similarity_text(page, pct))
 }
 
@@ -813,11 +813,6 @@ mod tests {
         }
         assert_eq!(parse_range("1", 0), Err(RangeError::Outside), "a file with no pages has no page 1");
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::similarity_percent;
 
     #[test]
     fn percent_never_reads_100_for_a_page_with_a_listed_difference() {

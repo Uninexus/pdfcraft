@@ -487,39 +487,16 @@ impl PdfCraftApp {
             }
             commands::Needs::HasComments if self.active.is_some() => tl!("This document has no comments to flatten").to_string(),
             commands::Needs::HasFields if self.active.is_some() => tl!("This document has no form fields to flatten").to_string(),
-            commands::Needs::StaticXfa if self.active.is_some() => match self.active_ids().and_then(|(_, id)| self.session.get(id)) {
-                Some(d) if d.xfa_can_be_static() => tl!("The document's security settings don't allow this change").to_string(),
-                _ => tl!("This document has no XFA form that can be made static").to_string(),
-            },
+            commands::Needs::StaticXfa if self.active.is_some() => self.static_xfa_reason(),
             // Exporting needs changes and copying allowed, then something to export (#9832).
-            commands::Needs::HasCommentsCopying | commands::Needs::HasFieldsCopying if self.active.is_some() => {
-                match self.active_ids().and_then(|(_, id)| self.session.get(id)) {
-                    Some(d) if !d.allows_modification() => tl!("The document's security settings don't allow this change").to_string(),
-                    Some(d) if !d.allows_copying() => crate::copy_refused().to_string(),
-                    _ if spec.needs == commands::Needs::HasCommentsCopying => tl!("This document has no comments to export").to_string(),
-                    _ => tl!("This document has no form fields to export").to_string(),
-                }
-            }
+            commands::Needs::HasCommentsCopying | commands::Needs::HasFieldsCopying if self.active.is_some() => self.export_reason(spec),
             commands::Needs::HasRedactions if self.active.is_some() => {
                 tl!("There are no redaction marks (mark text, areas or pages first)").to_string()
             }
-            commands::Needs::Marks(k) if self.active.is_some() => {
-                let kind = match k {
-                    pdfcraft_engine::MarkKind::HeaderFooter | pdfcraft_engine::MarkKind::Bates => tl!("header or footer"),
-                    pdfcraft_engine::MarkKind::Watermark => tl!("watermark"),
-                    pdfcraft_engine::MarkKind::Background => tl!("background"),
-                    pdfcraft_engine::MarkKind::PrinterMarks => tl!("printer marks"),
-                };
-                crate::i18n::fmt(tl!("This document has no {kind} to change"), &[("kind", kind)])
-            }
+            commands::Needs::Marks(k) if self.active.is_some() => no_marks_reason(k),
             // Restricted documents ask for their permissions password instead, so only an
             // unprotected or a read-only document gets here.
-            commands::Needs::Security | commands::Needs::ProtectedSecurity if self.active.is_some() => {
-                match self.active_ids().and_then(|(_, id)| self.session.get(id)) {
-                    Some(d) if !d.allows_security_change() => crate::i18n::fmt(tl!("{name} is read-only"), &[("name", &d.name)]),
-                    _ => tl!("This document isn't password-protected").to_string(),
-                }
-            }
+            commands::Needs::Security | commands::Needs::ProtectedSecurity if self.active.is_some() => self.security_reason(),
             commands::Needs::Unlock if self.active.is_some() => tl!("This document has no restrictions to lift").to_string(),
             commands::Needs::Assembly
             | commands::Needs::PageExtraction
@@ -531,24 +508,7 @@ impl PdfCraftApp {
             {
                 tl!("The document's security settings don't allow this change").to_string()
             }
-            // A document that allows copying disables Copy only while nothing is selected (#8557):
-            // its security is not why.
-            commands::Needs::Copying if self.active.is_some() => match self.active_ids().and_then(|(_, id)| self.session.get(id)) {
-                // Preparing a form keeps Copy off a selected comment (#7123): something is selected.
-                Some(d)
-                    if d.allows_copying()
-                        && spec.id == "edit.copy"
-                        && self.is_preparing()
-                        && self
-                            .active
-                            .and_then(|i| self.views.get(i))
-                            .is_some_and(|v| v.session.comments.primary().is_some() && v.selected_text().is_none_or(|t| t.is_empty())) =>
-                {
-                    tl!("Copying isn't available while preparing a form").to_string()
-                }
-                Some(d) if d.allows_copying() => tl!("Select text, a picture or a comment to copy").to_string(),
-                _ => crate::copy_refused().to_string(),
-            },
+            commands::Needs::Copying if self.active.is_some() => self.copy_disabled_reason(spec),
             commands::Needs::Printing if self.active.is_some() => crate::print_refused().to_string(),
             commands::Needs::TwoPageView if self.active.is_some() => tl!("Switch to two-page view first to show the cover page").to_string(),
             commands::Needs::Document if self.active.is_some() && spec.id == "view.previous_view" => tl!("No previous view").to_string(),
@@ -558,6 +518,54 @@ impl PdfCraftApp {
             // one of the document tabs, not another file (#8918).
             _ if !self.views.is_empty() => tl!("Switch to a document tab first").to_string(),
             _ => tl!("Open a document first").to_string(),
+        }
+    }
+
+    /// Why Copy can't run on an open document.
+    /// A document that allows copying disables Copy only while nothing is selected (#8557):
+    /// its security is not why.
+    fn copy_disabled_reason(&self, spec: &CommandSpec) -> String {
+        match self.active_ids().and_then(|(_, id)| self.session.get(id)) {
+            // Preparing a form keeps Copy off a selected comment (#7123): something is selected.
+            Some(d)
+                if d.allows_copying()
+                    && spec.id == "edit.copy"
+                    && self.is_preparing()
+                    && self
+                        .active
+                        .and_then(|i| self.views.get(i))
+                        .is_some_and(|v| v.session.comments.primary().is_some() && v.selected_text().is_none_or(|t| t.is_empty())) =>
+            {
+                tl!("Copying isn't available while preparing a form").to_string()
+            }
+            Some(d) if d.allows_copying() => tl!("Select text, a picture or a comment to copy").to_string(),
+            _ => crate::copy_refused().to_string(),
+        }
+    }
+
+    /// Why a static-XFA command can't run on the open document.
+    fn static_xfa_reason(&self) -> String {
+        match self.active_ids().and_then(|(_, id)| self.session.get(id)) {
+            Some(d) if d.xfa_can_be_static() => tl!("The document's security settings don't allow this change").to_string(),
+            _ => tl!("This document has no XFA form that can be made static").to_string(),
+        }
+    }
+
+    /// Why a comment or form-field export can't run: changes and copying allowed, then something to export (#9832).
+    fn export_reason(&self, spec: &CommandSpec) -> String {
+        match self.active_ids().and_then(|(_, id)| self.session.get(id)) {
+            Some(d) if !d.allows_modification() => tl!("The document's security settings don't allow this change").to_string(),
+            Some(d) if !d.allows_copying() => crate::copy_refused().to_string(),
+            _ if spec.needs == commands::Needs::HasCommentsCopying => tl!("This document has no comments to export").to_string(),
+            _ => tl!("This document has no form fields to export").to_string(),
+        }
+    }
+
+    /// Why a security command can't run on the open document.
+    fn security_reason(&self) -> String {
+        match self.active_ids().and_then(|(_, id)| self.session.get(id)) {
+            Some(d) if !d.allows_security_change() => crate::i18n::fmt(tl!("{name} is read-only"), &[("name", &d.name)]),
+            _ => tl!("This document isn't password-protected").to_string(),
         }
     }
 
@@ -1419,6 +1427,17 @@ fn tab_after(current: Option<usize>, count: usize, forward: bool) -> Option<usiz
         }
         (Some(i), false) => i.checked_sub(1).unwrap_or(last),
     })
+}
+
+/// Why a marks command can't run: the document has none of that kind to change.
+fn no_marks_reason(k: pdfcraft_engine::MarkKind) -> String {
+    let kind = match k {
+        pdfcraft_engine::MarkKind::HeaderFooter | pdfcraft_engine::MarkKind::Bates => tl!("header or footer"),
+        pdfcraft_engine::MarkKind::Watermark => tl!("watermark"),
+        pdfcraft_engine::MarkKind::Background => tl!("background"),
+        pdfcraft_engine::MarkKind::PrinterMarks => tl!("printer marks"),
+    };
+    crate::i18n::fmt(tl!("This document has no {kind} to change"), &[("kind", kind)])
 }
 
 #[cfg(test)]

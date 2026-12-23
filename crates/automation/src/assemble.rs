@@ -1,6 +1,6 @@
 use super::error::{Result, ToolError, failed};
 use super::json::{Args, one_based, summary};
-use super::paths::{Written, child, no_unused_name, output_names, read_input, read_input_bytes, refuse_existing, unused, write_atomic};
+use super::paths::{Written, child, no_unused_name, output_names, read_input, read_input_bytes, refuse_existing, write_atomic};
 use super::{Arc, Automation, CombineSource, Edit, Path, PathBuf, Value, json};
 
 /// The most pages `page_boxes` lists in one call.

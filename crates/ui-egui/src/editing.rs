@@ -253,31 +253,27 @@ impl PdfCraftApp {
         self.try_apply_edit(ctx, edit).is_ok()
     }
 
+    /// The picture an arrange edit moves, and whether another picture on the page looks the same (same name,
+    /// object and place), so the move can tell which one it meant.
+    fn arrange_image_target(&self, id: pdfcraft_engine::DocId, edit: &Edit) -> Option<(pdfcraft_engine::PageImage, bool)> {
+        let Edit::EditPageImage { page, index, change: pdfcraft_engine::ImageEdit::Arrange(_) } = edit else { return None };
+        let doc = self.session.get(id);
+        let target = doc.and_then(|d| d.page_images(*page).get(*index).cloned());
+        let ambiguous = target.as_ref().is_some_and(|t| {
+            doc.is_some_and(|d| {
+                d.page_images(*page).iter().filter(|img| img.name == t.name && img.object == t.object && rect_matches(img.rect, t.rect)).count() > 1
+            })
+        });
+        target.map(|t| (t, ambiguous))
+    }
+
     /// [`Self::apply_edit`], returning why it failed (already shown to the user).
     fn try_apply_edit(&mut self, ctx: &egui::Context, edit: Edit) -> Result<(), pdfcraft_engine::EditError> {
         let Some((i, id)) = self.active_ids() else { return Err(pdfcraft_engine::EditError::NoDocument) };
         // Taken whatever happens to this edit, so it never carries over to another.
         let across_pages = std::mem::take(&mut self.views[i].session.marks_across_pages).filter(|_| annotated_pages(&edit).is_some());
         let label = edit.label();
-        let target_arrange_image = match &edit {
-            Edit::EditPageImage { page, index, change: pdfcraft_engine::ImageEdit::Arrange(_) } => {
-                let doc = self.session.get(id);
-                let target = doc.and_then(|d| d.page_images(*page).get(*index).cloned());
-                let ambiguous = doc.is_some_and(|d| {
-                    if let Some(t) = &target {
-                        d.page_images(*page)
-                            .iter()
-                            .filter(|img| img.name == t.name && img.object == t.object && rect_matches(img.rect, t.rect))
-                            .count()
-                            > 1
-                    } else {
-                        false
-                    }
-                });
-                target.map(|t| (t, ambiguous))
-            }
-            _ => None,
-        };
+        let target_arrange_image = self.arrange_image_target(id, &edit);
         let (form_before, page_count_before, had_xfa, signatures_before) = if let Some(d) = self.session.get(id) {
             (Some(std::sync::Arc::clone(&d.form)), d.info.pages.len(), d.xfa.is_some(), Some(std::sync::Arc::clone(&d.signatures)))
         } else {

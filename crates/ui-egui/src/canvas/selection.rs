@@ -664,7 +664,7 @@ mod tests {
     #[test]
     fn footer_margin_keeps_rotated_hits_and_selection_rectangles_with_the_body() {
         let glyph = |word: &str, y: f32| pdfcraft_render::TextGlyph {
-            text: word.to_owned(),
+            text: word.into(),
             rect: [10., y, 20., y + 8.],
             quad: [[10., y], [20., y], [20., y + 8.], [10., y + 8.]],
             direction: [1., 0.],
