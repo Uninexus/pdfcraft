@@ -32,9 +32,11 @@ fn harness(pages: usize) -> Harness<'static, PdfCraftApp> {
 
 /// Replaces what the text box called `label` holds with `text`, as a paste does.
 fn paste(h: &mut Harness<'static, PdfCraftApp>, label: &str, text: &str) {
-    h.get_by_role_and_label(Role::TextInput, label).scroll_to_me();
+    // A box that holds several lines is a multiline input, any other a single-line one.
+    let role = if h.query_by_role_and_label(Role::MultilineTextInput, label).is_some() { Role::MultilineTextInput } else { Role::TextInput };
+    h.get_by_role_and_label(role, label).scroll_to_me();
     h.run_steps(2);
-    h.get_by_role_and_label(Role::TextInput, label).focus();
+    h.get_by_role_and_label(role, label).focus();
     h.run_steps(2);
     paste_here(h, text);
 }

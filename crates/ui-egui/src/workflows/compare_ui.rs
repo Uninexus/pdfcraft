@@ -553,7 +553,13 @@ impl PdfCraftApp {
                 // The pages of the two ranges are paired by position, as `doc_compare` does.
                 let (visual, scores) = self.session.compare_visual_scored_in(old, new, 72.0, old_range, new_range).unwrap_or_default();
                 let similarity: Vec<(usize, f64)> = scores.iter().filter_map(|&(page, s)| s.filter(|s| s.is_finite()).map(|s| (page, s))).collect();
-                let unscored = scores.len().saturating_sub(similarity.len());
+                // Pages are paired by position, so the longer range's extra pages (and any page that could not be
+                // scored) are the ones with no score.
+                let pages_in = |id, range: Option<PageRange>| {
+                    let all = self.session.get(id).map_or(0, |d| d.info.pages.len());
+                    range.map_or(all, |r| r.to.min(all).saturating_sub(r.from.saturating_sub(1)))
+                };
+                let unscored = pages_in(old, old_range).max(pages_in(new, new_range)).saturating_sub(similarity.len());
                 let n = result.changes.len();
                 // Side by side when the old version is open in a tab and the window has the room.
                 let side_by_side = self.views.iter().any(|v| v.id == old) && ctx.content_rect().width() >= 1000.0;

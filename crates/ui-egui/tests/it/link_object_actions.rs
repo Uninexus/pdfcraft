@@ -357,7 +357,7 @@ fn browse_fills_in_the_path_from_the_documents_folder_and_only_ok_sets_it() {
     h.run_steps(3);
     // A file outside the folder is refused with the reason, and OK stays unable to set it.
     answer(&mut h, &files, Picked::Paths(vec![std::env::temp_dir().join("elsewhere.pdf")]));
-    h.get_by_label_contains("Choose a PDF file in this document's folder");
+    h.get_all_by_label_contains("Choose a PDF file in this document's folder").next().expect("the reason is shown");
     ok(&mut h);
     assert_eq!(link(&h).action, LinkAction::Uri("http://x.test".into()));
     h.get_by_role_and_label(Role::Button, "Browse…").click();
@@ -373,7 +373,7 @@ fn browse_in_a_document_without_a_folder_says_to_save_it_first() {
     let (mut h, files) = picking_harness(None);
     open_properties(&mut h);
     press_browse(&mut h);
-    h.get_by_label_contains("Save this document first");
+    h.get_all_by_label_contains("Save this document first").next().expect("the reason is shown");
     assert!(files.answer(Picked::Cancelled).is_none(), "no file was asked for");
 }
 

@@ -414,10 +414,13 @@ fn check_archived(name: &str, bytes: Arc<Vec<u8>>) -> Result<(), String> {
     let mut s = Session::new();
     let id = s.open(name, None, bytes, None).map_err(|e| e.to_string())?;
     let issues = s.get(id).ok_or("the document was lost")?.pdfa_verify(ARCHIVE_LEVEL).map_err(|e| e.to_string())?;
-    match issues.first() {
-        None => Ok(()),
-        Some(first) => Err(format!("{} problem(s) remain for {}, the first: {}", issues.len(), ARCHIVE_LEVEL.label(), first.message)),
+    if issues.is_empty() {
+        return Ok(());
     }
+    // A file that can't conform carries no PDF/A identification (the conversion takes it back), so that is among
+    // the problems whenever any other is; the first few are named so the cause is not hidden behind it.
+    let named: Vec<&str> = issues.iter().take(3).map(|i| i.message.as_str()).collect();
+    Err(format!("{} problem(s) remain for {}: {}", issues.len(), ARCHIVE_LEVEL.label(), named.join("; ")))
 }
 
 #[cfg(test)]

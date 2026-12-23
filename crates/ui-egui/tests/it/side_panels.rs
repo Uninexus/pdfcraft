@@ -274,10 +274,10 @@ fn a_restored_minimized_side_group_stays_minimized_when_it_gains_the_properties_
 /// gone Ready chip, and leaves out the internal milestone name.
 #[test]
 fn a_planned_tool_groups_banner_names_the_coming_soon_chip() {
-    // The harness starts in All tools with the Tools panel open. Protect is one of five Planned
-    // groups; they share this banner (edit returns to its own panel first).
+    // The harness starts in All tools with the Tools panel open. Planned groups share this banner (edit returns to
+    // its own panel first). PdfCraft ships Protect, so the planned group it opens is Add search index, which the list leaves out.
     let mut h = harness(|_| {});
-    h.get_by_label("Protect a PDF").click();
+    h.state_mut().left = pdfcraft_ui_egui::LeftPanel::Tool("search_index");
     h.run_steps(4);
     assert!(h.query_by_label_contains("Items marked Coming soon are not available yet.").is_some(), "the banner names the Coming soon chip");
     // Notice exposes STATUS with ALERT/LABEL alternatives, so match on the label alone.

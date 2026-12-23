@@ -1619,7 +1619,9 @@ impl PdfCraftApp {
         let result = self.try_apply_edit(ctx, edit);
         self.finish_fill_text_placement(ctx, i, text_placement, placing_text, result.is_ok());
         let applied = result.is_ok();
-        if applied && includes_text && queued_text.as_ref().is_some_and(|queued| queued.done) {
+        // The quick bar's pin keeps Add text selected after Done (#4863).
+        let pinned_add_text = self.quick_tool == crate::QuickTool::AddText && self.comment_prefs.pinned;
+        if applied && includes_text && !pinned_add_text && queued_text.as_ref().is_some_and(|queued| queued.done) {
             self.quick_tool = crate::QuickTool::Select;
         }
         let mut text_ok = true;

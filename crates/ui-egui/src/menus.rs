@@ -779,10 +779,11 @@ mod tests {
             [
                 vec!["file.open", recent.as_str(), "file.pin_folder", ">Create"],
                 vec!["file.save", "file.save_as"],
-                vec!["optimize.reduce", "optimize.advanced", ">Export"],
+                vec!["optimize.reduce", "optimize.advanced", "optimize.batch", ">Export"],
                 vec![">Protect"],
                 vec!["file.revert", "file.close", "file.close_all"],
                 vec!["file.properties", "file.word_count"],
+                vec!["ai.ask", "ai.summary", "ai.translate", "ai.edit"],
                 vec!["print.dialog", QUIT],
             ]
         );

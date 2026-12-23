@@ -158,7 +158,7 @@ fn open_read_zoom_use_the_menu_and_a_tool_then_switch_tabs_and_save_by_keys() {
     let mut h = start(ScriptedFiles::answering([Picked::Paths(vec![path.clone()])]).with_file(&path, book()));
 
     // Open from Home.
-    tab_to(&mut h, Role::Button, "Open…");
+    tab_to(&mut h, Role::Button, "Open");
     press(&mut h, Key::Enter);
     assert!(support::step_until(&mut h, |h| h.state().active.is_some()), "nothing opened");
     h.run_steps(8);

@@ -149,6 +149,12 @@ pub fn read(bytes: &[u8], max_pdf_bytes: u64) -> Result<Package> {
     let mut zip = Archive::open(bytes, limits).map_err(package)?;
     // Only the three names, once each: a path with a folder part, `..` or a drive in it, and
     // an absolute name, are none of them.
+    // The archive reader leaves such names out of `names`, so they are looked for apart.
+    if zip.has_traversal_component() {
+        return Err(failed(
+            "the archive holds an entry whose name climbs out of the folder, which is not part of a hand-off package; nothing was written",
+        ));
+    }
     if let Some(other) = zip.names().find(|n| ![MANIFEST_ENTRY, PDF_ENTRY, PLAN_ENTRY].contains(&n.as_ref())) {
         return Err(failed(format!("the archive holds {other:?}, which is not part of a hand-off package; nothing was written")));
     }

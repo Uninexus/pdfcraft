@@ -727,7 +727,7 @@ fn review_decisions_stay_with_the_version_and_document_reviewed() {
 #[test]
 fn a_review_recorded_after_saving_matches_the_saved_file_and_works_by_keyboard() {
     let (saved, review) = ("/out/saved.pdf", "/out/review.json");
-    let files = Arc::new(ScriptedFiles::answering([Picked::Paths(vec![saved.into()]), Picked::Paths(vec![review.into()])]));
+    let files = Arc::new(ScriptedFiles::answering([Picked::Saved { path: saved.into(), file_type: None }, Picked::Paths(vec![review.into()])]));
     let mut h = checked(files.clone());
     assert!(h.execute("page.rotate"));
     h.run_steps(3);

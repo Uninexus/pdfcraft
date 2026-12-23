@@ -223,6 +223,9 @@ fn a_recorded_step_is_asked_for_first_and_then_locks_the_plan() {
     h.run_steps(3);
     assert_eq!(plan_at(&pdf).unwrap().recipients[0].status, Status::Pending, "asking is not recording");
     assert!(h.query_all_by_label_contains("cannot be taken back").count() > 0, "the window warns first");
+    // The window scrolls: the answer to the question may lie below its visible part.
+    h.get_by_role_and_label(Role::Button, "Keep the plan as it is").scroll_to_me();
+    h.run_steps(3);
     h.get_by_role_and_label(Role::Button, "Keep the plan as it is").click();
     h.run_steps(3);
     assert_eq!(plan_at(&pdf).unwrap().recipients[0].status, Status::Pending);

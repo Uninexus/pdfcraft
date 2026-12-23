@@ -274,11 +274,13 @@ pub(super) fn organize_grid(view: &mut DocView, doc: &pdfcraft_engine::Document,
     // that the lead moved (`Go`), so over the seeded display the picked page looks like the current one. A pick the grid
     // reports, or a move of the lead, is kept; only an untouched display stays unstored.
     let picked = out.events.iter().any(|event| matches!(event, ThumbnailEvent::Selection(_)));
+    let pressing_now = cx.ui.input(|i| i.pointer.any_down());
     let moved = out.events.iter().find_map(|event| match event {
         ThumbnailEvent::Go(page) => Some(*page),
         _ => None,
     });
-    if let (true, false, Some(page)) = (seeded, picked, moved) {
+    // A press on a page's check box makes it current at once, while the button is still down; its pick follows on release.
+    if let (true, false, Some(page), false) = (seeded, picked, moved, pressing_now) {
         shown = Selection::new(vec![page], Some(page), Some(page));
     }
     if !seeded || picked || moved.is_some() || (shown.items != [seed] && shown.items != [current]) {

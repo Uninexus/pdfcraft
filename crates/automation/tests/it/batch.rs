@@ -308,7 +308,8 @@ fn batch_pdfa_step_saves_a_file_that_verifies_and_reports_per_file_errors() {
     use pdfcraft_engine::pdfa::Level;
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("input")).unwrap();
-    std::fs::write(dir.path().join("input/a.pdf"), pdf()).unwrap();
+    // A page with no text, so no font to leave unembedded: a file that can't conform is not identified as PDF/A.
+    std::fs::write(dir.path().join("input/a.pdf"), Session::new().create_blank(200.0, 200.0, 1).unwrap().as_ref()).unwrap();
     std::fs::write(dir.path().join("input/b.pdf"), b"broken").unwrap();
     let mut auto = Automation::new().with_root(dir.path()).unwrap();
 

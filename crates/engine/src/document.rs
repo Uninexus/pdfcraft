@@ -1187,12 +1187,12 @@ impl Document {
         let mut signed = self.signatures.iter().filter(|s| s.signed && !s.doc_timestamp);
         if certify && signed.clone().next().is_some() {
             return Err(crate::EditError::Invalid(
-                "only a document's first signature can certify it, and this one is already signed; sign without certifying. The document was not signed".into(),
+                "this document is already signed, so it can't be certified: a certification has to be the document's first signature (sign it without certifying instead). The document was not signed".into(),
             ));
         }
         if signed.any(|s| s.certify == Some(1) && s.status != pdfcraft_sign::pdf::Status::Invalid) {
             return Err(crate::EditError::Invalid(
-                "this document carries a certification that allows no changes, so another signature would invalidate it; the document was not signed"
+                "the document was certified with no changes allowed, so it can't be signed again; ask its author for an uncertified copy. The document was not signed"
                     .into(),
             ));
         }

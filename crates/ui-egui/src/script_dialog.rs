@@ -634,7 +634,12 @@ mod review13_ui_tests {
                 assert_eq!(app.active_ids().unwrap().1, new, "Save As need not change the comparison tab");
                 assert_eq!(app.session.get(old).unwrap().path.as_deref(), saved.to_str());
                 let written = files.file(&saved).unwrap();
-                assert!(!written.starts_with(source_before.as_slice()), "Save As replaces the original byte prefix");
+                // A rewrite, never an append to the source: a copy with nothing to save keeps its date (so it can be the
+                // very bytes of the source), and any other copy is stamped with the new time and differs from it.
+                assert!(
+                    written.as_slice() == source_before.as_slice() || !written.starts_with(source_before.as_slice()),
+                    "Save As replaces the original byte prefix"
+                );
                 let mut reopened = pdfcraft_engine::Session::new();
                 let id = reopened.open("saved.pdf", None, std::sync::Arc::new(written), None).unwrap();
                 assert_eq!(reopened.get(id).unwrap().info.pages.len(), 2, "the saved file is the two-page source, not the one-page active file");

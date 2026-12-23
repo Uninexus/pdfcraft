@@ -819,6 +819,9 @@ fn escape_away_from_the_page_lets_a_waiting_picture_go() {
     h.run_steps(8);
     let dialog = |h: &Harness<'static, pdfcraft_ui_egui::PdfCraftApp>| h.query_all_by_role(egui::accesskit::Role::Dialog).next().is_some();
     assert!(dialog(&h), "the dialog is open");
+    // The Properties dialog keeps the focus where it was; Escape belongs to it once the focus is inside.
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Cancel").focus();
+    h.run_steps(3);
     h.key_press(egui::Key::Escape);
     h.run_steps(8);
     assert!(!dialog(&h), "Escape closed the dialog");

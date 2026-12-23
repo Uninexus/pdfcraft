@@ -2313,7 +2313,9 @@ fn long_view_menu_fits_a_short_window() {
     h.run_steps(3);
     // The first wheels after the menu opens can be dropped, so turn until the row is in.
     for _ in 0..8 {
-        if crate::support::menu_row(&h, "Side panels").rect().bottom() <= 400.0 {
+        // A row below the menu's visible part is clipped to no height.
+        let row = crate::support::menu_row(&h, "Side panels").rect();
+        if row.height() > 1.0 && row.bottom() <= 400.0 {
             break;
         }
         h.event(wheel(MouseWheelUnit::Point, -100.0, TouchPhase::Move));

@@ -117,12 +117,27 @@ fn entries(zip: &[u8]) -> Vec<(String, Vec<u8>)> {
     names.into_iter().map(|n| (n.clone(), archive.read(&n, 1 << 28).unwrap().unwrap())).collect()
 }
 
+/// An archive of `parts`. The writer refuses a name that climbs out of the folder, so such a name is written as
+/// a placeholder of the same length and put back in the bytes, as a hostile archive carries it.
 fn zip_of(parts: &[(&str, &[u8])]) -> Vec<u8> {
     let mut w = Writer::new();
+    let mut swaps: Vec<(Vec<u8>, &str)> = Vec::new();
     for (name, data) in parts {
-        w.add(name, data, Compression::Deflated).unwrap();
+        if w.add(name, data, Compression::Deflated).is_err() {
+            let placeholder = vec![b'q'; name.len()];
+            w.add(std::str::from_utf8(&placeholder).unwrap(), data, Compression::Deflated).unwrap();
+            swaps.push((placeholder, name));
+        }
     }
-    w.finish().unwrap()
+    let mut bytes = w.finish().unwrap();
+    for (placeholder, name) in swaps {
+        let mut at = 0;
+        while let Some(i) = bytes[at..].windows(placeholder.len()).position(|w| w == placeholder.as_slice()) {
+            bytes[at + i..at + i + placeholder.len()].copy_from_slice(name.as_bytes());
+            at += i + placeholder.len();
+        }
+    }
+    bytes
 }
 
 /// A package like the one the tool wrote, with `change` applied to each entry (name, bytes).

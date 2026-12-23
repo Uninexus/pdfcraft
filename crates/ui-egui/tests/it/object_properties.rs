@@ -113,7 +113,8 @@ fn the_rail_reports_the_properties_panel_when_it_is_open() {
 
 #[test]
 fn a_picture_selected_with_select_all_shows_its_properties() {
-    let mut h = with_selected_picture();
+    // A PDF page, not a picture file: a picture file gets its text recognized, and Select all takes that text too.
+    let mut h = with_selected("picture.pdf", pdf_with_picture("q 100 0 0 50 50 25 cm /Im0 Do Q"));
     h.state_mut().views[0].session.image_selection = None;
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     h.run_steps(4);
@@ -123,7 +124,8 @@ fn a_picture_selected_with_select_all_shows_its_properties() {
 
 #[test]
 fn a_picture_selected_with_select_all_stays_selected_through_edits() {
-    let mut h = with_selected_picture();
+    // A PDF page, not a picture file: a picture file gets its text recognized, and Select all takes that text too.
+    let mut h = with_selected("picture.pdf", pdf_with_picture("q 100 0 0 50 50 25 cm /Im0 Do Q"));
     h.state_mut().views[0].session.image_selection = None;
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     h.run_steps(4);

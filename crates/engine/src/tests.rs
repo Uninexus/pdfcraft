@@ -934,7 +934,8 @@ fn save_is_incremental_stamps_mod_date_and_rebases() {
 #[test]
 fn save_writes_the_same_instant_to_info_mod_date_and_xmp_modify_date() {
     // A file made PDF/A at an earlier time: its XMP says ModifyDate 2020-01-01.
-    let mut cos = pdfcraft_cos::Document::open(Arc::new(fixture(1))).unwrap();
+    // A page with no text, so no unembedded font: a file that can't conform is not identified as PDF/A.
+    let mut cos = pdfcraft_cos::Document::open(Session::new().create_blank(200.0, 300.0, 1).unwrap()).unwrap();
     pdfcraft_preflight::convert(&mut cos, pdfcraft_preflight::Level::A2b).unwrap();
     let earlier = pdfcraft_cos::SaveOptions { mod_date: Some("D:20200101000000Z".into()), ..Default::default() };
     let mut cos = pdfcraft_cos::Document::open(Arc::new(pdfcraft_cos::write_full(&cos, &earlier).unwrap())).unwrap();
