@@ -797,7 +797,11 @@ mod tests {
         );
         assert_eq!(
             sections(submenu(file, "Export")),
-            [vec!["export.docx", "export.pptx", "export.image", "export.html"], vec!["export.rtf", "export.xml", "export.text"], vec!["export.all_images"]]
+            [
+                vec!["export.docx", "export.pptx", "export.image", "export.html"],
+                vec!["export.rtf", "export.xml", "export.text"],
+                vec!["export.all_images"]
+            ]
         );
         assert_eq!(
             sections(&bar.menu(MenuRole::Edit).unwrap().children),
