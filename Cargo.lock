@@ -6454,7 +6454,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "craft",
  "craft-nightly",
@@ -6482,7 +6482,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-a11y"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "pdfcraft-content",
  "pdfcraft-cos",
@@ -6493,7 +6493,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-ai"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "getrandom 0.4.3",
  "serde_json",
@@ -6505,7 +6505,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-annot"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "hayro-syntax",
  "pdfcraft-cos",
@@ -6518,7 +6518,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-audit"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "pdfcraft-content",
  "pdfcraft-cos",
@@ -6529,7 +6529,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-automation"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "base64 0.23.1",
  "craft",
@@ -6561,7 +6561,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-cli"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "base64 0.23.1",
  "craft",
@@ -6579,11 +6579,11 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-compare"
-version = "0.23.2"
+version = "0.23.3"
 
 [[package]]
 name = "pdfcraft-content"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "craft-pdf",
  "hayro-syntax",
@@ -6591,7 +6591,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-cos"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "craft-pdf",
  "hayro-syntax",
@@ -6605,7 +6605,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-create"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "craft-flow",
  "craft-image-codecs",
@@ -6627,7 +6627,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-crypt"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "craft-pdf",
  "proptest",
@@ -6635,7 +6635,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-edit"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "craft-pdf",
  "hayro-syntax",
@@ -6655,7 +6655,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-engine"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "chrono",
  "craft-cms",
@@ -6704,7 +6704,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-export"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "calamine",
  "craft-docx",
@@ -6722,7 +6722,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-filters"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "craft-pdf",
  "proptest",
@@ -6731,7 +6731,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-fonts"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "craft-fonts-build",
  "craft-pdf",
@@ -6743,7 +6743,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-forms"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "hayro-syntax",
  "pdfcraft-content",
@@ -6756,11 +6756,11 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-geom"
-version = "0.23.2"
+version = "0.23.3"
 
 [[package]]
 name = "pdfcraft-js"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "boa_engine",
  "chrono",
@@ -6770,7 +6770,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-measure"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "pdfcraft-annot",
  "pdfcraft-content",
@@ -6783,14 +6783,14 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-model"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "pdfcraft-cos",
 ]
 
 [[package]]
 name = "pdfcraft-ocr"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "craft-image-codecs",
  "ocrs",
@@ -6806,7 +6806,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-ocr-worker"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "js-sys",
  "pdfcraft-ocr",
@@ -6816,7 +6816,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-optimize"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "craft-image-codecs",
  "craft-jpeg",
@@ -6834,11 +6834,11 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-oracle"
-version = "0.23.2"
+version = "0.23.3"
 
 [[package]]
 name = "pdfcraft-organize"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "craft-zip",
  "hayro-syntax",
@@ -6855,7 +6855,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-platform"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "async-channel",
  "futures-lite",
@@ -6866,7 +6866,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-prc-render"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "craft-prc",
  "flate2",
@@ -6875,7 +6875,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-preflight"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "craft-cms",
  "craft-xml",
@@ -6887,7 +6887,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-print"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "craft-cms",
  "craft-print",
@@ -6903,7 +6903,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-redact"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "aho-corasick",
  "craft-xml",
@@ -6928,7 +6928,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-render"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "bytemuck",
  "craft-pdf",
@@ -6954,7 +6954,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-sign"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "aes",
  "aws-lc-rs",
@@ -6995,11 +6995,11 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-testkit"
-version = "0.23.2"
+version = "0.23.3"
 
 [[package]]
 name = "pdfcraft-ui-egui"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "arboard",
  "base64 0.23.1",
@@ -7063,7 +7063,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-web"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "craft",
  "craft-web-api",
@@ -7079,7 +7079,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-xfa"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "base64 0.23.1",
  "craft-image-codecs",
@@ -7094,7 +7094,7 @@ dependencies = [
 
 [[package]]
 name = "pdfcraft-xfdf"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "base64 0.23.1",
  "craft-csv",
